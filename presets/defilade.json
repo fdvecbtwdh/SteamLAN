@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "defilade",
+  "name": "Defilade",
+  "appid": "5246700",
+  "status": "supported",
+  "game_exe": "Defilade.exe",
+  "game_files": [
+    "Defilade.pck"
+  ],
+  "version": "v0.1.277",
+  "summary": "Godot 4 + GodotSteam。用 gbe_fork 把 Steam 大厅 / P2P 改成局域网直连，附简中补丁。",
+  "components": [
+    {
+      "id": "lan",
+      "name": "联机补丁（SteamLAN）",
+      "description": "SteamLAN 代理 + gbe_fork 局域网大厅 / P2P；自动备份原版 steam_api64.dll，写入 steam_settings（昵称 / 机器 SteamID）。",
+      "version": "1",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip",
+      "size": 3730702,
+      "sha256": "9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5",
+      "installed_if": [
+        "steam_api64_orig.dll",
+        "steam_settings/steam_appid.txt"
+      ]
+    },
+    {
+      "id": "zh",
+      "name": "完整汉化 + 字体加粗（Defilade_zh v0.5.2）",
+      "description": "hid.dll 加载器 + defilade_zh\\：界面文本简体中文化、思源黑体加粗。",
+      "version": "0.5.2",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.2.zip",
+      "size": 23933236,
+      "sha256": "2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0",
+      "installed_if": [
+        "hid.dll",
+        "defilade_zh/VERSION"
+      ]
+    }
+  ]
+}

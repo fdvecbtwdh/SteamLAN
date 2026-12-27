@@ -6,7 +6,7 @@
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
-| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 先做（静态分析完成） |
+| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化，SteamLAN 管理器 v1.1 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP（`GameAssembly.dll` + `UnityPlayer.dll`） | 二期 |
 
 ## 文档
@@ -15,7 +15,8 @@
 - [Defilade 实现方案](docs/design-defilade.md)
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
 - [gbe_fork 崩溃根因与修复（Defilade 实测：建房 / 开战 / 双开互连）](docs/gbe-fork-fix.md)
-- [懒人包安装器（设计 + 验证记录）](docs/installer.md) / [使用说明](installer/README.md)
+- [SteamLAN 管理器 v1.1（多游戏预设 + 组件勾选，单文件 EXE）：设计、预设 schema、验证记录](docs/manager.md) / [使用说明](installer/README.md)
+- [v1.0 旧版安装器记录（已取代）](docs/installer.md)
 
 ## 目录
 
@@ -24,7 +25,7 @@ docs/            调研、方案、分析记录
 games/defilade/  Defilade 专用文件（profile / 脚本 / 测试记录）
 games/bigwalk/   Big Walk（二期）
 src/proxy/       steam_api64 trace/修复代理（M0 + ConvertPingLocationToString 修复）
-installer/       单文件懒人包安装器（stub.cmd + install.ps1 / uninstall.ps1 + build_installer.py）
+installer/       SteamLAN 管理器（ManagerGui.cs + presets/*.json + app.manifest + assets + build_installer.py；v1.0 旧 ps1 也在）
 dist/            构建产物（.gitignore；python installer/build_installer.py 生成）
 ```
 

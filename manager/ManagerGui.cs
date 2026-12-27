@@ -1,0 +1,2440 @@
+// SteamLAN Manager v1.1  (thin client)
+// -----------------------------------------------------------------------------
+// Small standalone C# WinForms exe (no payload embedded).  Every start it:
+//   1. scans the local Steam libraries (registry + libraryfolders.vdf +
+//      appmanifest_*.acf) to list every installed Steam game;
+//   2. fetches the compatibility presets from the SteamLAN GitHub repository
+//      (presets/index.json + presets/<id>.json; mirrors raw.githubusercontent /
+//      cdn.jsdelivr / github.com raw; env STEAMLAN_PRESETS_BASE can point to a
+//      local folder or another URL for offline/testing);
+//   3. for a supported game shows its components (checkbox + installed state),
+//      downloads the component zip from the URL in the preset (GitHub Release
+//      asset; env STEAMLAN_ASSETS_BASE overrides the base for tests/offline),
+//      verifies sha256/size, reads manifest.json from the zip and applies the
+//      install actions described there (copy files, generate templates, backup);
+//   4. uninstall uses the component manifest saved in the game dir at install.
+//
+// All game/component specifics live in presets/*.json and the component zips'
+// manifest.json — nothing about Defilade is hardcoded here.
+//
+// Command line (scripts / tests):
+//   SteamLAN-Manager-v1.1.exe --scan
+//   SteamLAN-Manager-v1.1.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
+// Environment:
+//   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
+//   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json
+//   STEAMLAN_ASSETS_BASE   base URL or local directory replacing the directory
+//                          part of component asset URLs (uses the file name)
+//   STEAMLAN_NICK          nickname written into generated config (default %USERNAME%)
+//   STEAMLAN_PROXY         HTTP proxy for downloads, e.g. http://127.0.0.1:7890
+// -----------------------------------------------------------------------------
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace SteamLAN
+{
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            bool scan = false, install = false, uninstall = false;
+            string dir = null, nick = null, game = null, comps = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                string al = args[i].ToLowerInvariant();
+                if (al == "--scan" || al == "--list-games") scan = true;
+                else if (al == "--silent") { install = true; }
+                else if (al == "--install") install = true;
+                else if (al == "--uninstall") uninstall = true;
+                else if (al == "--dir" && i + 1 < args.Length) dir = args[++i];
+                else if (al == "--nick" && i + 1 < args.Length) nick = args[++i];
+                else if (al == "--game" && i + 1 < args.Length) game = args[++i];
+                else if (al == "--components" && i + 1 < args.Length) comps = args[++i];
+            }
+
+            if (scan)
+            {
+                string src, err;
+                List<Preset> presets = PresetClient.Load(out src, out err);
+                if (err != null) Console.WriteLine("[presets] ERROR: " + err);
+                else Console.WriteLine("[presets] source=" + src + " count=" + presets.Count);
+                foreach (Preset p in presets)
+                    Console.WriteLine("[preset] " + p.Id + " appid=" + p.AppId + " status=" + p.Status + " components=" + p.ComponentIds());
+                List<GameItem> items = Core.ScanGames(presets);
+                if (items.Count == 0) Console.WriteLine("[scan] no Steam games found");
+                foreach (GameItem it in items)
+                    Console.WriteLine("[scan] " + (string.IsNullOrEmpty(it.AppId) ? "-" : it.AppId) + " | " + it.Name + " | " +
+                                      Core.SupportTag(it) + " | " + it.Dir);
+                return 0;
+            }
+            if (install)
+            {
+                try
+                {
+                    string src, perr;
+                    List<Preset> presets = PresetClient.Load(out src, out perr);
+                    if (perr != null) throw new Exception("读取兼容列表失败：" + perr);
+                    if (string.IsNullOrEmpty(dir)) dir = Core.AutoDetectDir(presets);
+                    Preset preset = Core.ResolvePreset(presets, game, dir);
+                    if (preset == null) throw new Exception("找不到适用的预设：" + (dir == null ? "(没有找到游戏目录)" : dir));
+                    List<ComponentDef> cs = Core.SelectComponents(preset, comps);
+                    if (string.IsNullOrEmpty(nick)) nick = Core.DefaultNick();
+                    Core.InstallComponents(dir, preset, cs, nick, delegate(int p, string msg) { Console.WriteLine("[install] " + msg); });
+                    Console.WriteLine("[install] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[install] ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+            if (uninstall)
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(dir))
+                    {
+                        string envDir = Environment.GetEnvironmentVariable("STEAMLAN_GAME_DIR");
+                        if (!string.IsNullOrEmpty(envDir)) dir = envDir;
+                    }
+                    if (string.IsNullOrEmpty(dir)) throw new Exception("请用 --dir 指定游戏目录（或设 STEAMLAN_GAME_DIR）");
+                    List<string> ids = Core.ParseComponentList(comps);
+                    if (ids.Count == 0) ids = Core.SavedCompIds(dir);
+                    if (ids.Count == 0) throw new Exception("目录里没有找到已安装的 SteamLAN 组件：" + dir);
+                    Core.UninstallComponents(dir, ids, delegate(int p, string msg) { Console.WriteLine("[uninstall] " + msg); });
+                    Console.WriteLine("[uninstall] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[uninstall] ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+            return 0;
+        }
+    }
+
+    // ------------------------------------------------------------- presets
+    class ComponentDef
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Description = "";
+        public string Version = "";
+        public string Url = "";
+        public string Sha256 = "";
+        public long Size;
+        public List<string> InstalledIf = new List<string>();
+    }
+
+    class Preset
+    {
+        public string Id = "";
+        public string Name = "";
+        public string AppId = "";
+        public string Status = "supported";
+        public string GameExe = "";
+        public string Version = "";
+        public string Summary = "";
+        public List<string> GameFiles = new List<string>();
+        public List<ComponentDef> Components = new List<ComponentDef>();
+
+        public bool IsSupported { get { return Status == "supported"; } }
+        public bool IsPlanned { get { return Status == "planned"; } }
+
+        public string ComponentIds()
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (ComponentDef c in Components)
+            {
+                if (sb.Length > 0) sb.Append(",");
+                sb.Append(c.Id);
+            }
+            return sb.ToString();
+        }
+    }
+
+    static class JsonHelp
+    {
+        public static string Str(Dictionary<string, object> d, string k)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null) return v.ToString();
+            return null;
+        }
+
+        public static long Long(Dictionary<string, object> d, string k)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(k, out v) || v == null) return 0;
+            try
+            {
+                if (v is long) return (long)v;
+                if (v is int) return (long)(int)v;
+                if (v is double) return (long)(double)v;
+                long r;
+                if (long.TryParse(v.ToString(), out r)) return r;
+            }
+            catch { }
+            return 0;
+        }
+
+        public static List<object> ListOf(object o)
+        {
+            List<object> r = new List<object>();
+            if (o == null || o is string) return r;
+            IEnumerable e = o as IEnumerable;
+            if (e != null) foreach (object x in e) r.Add(x);
+            return r;
+        }
+
+        public static List<object> ListAt(Dictionary<string, object> d, string k)
+        {
+            return ListOf(d != null && d.ContainsKey(k) ? d[k] : null);
+        }
+
+        public static List<string> StrListAt(Dictionary<string, object> d, string k)
+        {
+            List<string> r = new List<string>();
+            foreach (object o in ListAt(d, k)) if (o != null) r.Add(o.ToString());
+            return r;
+        }
+
+        public static Dictionary<string, object> DictAt(Dictionary<string, object> d, string k)
+        {
+            if (d == null || !d.ContainsKey(k)) return null;
+            return d[k] as Dictionary<string, object>;
+        }
+    }
+
+    // ------------------------------------------------ presets from GitHub/disk
+    static class PresetClient
+    {
+        public static readonly string[] Mirrors = new string[] {
+            "https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main",
+            "https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main",
+            "https://github.com/fdvecbtwdh/SteamLAN/raw/main",
+        };
+
+        public static string UserAgent() { return "SteamLAN-Manager/" + Core.Version + " (+https://github.com/fdvecbtwdh/SteamLAN)"; }
+
+        public static bool IsLocal(string baseStr)
+        {
+            if (string.IsNullOrEmpty(baseStr)) return false;
+            return baseStr.IndexOf("://", StringComparison.Ordinal) < 0;
+        }
+
+        static void ApplyProxy(HttpWebRequest req)
+        {
+            string p = Environment.GetEnvironmentVariable("STEAMLAN_PROXY");
+            if (!string.IsNullOrEmpty(p)) req.Proxy = new WebProxy(p.Trim());
+        }
+
+        public static string HttpGetText(string url, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = UserAgent();
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            ApplyProxy(req);
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (Stream s = resp.GetResponseStream())
+            using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
+        static string FetchText(string baseStr, string rel)
+        {
+            // baseStr may point at the repo root (…/SteamLAN/main) or directly at its
+            // presets folder (…/presets): try "<base>/presets/x" then "<base>/x".
+            string rel2 = rel.StartsWith("presets/", StringComparison.OrdinalIgnoreCase) ? rel.Substring(8) : null;
+            if (IsLocal(baseStr))
+            {
+                string p = Path.Combine(baseStr, rel.Replace('/', '\\'));
+                if (File.Exists(p)) return File.ReadAllText(p, Encoding.UTF8);
+                if (rel2 != null)
+                {
+                    string p2 = Path.Combine(baseStr, rel2.Replace('/', '\\'));
+                    if (File.Exists(p2)) return File.ReadAllText(p2, Encoding.UTF8);
+                }
+                throw new Exception("本地找不到文件：" + p);
+            }
+            try
+            {
+                return HttpGetText(baseStr.TrimEnd('/') + "/" + rel, 12000);
+            }
+            catch (Exception ex)
+            {
+                if (rel2 == null) throw;
+                try { return HttpGetText(baseStr.TrimEnd('/') + "/" + rel2, 12000); }
+                catch { throw ex; }
+            }
+        }
+
+        struct Entry { public string Id; public string File; }
+
+        static List<Entry> ParseIndex(string json)
+        {
+            List<Entry> r = new List<Entry>();
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> d = ser.DeserializeObject(json) as Dictionary<string, object>;
+            if (d == null) throw new Exception("presets/index.json 格式错误");
+            foreach (object o in JsonHelp.ListAt(d, "presets"))
+            {
+                Dictionary<string, object> od = o as Dictionary<string, object>;
+                Entry e = new Entry();
+                if (od != null)
+                {
+                    e.Id = JsonHelp.Str(od, "id") ?? "";
+                    e.File = JsonHelp.Str(od, "file") ?? (e.Id.Length > 0 ? e.Id + ".json" : "");
+                }
+                else if (o != null)
+                {
+                    e.Id = o.ToString();
+                    e.File = e.Id + ".json";
+                }
+                if (!string.IsNullOrEmpty(e.Id) && !string.IsNullOrEmpty(e.File)) r.Add(e);
+            }
+            return r;
+        }
+
+        static List<Preset> LoadFromBase(string baseStr)
+        {
+            List<Preset> list = new List<Preset>();
+            string indexText = FetchText(baseStr, "presets/index.json");
+            List<Entry> entries = ParseIndex(indexText);
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            foreach (Entry e in entries)
+            {
+                string txt = FetchText(baseStr, "presets/" + e.File);
+                Dictionary<string, object> d = ser.DeserializeObject(txt) as Dictionary<string, object>;
+                if (d == null) throw new Exception("preset 文件格式错误：presets/" + e.File);
+                Preset p = ParsePreset(d);
+                if (string.IsNullOrEmpty(p.Id)) p.Id = e.Id;
+                list.Add(p);
+            }
+            List<Preset> sorted = new List<Preset>();
+            foreach (Preset p in list) if (p.IsSupported) sorted.Add(p);
+            foreach (Preset p in list) if (!p.IsSupported) sorted.Add(p);
+            return sorted;
+        }
+
+        // Returns the presets (supported first). On failure returns an empty list and sets error.
+        public static List<Preset> Load(out string sourceUsed, out string error)
+        {
+            sourceUsed = null;
+            error = null;
+            List<string> bases = new List<string>();
+            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
+            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
+            else foreach (string m in Mirrors) bases.Add(m);
+
+            string lastErr = null;
+            foreach (string b in bases)
+            {
+                try
+                {
+                    List<Preset> list = LoadFromBase(b);
+                    sourceUsed = b;
+                    return list;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
+            }
+            error = lastErr == null ? "没有可用的兼容列表来源" : lastErr;
+            return new List<Preset>();
+        }
+
+        static Preset ParsePreset(Dictionary<string, object> d)
+        {
+            Preset p = new Preset();
+            p.Id = JsonHelp.Str(d, "id") ?? "";
+            p.Name = JsonHelp.Str(d, "name") ?? p.Id;
+            p.AppId = JsonHelp.Str(d, "appid") ?? "";
+            p.Status = JsonHelp.Str(d, "status") ?? "supported";
+            p.GameExe = JsonHelp.Str(d, "game_exe") ?? "";
+            p.Version = JsonHelp.Str(d, "version") ?? "";
+            p.Summary = JsonHelp.Str(d, "summary") ?? "";
+            p.GameFiles = JsonHelp.StrListAt(d, "game_files");
+            foreach (object co in JsonHelp.ListAt(d, "components"))
+            {
+                Dictionary<string, object> cd = co as Dictionary<string, object>;
+                if (cd == null) continue;
+                ComponentDef c = new ComponentDef();
+                c.Id = JsonHelp.Str(cd, "id") ?? "";
+                c.Name = JsonHelp.Str(cd, "name") ?? c.Id;
+                c.Description = JsonHelp.Str(cd, "description") ?? "";
+                c.Version = JsonHelp.Str(cd, "version") ?? "";
+                c.Url = JsonHelp.Str(cd, "url") ?? "";
+                c.Sha256 = JsonHelp.Str(cd, "sha256") ?? "";
+                c.Size = JsonHelp.Long(cd, "size");
+                c.InstalledIf = JsonHelp.StrListAt(cd, "installed_if");
+                if (c.Id.Length > 0) p.Components.Add(c);
+            }
+            return p;
+        }
+
+        // component asset url, possibly overridden by STEAMLAN_ASSETS_BASE
+        public static string ResolveAssetUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return url;
+            string ab = Environment.GetEnvironmentVariable("STEAMLAN_ASSETS_BASE");
+            if (string.IsNullOrEmpty(ab)) return url;
+            ab = ab.Trim();
+            string name = AssetFileName(url);
+            if (IsLocal(ab)) return Path.Combine(ab, name);
+            return ab.TrimEnd('/') + "/" + name;
+        }
+
+        public static string AssetFileName(string url)
+        {
+            string u = url;
+            int q = u.IndexOf('?');
+            if (q >= 0) u = u.Substring(0, q);
+            u = u.TrimEnd('/');
+            int i = u.LastIndexOf('/');
+            if (i >= 0) u = u.Substring(i + 1);
+            try { u = Uri.UnescapeDataString(u); } catch { }
+            return u;
+        }
+
+        // download to file with progress callback (done, total; total may be 0 if unknown)
+        public static void DownloadToFile(string url, string destPath, long expectedSize, Action<long, long> progress)
+        {
+            if (IsLocal(url))
+            {
+                if (!File.Exists(url)) throw new Exception("本地找不到组件文件：" + url);
+                long len = new FileInfo(url).Length;
+                File.Copy(url, destPath, true);
+                if (progress != null) progress(len, len);
+                return;
+            }
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = UserAgent();
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 60000;
+            req.AllowAutoRedirect = true;
+            req.AutomaticDecompression = DecompressionMethods.None;
+            ApplyProxy(req);
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            {
+                long total = resp.ContentLength;
+                if (total <= 0) total = expectedSize;
+                using (Stream s = resp.GetResponseStream())
+                using (FileStream fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    byte[] buf = new byte[65536];
+                    long done = 0;
+                    int lastPct = -1;
+                    while (true)
+                    {
+                        int n = s.Read(buf, 0, buf.Length);
+                        if (n <= 0) break;
+                        fs.Write(buf, 0, n);
+                        done += n;
+                        if (progress != null)
+                        {
+                            int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                            if (pct != lastPct) { lastPct = pct; progress(done, total); }
+                        }
+                    }
+                    if (progress != null) progress(done, total > 0 ? total : done);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------ component manifest
+    class FileMap
+    {
+        public string From;
+        public string To;
+    }
+
+    class GenFile
+    {
+        public string To;
+        public string Template;
+    }
+
+    class BackupRule
+    {
+        public string File;
+        public string To;
+    }
+
+    class RestoreRule
+    {
+        public string From;
+        public string To;
+    }
+
+    class ComponentManifest
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Version = "";
+        public string Game = "";
+        public List<FileMap> Files = new List<FileMap>();
+        public List<GenFile> Generate = new List<GenFile>();
+        public List<BackupRule> Backup = new List<BackupRule>();
+        public List<RestoreRule> Restore = new List<RestoreRule>();
+        public List<string> Remove = new List<string>();
+        public Dictionary<string, string> InstalledFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public static ComponentManifest FromJson(string json)
+        {
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> d = ser.DeserializeObject(json) as Dictionary<string, object>;
+            if (d == null) throw new Exception("manifest.json 格式错误");
+            ComponentManifest m = new ComponentManifest();
+            m.Id = JsonHelp.Str(d, "id") ?? "";
+            m.Name = JsonHelp.Str(d, "name") ?? m.Id;
+            m.Version = JsonHelp.Str(d, "version") ?? "";
+            m.Game = JsonHelp.Str(d, "game") ?? "";
+            foreach (object o in JsonHelp.ListAt(d, "files"))
+            {
+                Dictionary<string, object> f = o as Dictionary<string, object>;
+                if (f == null) continue;
+                FileMap fm = new FileMap();
+                fm.From = JsonHelp.Str(f, "from") ?? "";
+                fm.To = JsonHelp.Str(f, "to") ?? "";
+                if (fm.From.Length > 0 && fm.To.Length > 0) m.Files.Add(fm);
+            }
+            foreach (object o in JsonHelp.ListAt(d, "generate"))
+            {
+                Dictionary<string, object> g = o as Dictionary<string, object>;
+                if (g == null) continue;
+                GenFile gm = new GenFile();
+                gm.To = JsonHelp.Str(g, "to") ?? "";
+                gm.Template = JsonHelp.Str(g, "template") ?? "";
+                if (gm.To.Length > 0) m.Generate.Add(gm);
+            }
+            foreach (object o in JsonHelp.ListAt(d, "backup"))
+            {
+                Dictionary<string, object> b = o as Dictionary<string, object>;
+                if (b == null) continue;
+                BackupRule br = new BackupRule();
+                br.File = JsonHelp.Str(b, "file") ?? "";
+                br.To = JsonHelp.Str(b, "to") ?? "";
+                if (br.File.Length > 0 && br.To.Length > 0) m.Backup.Add(br);
+            }
+            Dictionary<string, object> ud = JsonHelp.DictAt(d, "uninstall");
+            if (ud != null)
+            {
+                foreach (object o in JsonHelp.ListAt(ud, "restore"))
+                {
+                    Dictionary<string, object> r = o as Dictionary<string, object>;
+                    if (r == null) continue;
+                    RestoreRule rr = new RestoreRule();
+                    rr.From = JsonHelp.Str(r, "from") ?? "";
+                    rr.To = JsonHelp.Str(r, "to") ?? "";
+                    if (rr.From.Length > 0 && rr.To.Length > 0) m.Restore.Add(rr);
+                }
+                m.Remove = JsonHelp.StrListAt(ud, "remove");
+            }
+            Dictionary<string, object> inst = JsonHelp.DictAt(d, "installed_files");
+            if (inst != null)
+                foreach (KeyValuePair<string, object> kv in inst)
+                    m.InstalledFiles[kv.Key] = kv.Value == null ? "" : kv.Value.ToString();
+            return m;
+        }
+
+        public string ToJson()
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["schema"] = 1;
+            d["id"] = Id;
+            d["name"] = Name;
+            d["version"] = Version;
+            d["game"] = Game;
+            List<object> files = new List<object>();
+            foreach (FileMap f in Files)
+            {
+                Dictionary<string, string> x = new Dictionary<string, string>();
+                x["from"] = f.From; x["to"] = f.To; files.Add(x);
+            }
+            d["files"] = files;
+            List<object> gen = new List<object>();
+            foreach (GenFile g in Generate)
+            {
+                Dictionary<string, string> x = new Dictionary<string, string>();
+                x["to"] = g.To; x["template"] = g.Template; gen.Add(x);
+            }
+            d["generate"] = gen;
+            List<object> bak = new List<object>();
+            foreach (BackupRule b in Backup)
+            {
+                Dictionary<string, string> x = new Dictionary<string, string>();
+                x["file"] = b.File; x["to"] = b.To; bak.Add(x);
+            }
+            d["backup"] = bak;
+            Dictionary<string, object> un = new Dictionary<string, object>();
+            List<object> rst = new List<object>();
+            foreach (RestoreRule r in Restore)
+            {
+                Dictionary<string, string> x = new Dictionary<string, string>();
+                x["from"] = r.From; x["to"] = r.To; rst.Add(x);
+            }
+            un["restore"] = rst;
+            un["remove"] = Remove.ToArray();
+            d["uninstall"] = un;
+            Dictionary<string, string> inf = new Dictionary<string, string>();
+            foreach (KeyValuePair<string, string> kv in InstalledFiles) inf[kv.Key] = kv.Value;
+            d["installed_files"] = inf;
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            return ser.Serialize(d);
+        }
+    }
+
+    // ---------------------------------------------------------------- core
+    class GameItem
+    {
+        public string AppId = "";
+        public string Name = "";
+        public string Dir = "";
+        public Preset Preset;
+        public bool Custom;
+        public bool Planned;
+    }
+
+    static class Core
+    {
+        public const string Version = "1.1";
+        public const string InfoName = "SteamLAN_安装信息.txt";
+
+        public static string ExePath()
+        {
+            return Process.GetCurrentProcess().MainModule.FileName;
+        }
+
+        public static string DefaultNick()
+        {
+            string n = Environment.GetEnvironmentVariable("STEAMLAN_NICK");
+            if (!string.IsNullOrEmpty(n)) n = n.Trim();
+            if (string.IsNullOrEmpty(n)) n = Environment.UserName;
+            if (string.IsNullOrEmpty(n)) n = "Player";
+            n = string.Join(" ", n.Split(new char[] { '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
+            if (n.Length == 0) n = "Player";
+            return n;
+        }
+
+        static string ReadReg(RegistryKey hive, string sub, string name)
+        {
+            try
+            {
+                using (RegistryKey k = hive.OpenSubKey(sub))
+                {
+                    if (k == null) return null;
+                    object v = k.GetValue(name);
+                    return v == null ? null : v.ToString();
+                }
+            }
+            catch { return null; }
+        }
+
+        static bool ListHas(List<string> list, string s)
+        {
+            foreach (string x in list) if (string.Equals(x, s, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static void AddRoot(List<string> roots, string r)
+        {
+            if (string.IsNullOrEmpty(r)) return;
+            r = r.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+            if (r.Length > 0 && !ListHas(roots, r)) roots.Add(r);
+        }
+
+        public static List<string> FindSteamLibs()
+        {
+            List<string> roots = new List<string>();
+            AddRoot(roots, ReadReg(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"));
+            AddRoot(roots, ReadReg(Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath"));
+            AddRoot(roots, ReadReg(Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"));
+
+            List<string> libs = new List<string>();
+            foreach (string r in roots)
+            {
+                if (!ListHas(libs, r)) libs.Add(r);
+                string vdf = Path.Combine(r, @"steamapps\libraryfolders.vdf");
+                if (File.Exists(vdf))
+                {
+                    try
+                    {
+                        string txt = File.ReadAllText(vdf);
+                        foreach (Match m in Regex.Matches(txt, @"(?mi)^\s*""path""\s+""((?:[^""\\]|\\.)+)"""))
+                        {
+                            string p = m.Groups[1].Value.Replace(@"\\", @"\").TrimEnd('\\');
+                            if (p.Length > 0 && !ListHas(libs, p)) libs.Add(p);
+                        }
+                        foreach (Match m in Regex.Matches(txt, @"(?mi)^\s*""\d+""\s+""((?:[^""\\]|\\.)+)"""))
+                        {
+                            string p = m.Groups[1].Value.Replace(@"\\", @"\").TrimEnd('\\');
+                            if (p.Length > 0 && !ListHas(libs, p)) libs.Add(p);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return libs;
+        }
+
+        public static bool IsGameDir(string dir, Preset preset)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                if (preset != null && !string.IsNullOrEmpty(preset.GameExe))
+                {
+                    if (!File.Exists(Path.Combine(dir, preset.GameExe))) return false;
+                    foreach (string f in preset.GameFiles)
+                        if (!File.Exists(Path.Combine(dir, f.Replace('/', '\\')))) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static bool MatchesPresetFiles(Preset p, string dir)
+        {
+            if (p == null || string.IsNullOrEmpty(p.GameExe) || string.IsNullOrEmpty(dir)) return false;
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                if (!File.Exists(Path.Combine(dir, p.GameExe))) return false;
+                foreach (string f in p.GameFiles)
+                    if (!File.Exists(Path.Combine(dir, f.Replace('/', '\\')))) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static Preset MatchPreset(List<Preset> presets, string appid, string dir)
+        {
+            if (!string.IsNullOrEmpty(appid))
+                foreach (Preset p in presets)
+                    if (p.AppId == appid && (p.IsSupported || p.IsPlanned)) return p;
+            foreach (Preset p in presets)
+                if (p.IsSupported && MatchesPresetFiles(p, dir)) return p;
+            return null;
+        }
+
+        public static string SupportTag(GameItem it)
+        {
+            if (it.Preset == null) return "unsupported";
+            if (it.Planned) return "planned:" + it.Preset.Id;
+            return "supported:" + it.Preset.Id;
+        }
+
+        static void AddItem(List<GameItem> items, string appid, string name, string dir, bool custom)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            string full;
+            try { full = Path.GetFullPath(dir.Trim().Trim('"')); } catch { return; }
+            if (!Directory.Exists(full)) return;
+            foreach (GameItem x in items) if (string.Equals(x.Dir, full, StringComparison.OrdinalIgnoreCase)) return;
+            GameItem it = new GameItem();
+            it.AppId = appid ?? "";
+            it.Name = string.IsNullOrEmpty(name) ? Path.GetFileName(full.TrimEnd('\\')) : name;
+            it.Dir = full;
+            it.Custom = custom;
+            items.Add(it);
+        }
+
+        public static List<GameItem> ScanGames(List<Preset> presets)
+        {
+            List<GameItem> items = new List<GameItem>();
+            List<string> libs = FindSteamLibs();
+            foreach (string lib in libs)
+            {
+                string ss = Path.Combine(lib, @"steamapps");
+                if (!Directory.Exists(ss)) continue;
+                string[] acfs;
+                try { acfs = Directory.GetFiles(ss, "appmanifest_*.acf"); } catch { continue; }
+                foreach (string acf in acfs)
+                {
+                    try
+                    {
+                        string at = File.ReadAllText(acf);
+                        Match am = Regex.Match(at, @"(?mi)^\s*""appid""\s+""([^""]+)""");
+                        string appid = am.Success ? am.Groups[1].Value : "";
+                        if (appid.Length == 0)
+                        {
+                            Match fm = Regex.Match(Path.GetFileNameWithoutExtension(acf), @"appmanifest_(\d+)");
+                            if (fm.Success) appid = fm.Groups[1].Value;
+                        }
+                        Match nm = Regex.Match(at, @"(?mi)^\s*""name""\s+""([^""]*)""");
+                        string name = nm.Success ? nm.Groups[1].Value : "";
+                        Match im = Regex.Match(at, @"(?mi)^\s*""installdir""\s+""([^""]+)""");
+                        if (!im.Success) continue;
+                        string dir = Path.Combine(lib, @"steamapps\common\" + im.Groups[1].Value);
+                        AddItem(items, appid, name, dir, false);
+                    }
+                    catch { }
+                }
+            }
+            string envDir = Environment.GetEnvironmentVariable("STEAMLAN_GAME_DIR");
+            if (!string.IsNullOrEmpty(envDir)) AddItem(items, "", Path.GetFileName(envDir.TrimEnd('\\')), envDir, true);
+
+            foreach (GameItem it in items)
+            {
+                it.Preset = MatchPreset(presets, it.AppId, it.Dir);
+                it.Planned = it.Preset != null && it.Preset.IsPlanned;
+            }
+
+            List<GameItem> ordered = new List<GameItem>();
+            foreach (GameItem it in items) if (it.Custom) ordered.Add(it);
+            ordered.Sort(delegate(GameItem a, GameItem b) { return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+            List<GameItem> rest = new List<GameItem>();
+            foreach (GameItem it in items) if (!it.Custom) rest.Add(it);
+            rest.Sort(delegate(GameItem a, GameItem b)
+            {
+                int ra = a.Preset != null && !a.Planned ? 0 : (a.Planned ? 1 : 2);
+                int rb = b.Preset != null && !b.Planned ? 0 : (b.Planned ? 1 : 2);
+                if (ra != rb) return ra - rb;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            ordered.AddRange(rest);
+            return ordered;
+        }
+
+        public static Preset ResolvePreset(List<Preset> presets, string gameId, string dir)
+        {
+            if (!string.IsNullOrEmpty(gameId))
+            {
+                foreach (Preset p in presets) if (string.Equals(p.Id, gameId, StringComparison.OrdinalIgnoreCase)) return p;
+                return null;
+            }
+            if (!string.IsNullOrEmpty(dir))
+            {
+                foreach (Preset p in presets)
+                    if (p.IsSupported && MatchesPresetFiles(p, dir)) return p;
+                return null;
+            }
+            return null;
+        }
+
+        public static string AutoDetectDir(List<Preset> presets)
+        {
+            string envDir = Environment.GetEnvironmentVariable("STEAMLAN_GAME_DIR");
+            if (!string.IsNullOrEmpty(envDir) && Directory.Exists(envDir)) return envDir;
+            foreach (GameItem it in ScanGames(presets))
+                if (it.Preset != null && it.Preset.IsSupported) return it.Dir;
+            return null;
+        }
+
+        public static List<string> ParseComponentList(string csv)
+        {
+            List<string> ids = new List<string>();
+            if (string.IsNullOrEmpty(csv)) return ids;
+            foreach (string raw in csv.Split(','))
+            {
+                string id = raw.Trim();
+                if (id.Length > 0) ids.Add(id);
+            }
+            return ids;
+        }
+
+        public static List<ComponentDef> SelectComponents(Preset preset, string csv)
+        {
+            List<ComponentDef> list = new List<ComponentDef>();
+            if (preset == null) return list;
+            List<string> ids = ParseComponentList(csv);
+            if (ids.Count > 0)
+            {
+                foreach (string id in ids)
+                {
+                    bool found = false;
+                    foreach (ComponentDef c in preset.Components)
+                        if (string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)) { list.Add(c); found = true; }
+                    if (!found) throw new Exception("预设 " + preset.Id + " 没有组件：" + id);
+                }
+                return list;
+            }
+            foreach (ComponentDef c in preset.Components) list.Add(c);
+            return list;
+        }
+
+        public static string GetMachineSteamId()
+        {
+            string s = (Environment.MachineName + "|steamlan").ToLowerInvariant();
+            uint h = 2166136261u;
+            foreach (char ch in s)
+            {
+                h ^= (uint)ch;
+                h = unchecked(h * 16777619u);
+            }
+            uint x = h % 2147483648u;
+            if (x < 16777216u) x += 16777216u;
+            ulong id = 76561197960265728UL + (ulong)x;
+            return id.ToString();
+        }
+
+        public static string Sha256Hex(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] h = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder(h.Length * 2);
+                foreach (byte b in h) sb.Append(b.ToString("X2"));
+                return sb.ToString();
+            }
+        }
+
+        public static bool IsInstalled(string dir, ComponentDef c)
+        {
+            if (c == null || c.InstalledIf.Count == 0) return false;
+            try
+            {
+                foreach (string rel in c.InstalledIf)
+                {
+                    string p = Path.Combine(dir, rel.Replace('/', '\\'));
+                    if (!File.Exists(p) && !Directory.Exists(p)) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static string SizeText(long size)
+        {
+            if (size <= 0) return "";
+            if (size >= 1024L * 1024L) return string.Format("{0:0.0} MB", size / (1024.0 * 1024.0));
+            if (size >= 1024) return string.Format("{0:0} KB", size / 1024.0);
+            return size + " B";
+        }
+
+        public static string NormalizeRel(string rel)
+        {
+            return (rel ?? "").Replace('/', '\\').TrimStart('\\');
+        }
+
+        public static string ComponentFile(string id)
+        {
+            return "SteamLAN_" + id + ".json";
+        }
+
+        public static List<string> SavedCompIds(string gameDir)
+        {
+            List<string> ids = new List<string>();
+            try
+            {
+                if (!Directory.Exists(gameDir)) return ids;
+                foreach (string f in Directory.GetFiles(gameDir, "SteamLAN_*.json"))
+                {
+                    string n = Path.GetFileNameWithoutExtension(f);
+                    if (n.Length > 9 && n.StartsWith("SteamLAN_", StringComparison.OrdinalIgnoreCase))
+                        ids.Add(n.Substring(9));
+                }
+            }
+            catch { }
+            return ids;
+        }
+
+        public static Dictionary<string, string> ReadInfo(string dir)
+        {
+            string p = Path.Combine(dir, InfoName);
+            if (!File.Exists(p)) return null;
+            try
+            {
+                Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string line in File.ReadAllLines(p, Encoding.UTF8))
+                {
+                    int i = line.IndexOf('=');
+                    if (i > 0) d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                }
+                return d;
+            }
+            catch { return null; }
+        }
+
+        static void WriteInfo(string dir, string gameId, string gameExe, string nick, string sid, List<string> compIds)
+        {
+            string p = Path.Combine(dir, InfoName);
+            if (compIds == null || compIds.Count == 0)
+            {
+                if (File.Exists(p)) File.Delete(p);
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.Append("[SteamLAN]\r\n");
+            sb.Append("version=" + Version + "\r\n");
+            sb.Append("installed=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n");
+            sb.Append("game=" + (gameId ?? "") + "\r\n");
+            sb.Append("game_exe=" + (gameExe ?? "") + "\r\n");
+            sb.Append("nick=" + (nick ?? "") + "\r\n");
+            sb.Append("account_steamid=" + (sid ?? "") + "\r\n");
+            sb.Append("components=" + string.Join(",", compIds.ToArray()) + "\r\n");
+            File.WriteAllText(p, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        static void DeleteDirRetry(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return;
+            for (int i = 0; i < 5; i++)
+            {
+                try
+                {
+                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                    if (!Directory.Exists(dir)) return;
+                }
+                catch { }
+                Thread.Sleep(150);
+            }
+        }
+
+        public static int ProcessCount(string exeName)
+        {
+            string pn = Path.GetFileNameWithoutExtension(exeName ?? "");
+            if (pn.Length == 0) return 0;
+            try { return Process.GetProcessesByName(pn).Length; } catch { return 0; }
+        }
+
+        static void Report(Action<int, string> report, int p, string msg)
+        {
+            if (report != null) report(p, msg);
+        }
+
+        // ---- apply one component manifest (install) ----
+        public static List<string> ApplyInstall(string gameDir, string extractDir, ComponentManifest m, string nick, string sid)
+        {
+            List<string> done = new List<string>();
+            foreach (BackupRule b in m.Backup)
+            {
+                string target = Path.Combine(gameDir, NormalizeRel(b.File));
+                string bak = Path.Combine(gameDir, NormalizeRel(b.To));
+                string payloadFile = Path.Combine(extractDir, NormalizeRel(b.File));
+                if (!File.Exists(bak) && File.Exists(target) && File.Exists(payloadFile))
+                {
+                    if (!string.Equals(Sha256Hex(target), Sha256Hex(payloadFile), StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Copy(target, bak, true);
+                        done.Add("已备份原版 " + b.File + " → " + b.To);
+                    }
+                }
+            }
+            m.InstalledFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FileMap f in m.Files)
+            {
+                string src = Path.Combine(extractDir, NormalizeRel(f.From));
+                string dst = Path.Combine(gameDir, NormalizeRel(f.To));
+                if (!File.Exists(src)) throw new Exception("组件包缺少文件：" + f.From);
+                string dd = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
+                File.Copy(src, dst, true);
+                m.InstalledFiles[NormalizeRel(f.To)] = Sha256Hex(dst);
+            }
+            foreach (GenFile g in m.Generate)
+            {
+                string txt = (g.Template ?? "").Replace("${NICK}", nick).Replace("${STEAMID}", sid).Replace("${ACCOUNT_NAME}", nick);
+                string dst = Path.Combine(gameDir, NormalizeRel(g.To));
+                string dd = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
+                File.WriteAllText(dst, txt, new UTF8Encoding(false));
+                m.InstalledFiles[NormalizeRel(g.To)] = Sha256Hex(dst);
+            }
+            File.WriteAllText(Path.Combine(gameDir, ComponentFile(m.Id)), m.ToJson(), new UTF8Encoding(false));
+            return done;
+        }
+
+        public static List<string> ApplyUninstall(string gameDir, ComponentManifest m)
+        {
+            List<string> done = new List<string>();
+            foreach (RestoreRule r in m.Restore)
+            {
+                string target = Path.Combine(gameDir, NormalizeRel(r.To));
+                string bak = Path.Combine(gameDir, NormalizeRel(r.From));
+                if (File.Exists(bak))
+                {
+                    File.Copy(bak, target, true);
+                    File.Delete(bak);
+                    done.Add("已还原原版 " + r.To + "（来自 " + r.From + "）");
+                }
+                else if (File.Exists(target))
+                {
+                    string was;
+                    bool ours = false;
+                    if (m.InstalledFiles.TryGetValue(NormalizeRel(r.To), out was) && !string.IsNullOrEmpty(was))
+                    {
+                        try { if (string.Equals(Sha256Hex(target), was, StringComparison.OrdinalIgnoreCase)) ours = true; } catch { }
+                    }
+                    if (ours)
+                    {
+                        File.Delete(target);
+                        done.Add("未找到原版备份，已删除 SteamLAN 版 " + r.To + "（请在 Steam 里「验证游戏文件完整性」还原原版）");
+                    }
+                    else done.Add("未找到原版备份，" + r.To + " 保持不动。");
+                }
+            }
+            foreach (string rel in m.Remove)
+            {
+                string p = Path.Combine(gameDir, NormalizeRel(rel));
+                if (File.Exists(p)) { File.Delete(p); done.Add("已删除 " + rel); }
+                else if (Directory.Exists(p)) { Directory.Delete(p, true); done.Add("已删除 " + rel + "\\"); }
+            }
+            string cf = Path.Combine(gameDir, ComponentFile(m.Id));
+            if (File.Exists(cf)) File.Delete(cf);
+            return done;
+        }
+
+        // ---- install components (download per preset, apply manifest) ----
+        public static void InstallComponents(string gameDir, Preset preset, List<ComponentDef> comps, string nick, Action<int, string> report)
+        {
+            if (preset == null || !preset.IsSupported) throw new Exception("这个游戏还没有可用的 SteamLAN 预设（或预设未启用）。");
+            if (comps == null || comps.Count == 0) throw new Exception("没有要安装的组件。");
+            if (!IsGameDir(gameDir, preset))
+                throw new Exception("不是有效的 " + preset.Name + " 游戏目录（需要包含 " + preset.GameExe + "）：" + (gameDir == null ? "" : gameDir));
+            gameDir = Path.GetFullPath(gameDir);
+            if (string.IsNullOrEmpty(nick)) nick = DefaultNick();
+            nick = nick.Trim();
+            if (nick.Length == 0) nick = DefaultNick();
+            if (ProcessCount(preset.GameExe) > 0)
+                throw new Exception(preset.Name + " 正在运行，请先关闭游戏再安装。");
+
+            string tmp = Path.Combine(Path.GetTempPath(), "SteamLAN_" + Guid.NewGuid().ToString("N").Substring(0, 10));
+            try
+            {
+                Report(report, 2, "准备安装组件…");
+                Directory.CreateDirectory(tmp);
+                string sid = GetMachineSteamId();
+                int n = comps.Count;
+                int span = Math.Max(10, 94 / n);
+                for (int ci = 0; ci < n; ci++)
+                {
+                    ComponentDef c = comps[ci];
+                    int p0 = 4 + ci * span;
+                    string url = PresetClient.ResolveAssetUrl(c.Url);
+                    if (string.IsNullOrEmpty(url)) throw new Exception("preset 缺少组件下载地址：" + c.Id);
+                    string zip = Path.Combine(tmp, c.Id + ".zip");
+                    Report(report, p0, "下载：" + c.Name + (c.Size > 0 ? "（" + SizeText(c.Size) + "）" : "") + "…");
+                    int lastP = -1;
+                    PresetClient.DownloadToFile(url, zip, c.Size, delegate(long done, long total)
+                    {
+                        if (total <= 0) total = c.Size;
+                        int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                        int pp = p0 + (int)(pct * (span * 0.55) / 100.0);
+                        if (pp != lastP) { lastP = pp; Report(report, pp, "下载：" + c.Name + " " + pct + "%"); }
+                    });
+                    if (c.Size > 0)
+                    {
+                        long actualSize = new FileInfo(zip).Length;
+                        if (actualSize != c.Size)
+                            throw new Exception("组件大小不符：" + c.Name + "（期望 " + c.Size + "，实际 " + actualSize + "）");
+                    }
+                    if (!string.IsNullOrEmpty(c.Sha256))
+                    {
+                        string actual = Sha256Hex(zip);
+                        if (!string.Equals(actual, c.Sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("组件校验失败（sha256 不一致）：" + c.Name);
+                    }
+                    Report(report, p0 + (int)(span * 0.62), "解压：" + c.Name + "…");
+                    string xdir = Path.Combine(tmp, "x_" + c.Id);
+                    Directory.CreateDirectory(xdir);
+                    ZipFile.ExtractToDirectory(zip, xdir);
+                    string mpath = Path.Combine(xdir, "manifest.json");
+                    if (!File.Exists(mpath)) throw new Exception("组件包缺少 manifest.json：" + c.Name);
+                    ComponentManifest m = ComponentManifest.FromJson(File.ReadAllText(mpath, Encoding.UTF8));
+                    if (!string.IsNullOrEmpty(m.Id) && !string.Equals(m.Id, c.Id, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("组件包 manifest.id（" + m.Id + "）与预设组件（" + c.Id + "）不一致");
+                    m.Id = c.Id;
+                    Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
+                    ApplyInstall(gameDir, xdir, m, nick, sid);
+                    Report(report, p0 + span - 1, "已安装：" + c.Name);
+                }
+                List<string> instIds = new List<string>();
+                foreach (ComponentDef c in preset.Components) if (IsInstalled(gameDir, c)) instIds.Add(c.Id);
+                WriteInfo(gameDir, preset.Id, preset.GameExe, nick, sid, instIds);
+                Report(report, 100, "安装完成");
+            }
+            finally
+            {
+                DeleteDirRetry(tmp);
+            }
+        }
+
+        // ---- uninstall components (uses the manifest saved at install time) ----
+        public static List<string> UninstallComponents(string gameDir, List<string> compIds, Action<int, string> report)
+        {
+            if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir)) throw new Exception("目录不存在：" + (gameDir == null ? "" : gameDir));
+            gameDir = Path.GetFullPath(gameDir);
+            if (compIds == null || compIds.Count == 0) throw new Exception("没有要卸载的组件。");
+            Dictionary<string, string> info = ReadInfo(gameDir);
+            if (info != null)
+            {
+                string exe = null;
+                info.TryGetValue("game_exe", out exe);
+                if (!string.IsNullOrEmpty(exe) && ProcessCount(exe) > 0)
+                    throw new Exception("游戏正在运行，请先关闭游戏再卸载。");
+            }
+            List<string> done = new List<string>();
+            int n = compIds.Count;
+            int pstep = 6;
+            int step = Math.Max(10, 88 / n);
+            foreach (string id in compIds)
+            {
+                string cf = Path.Combine(gameDir, ComponentFile(id));
+                if (!File.Exists(cf)) throw new Exception("组件 " + id + " 没有安装（找不到 " + ComponentFile(id) + "）");
+                Report(report, pstep, "卸载：" + id + "…");
+                ComponentManifest m = ComponentManifest.FromJson(File.ReadAllText(cf, Encoding.UTF8));
+                if (string.IsNullOrEmpty(m.Id)) m.Id = id;
+                done.AddRange(ApplyUninstall(gameDir, m));
+                pstep += step;
+            }
+            List<string> remain = SavedCompIds(gameDir);
+            if (remain.Count == 0)
+            {
+                string ip = Path.Combine(gameDir, InfoName);
+                if (File.Exists(ip)) File.Delete(ip);
+            }
+            else if (info != null)
+            {
+                string g = null, exe = null, nick = null, sid = null;
+                info.TryGetValue("game", out g);
+                info.TryGetValue("game_exe", out exe);
+                info.TryGetValue("nick", out nick);
+                info.TryGetValue("account_steamid", out sid);
+                WriteInfo(gameDir, g, exe, nick, sid, remain);
+            }
+            Report(report, 100, "卸载完成");
+            return done;
+        }
+    }
+
+    // --------------------------------------------------------------- palette
+    static class P
+    {
+        public static readonly Color Card = Color.FromArgb(25, 25, 31);
+        public static readonly Color Panel = Color.FromArgb(18, 18, 23);
+        public static readonly Color PanelBorder = Color.FromArgb(45, 45, 57);
+        public static readonly Color Border = Color.FromArgb(56, 56, 68);
+        public static readonly Color Field = Color.FromArgb(36, 36, 44);
+        public static readonly Color FieldBorder = Color.FromArgb(62, 62, 76);
+        public static readonly Color Text = Color.FromArgb(240, 240, 244);
+        public static readonly Color Sub = Color.FromArgb(168, 168, 180);
+        public static readonly Color Faint = Color.FromArgb(120, 120, 132);
+        public static readonly Color Accent = Color.FromArgb(232, 179, 58);
+        public static readonly Color AccentHover = Color.FromArgb(244, 196, 90);
+        public static readonly Color AccentDown = Color.FromArgb(210, 158, 44);
+        public static readonly Color AccentText = Color.FromArgb(26, 26, 30);
+        public static readonly Color Good = Color.FromArgb(126, 208, 155);
+        public static readonly Color Err = Color.FromArgb(240, 113, 113);
+        public static readonly Color Warn = Color.FromArgb(240, 186, 96);
+        public static readonly Color Danger = Color.FromArgb(216, 78, 82);
+        public static readonly Color DangerHover = Color.FromArgb(232, 98, 102);
+        public static readonly Color PlannedBlue = Color.FromArgb(138, 166, 226);
+        public static readonly Color CardBg = Color.FromArgb(30, 30, 38);
+        public static readonly Color CardCheckedBg = Color.FromArgb(40, 37, 29);
+        public static readonly Color RowSel = Color.FromArgb(38, 38, 48);
+        public static readonly Color RowHover = Color.FromArgb(30, 30, 38);
+
+        public static GraphicsPath RoundRect(RectangleF r, float rad)
+        {
+            GraphicsPath p = new GraphicsPath();
+            if (rad <= 0.1f) { p.AddRectangle(r); return p; }
+            float d = rad * 2f;
+            if (d > r.Width) d = r.Width;
+            if (d > r.Height) d = r.Height;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    // --------------------------------------------------------------- button
+    class FlatButton : Control
+    {
+        string _cap = "";
+        bool _accent;
+        bool _danger;
+        bool _hover;
+        bool _down;
+        float _radius = 9f;
+
+        public FlatButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = P.Card;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        public string Caption { get { return _cap; } set { _cap = value == null ? "" : value; Invalidate(); } }
+        public bool Accent { get { return _accent; } set { _accent = value; Invalidate(); } }
+        public bool Danger { get { return _danger; } set { _danger = value; Invalidate(); } }
+        public float Radius { get { return _radius; } set { _radius = value; Invalidate(); } }
+
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            Color bg, fg, bd = Color.Empty;
+            if (_accent)
+            {
+                if (!Enabled) { bg = Color.FromArgb(66, 62, 50); fg = Color.FromArgb(146, 136, 108); }
+                else if (_danger) { bg = _down ? Color.FromArgb(186, 62, 66) : (_hover ? P.DangerHover : P.Danger); fg = Color.White; }
+                else { bg = _down ? P.AccentDown : (_hover ? P.AccentHover : P.Accent); fg = P.AccentText; }
+            }
+            else
+            {
+                if (!Enabled)
+                {
+                    bg = BackColor; fg = Color.FromArgb(92, 92, 104); bd = Color.FromArgb(44, 44, 54);
+                }
+                else
+                {
+                    bg = _down ? Color.FromArgb(46, 46, 56) : (_hover ? Color.FromArgb(40, 40, 50) : BackColor);
+                    fg = _hover ? P.Text : Color.FromArgb(212, 212, 222);
+                    bd = _hover ? Color.FromArgb(92, 92, 108) : Color.FromArgb(56, 56, 68);
+                }
+            }
+            using (GraphicsPath path = P.RoundRect(r, _radius))
+            {
+                using (SolidBrush b = new SolidBrush(bg)) g.FillPath(b, path);
+                if (!bd.IsEmpty) { using (Pen pen = new Pen(bd, 1f)) g.DrawPath(pen, path); }
+            }
+            TextRenderer.DrawText(g, _cap, Font, new Rectangle(0, 0, Width, Height), fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // ------------------------------------------------------------- game list
+    class GameList : Control
+    {
+        public List<GameItem> Items = new List<GameItem>();
+        public int Sel = -1;
+        public float S = 1f;
+        public Func<GameItem, bool> HasInstalled;
+        public event EventHandler SelChanged;
+
+        int _scroll;
+        int _hover = -1;
+        bool _drag;
+        int _dragY, _dragScroll;
+
+        public GameList()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            BackColor = P.Panel;
+            TabStop = true;
+        }
+
+        int Sx(float v) { return (int)Math.Round(v * S); }
+        int RowH { get { return Sx(44f); } }
+        int ContentH { get { return Items.Count * RowH; } }
+        int MaxScroll { get { int m = ContentH - Height; return m < 0 ? 0 : m; } }
+        int ThumbW { get { return Sx(5f); } }
+        int ThumbH { get { int h = Height * Height / Math.Max(1, ContentH); int min = Sx(22f); return h < min ? min : h; } }
+
+        void Clamp() { if (_scroll > MaxScroll) _scroll = MaxScroll; if (_scroll < 0) _scroll = 0; }
+
+        public void SetItems(List<GameItem> items, int sel)
+        {
+            Items = items;
+            Sel = sel;
+            _hover = -1;
+            _drag = false;
+            _scroll = 0;
+            if (Sel >= 0) EnsureVisible(Sel);
+            Invalidate();
+        }
+
+        public void SetSel(int i)
+        {
+            Sel = i;
+            EnsureVisible(i);
+            Invalidate();
+        }
+
+        public void EnsureVisible(int idx)
+        {
+            if (idx < 0) return;
+            if (Height <= 0) { _scroll = 0; return; }
+            int top = idx * RowH, bot = top + RowH;
+            if (top < _scroll) _scroll = top;
+            if (bot > _scroll + Height) _scroll = bot - Height;
+            Clamp();
+        }
+
+        int HitRow(int y)
+        {
+            if (y < 0 || y >= Height) return -1;
+            int i = (y + _scroll) / RowH;
+            if (i < 0 || i >= Items.Count) return -1;
+            return i;
+        }
+
+        bool InScrollbar(int x) { return MaxScroll > 0 && x >= Width - Sx(12f); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_drag)
+            {
+                int track = Height - ThumbH;
+                if (track < 1) track = 1;
+                _scroll = _dragScroll + (int)((double)(e.Y - _dragY) * MaxScroll / track);
+                Clamp();
+                Invalidate();
+                return;
+            }
+            int h = InScrollbar(e.X) ? -1 : HitRow(e.Y);
+            if (h != _hover) { _hover = h; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hover != -1) { _hover = -1; Invalidate(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            if (InScrollbar(e.X))
+            {
+                _drag = true; _dragY = e.Y; _dragScroll = _scroll;
+                return;
+            }
+            int r = HitRow(e.Y);
+            if (r >= 0 && r != Sel)
+            {
+                Sel = r;
+                Invalidate();
+                if (SelChanged != null) SelChanged(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _drag = false;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            _scroll -= (e.Delta * 2 / 120) * RowH;
+            Clamp();
+            Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
+            {
+                int n = Items.Count;
+                if (n == 0) return;
+                int s = Sel;
+                if (s < 0) s = 0;
+                else s = e.KeyCode == Keys.Down ? Math.Min(n - 1, s + 1) : Math.Max(0, s - 1);
+                if (s != Sel)
+                {
+                    Sel = s;
+                    EnsureVisible(s);
+                    Invalidate();
+                    if (SelChanged != null) SelChanged(this, EventArgs.Empty);
+                }
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush bb = new SolidBrush(P.Panel)) g.FillRectangle(bb, 0, 0, Width, Height);
+            int rowH = RowH;
+            int rightLimit = MaxScroll > 0 ? Width - Sx(12f) : Width;
+            Font fName = new Font("Microsoft YaHei UI", 10f);
+            Font fNameBold = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            Font fSub = new Font("Microsoft YaHei UI", 8f);
+            Font fBadge = new Font("Microsoft YaHei UI", 8.5f);
+            try
+            {
+                int first = Math.Max(0, _scroll / rowH);
+                for (int i = first; i < Items.Count; i++)
+                {
+                    int y = i * rowH - _scroll;
+                    if (y >= Height) break;
+                    if (y + rowH <= 0) continue;
+                    GameItem it = Items[i];
+                    bool sel = (i == Sel);
+                    bool hov = (i == _hover);
+                    Rectangle rr = new Rectangle(Sx(2f), y + Sx(2f), rightLimit - Sx(2f), rowH - Sx(4f));
+                    if (sel || hov)
+                    {
+                        using (GraphicsPath path = P.RoundRect(rr, Sx(8f)))
+                        using (SolidBrush b = new SolidBrush(sel ? P.RowSel : P.RowHover)) g.FillPath(b, path);
+                    }
+                    if (sel)
+                    {
+                        RectangleF bar = new RectangleF(Sx(2f), y + Sx(9f), Sx(3f), rowH - Sx(18f));
+                        using (GraphicsPath bp = P.RoundRect(bar, Sx(1.5f)))
+                        using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, bp);
+                    }
+                    int textX = Sx(12f);
+                    bool inst = false;
+                    if (HasInstalled != null) { try { inst = HasInstalled(it); } catch { } }
+                    if (inst)
+                    {
+                        using (SolidBrush b = new SolidBrush(P.Good))
+                            g.FillEllipse(b, Sx(11f), y + rowH / 2 - Sx(4f), Sx(7f), Sx(7f));
+                        textX = Sx(23f);
+                    }
+                    string badge;
+                    Color badgeCol;
+                    if (it.Preset != null && !it.Planned) { badge = "已支持"; badgeCol = P.Accent; }
+                    else if (it.Planned) { badge = "即将支持"; badgeCol = P.PlannedBlue; }
+                    else { badge = "未支持"; badgeCol = P.Faint; }
+                    Size bs = TextRenderer.MeasureText(g, badge, fBadge);
+                    int bw = bs.Width;
+                    Rectangle br = new Rectangle(rightLimit - Sx(8f) - bw, y + Sx(12f), bw + 2, rowH - Sx(16f));
+                    TextRenderer.DrawText(g, badge, fBadge, br, badgeCol,
+                        TextFormatFlags.Right | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    int nameW = rightLimit - Sx(8f) - bw - Sx(8f) - textX;
+                    if (nameW < 10) nameW = 10;
+                    Color nameCol = (it.Preset != null && !it.Planned) ? P.Text : Color.FromArgb(150, 150, 162);
+                    TextRenderer.DrawText(g, it.Name, sel ? fNameBold : fName, new Rectangle(textX, y + Sx(5f), nameW, Sx(20f)),
+                        nameCol, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                    string sub = string.IsNullOrEmpty(it.AppId) ? (it.Custom ? "自定义目录" : "") : ("AppID " + it.AppId);
+                    if (it.Planned) sub = "AppID " + it.AppId + " · 即将支持";
+                    TextRenderer.DrawText(g, sub, fSub, new Rectangle(textX, y + Sx(24f), nameW, Sx(16f)),
+                        P.Faint, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                }
+                if (MaxScroll > 0)
+                {
+                    int trackX = Width - ThumbW - Sx(3f);
+                    using (SolidBrush tb = new SolidBrush(Color.FromArgb(34, 34, 44)))
+                    using (GraphicsPath tp = P.RoundRect(new RectangleF(trackX, 0, ThumbW, Height), ThumbW / 2f))
+                        g.FillPath(tb, tp);
+                    int th = ThumbH;
+                    int ty = (int)((double)_scroll / MaxScroll * (Height - th));
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(76, 76, 92)))
+                    using (GraphicsPath sp = P.RoundRect(new RectangleF(trackX, ty, ThumbW, th), ThumbW / 2f))
+                        g.FillPath(sb, sp);
+                }
+            }
+            finally
+            {
+                fName.Dispose(); fNameBold.Dispose(); fSub.Dispose(); fBadge.Dispose();
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- main form
+    class MainForm : Form
+    {
+        const int LOGIC_W = 800;
+        const int LOGIC_H = 540;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        float _s = 1f;
+        List<Preset> _presets = new List<Preset>();
+        bool _presetsLoading;
+        bool _presetsLoaded;
+        string _presetsError = "";
+        string _presetsSource = "";
+        List<GameItem> _items = new List<GameItem>();
+        int _sel = -1;
+        bool[] _checked = new bool[0];
+        bool _busy;
+        string _busyText = "正在处理…";
+        int _progress = -1;
+        string _status = "";
+        Color _statusColor = P.Sub;
+        bool _confirmAll;
+        int _hoverCard = -1;
+
+        GameList _list;
+        FlatButton _btnScan, _btnClose, _btnPick, _btnInstall, _btnUnAll, _btnCloseBottom;
+        FlatButton[] _btnCardUn = new FlatButton[6];
+
+        Font _fTitle, _fSub, _fCaption, _fBody, _fSmall, _fButton, _fLogo, _fClose, _fListName, _fCardName, _fTiny, _fCheck, _fGameTitle;
+
+        RectangleF _rLeftPanel, _rRightPanel;
+        Rectangle _rCardArea;
+
+        public MainForm()
+        {
+            Text = "SteamLAN 管理器";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            ShowInTaskbar = true;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 18f, FontStyle.Bold);
+            _fSub = new Font("Microsoft YaHei UI", 9f);
+            _fCaption = new Font("Microsoft YaHei UI", 9f);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f);
+            _fButton = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            _fLogo = new Font("Microsoft YaHei UI", 11.5f, FontStyle.Bold);
+            _fClose = new Font("Microsoft YaHei UI", 12f);
+            _fListName = new Font("Microsoft YaHei UI", 10f);
+            _fCardName = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            _fTiny = new Font("Microsoft YaHei UI", 8f);
+            _fCheck = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            _fGameTitle = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+
+            _list = new GameList();
+            _list.SelChanged += delegate(object s, EventArgs e) { OnSelectionChanged(); };
+            _list.HasInstalled = delegate(GameItem it) { return AnyInstalled(it); };
+            Controls.Add(_list);
+
+            _btnScan = MakeButton("重新扫描", _fButton, false);
+            _btnClose = MakeButton("×", _fClose, false);
+            _btnPick = MakeButton("选择目录…", _fButton, false);
+            _btnInstall = MakeButton("安装所选", _fButton, true);
+            _btnUnAll = MakeButton("全部卸载", _fButton, false);
+            _btnCloseBottom = MakeButton("关闭", _fButton, false);
+            Controls.Add(_btnScan);
+            Controls.Add(_btnClose);
+            Controls.Add(_btnPick);
+            Controls.Add(_btnInstall);
+            Controls.Add(_btnUnAll);
+            Controls.Add(_btnCloseBottom);
+            for (int i = 0; i < _btnCardUn.Length; i++) _btnCardUn[i] = MakeMiniUninstall(i);
+
+            _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
+            _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy) Close(); };
+            _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy) Close(); };
+            _btnPick.Click += delegate(object s, EventArgs e) { OnPickDir(); };
+            _btnInstall.Click += delegate(object s, EventArgs e) { OnPrimary(); };
+            _btnUnAll.Click += delegate(object s, EventArgs e) { OnUninstallAll(); };
+
+            _btnScan.Radius = 8f;
+            _btnClose.Radius = 8f;
+            _btnPick.Radius = 8f;
+            _btnInstall.Radius = 11f;
+            _btnUnAll.Radius = 11f;
+            _btnCloseBottom.Radius = 11f;
+            _btnInstall.Accent = true;
+
+            RefreshLocal(true);
+            StartPresetFetch(true);
+
+            this.Shown += delegate(object s, EventArgs e)
+            {
+                try { _list.Focus(); } catch { }
+            };
+        }
+
+        FlatButton MakeButton(string caption, Font font, bool accent)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = caption;
+            b.Font = font;
+            b.Accent = accent;
+            return b;
+        }
+
+        FlatButton MakeMiniUninstall(int idx)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = "卸载";
+            b.Font = new Font("Microsoft YaHei UI", 8.5f);
+            b.BackColor = P.CardBg;
+            b.Radius = 7f;
+            b.Visible = false;
+            b.Click += delegate(object s, EventArgs e) { OnUninstallComponent(idx); };
+            Controls.Add(b);
+            return b;
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        // -------------------------------------------------------- scan/fetch
+        void OnRescan()
+        {
+            if (_busy) return;
+            RefreshLocal(false);
+            StartPresetFetch(false);
+        }
+
+        void RefreshLocal(bool initial)
+        {
+            string prevDir = (_sel >= 0 && _sel < _items.Count) ? _items[_sel].Dir : null;
+            _items = Core.ScanGames(_presets);
+            _list.S = _s;
+            _list.SetItems(_items, -1);
+            int sel = -1;
+            string envDir = Environment.GetEnvironmentVariable("STEAMLAN_GAME_DIR");
+            if (!string.IsNullOrEmpty(envDir))
+            {
+                try
+                {
+                    string full = Path.GetFullPath(envDir);
+                    for (int i = 0; i < _items.Count; i++)
+                        if (string.Equals(_items[i].Dir, full, StringComparison.OrdinalIgnoreCase)) { sel = i; break; }
+                }
+                catch { }
+            }
+            if (sel < 0 && !initial && !string.IsNullOrEmpty(prevDir))
+            {
+                for (int i = 0; i < _items.Count; i++)
+                    if (string.Equals(_items[i].Dir, prevDir, StringComparison.OrdinalIgnoreCase)) { sel = i; break; }
+            }
+            if (sel < 0)
+            {
+                for (int i = 0; i < _items.Count; i++)
+                    if (_items[i].Preset != null && !_items[i].Planned) { sel = i; break; }
+            }
+            if (sel < 0 && !initial && !string.IsNullOrEmpty(prevDir))
+            {
+                for (int i = 0; i < _items.Count; i++)
+                    if (string.Equals(_items[i].Dir, prevDir, StringComparison.OrdinalIgnoreCase)) { sel = i; break; }
+            }
+            if (sel < 0 && _items.Count > 0) sel = 0;
+            _sel = sel;
+            _list.SetSel(sel);
+            _confirmAll = false;
+            ResetChecked();
+            if (_presetsLoaded) SetDefaultStatus();
+            UpdateUi();
+        }
+
+        void StartPresetFetch(bool initial)
+        {
+            if (_busy) return;
+            _presetsLoading = true;
+            _presetsLoaded = false;
+            _presetsError = "";
+            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
+            SetStatus(string.IsNullOrEmpty(env) ? "正在从 GitHub 读取兼容列表…" : ("正在读取兼容列表（" + env + "）…"), P.Sub);
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                string src, err;
+                List<Preset> list = PresetClient.Load(out src, out err);
+                UiInvoke(delegate { PresetFetchFinished(list, src, err, initial); });
+            });
+        }
+
+        void PresetFetchFinished(List<Preset> list, string src, string err, bool initial)
+        {
+            if (IsDisposed) return;
+            _presetsLoading = false;
+            if (err != null)
+            {
+                _presetsError = err;
+                _presetsLoaded = false;
+                _presets = new List<Preset>();
+                _presetsSource = "";
+                RefreshLocal(initial);
+                SetStatus("✗ 读取兼容列表失败（详见右栏提示）。", P.Err);
+                UpdateUi();
+                return;
+            }
+            _presets = list;
+            _presetsSource = src;
+            _presetsError = "";
+            _presetsLoaded = true;
+            RefreshLocal(initial);
+            SetDefaultStatus();
+            UpdateUi();
+        }
+
+        string SourceShort()
+        {
+            string s = _presetsSource ?? "";
+            if (s.Length == 0) return "";
+            if (s.IndexOf("jsdelivr", StringComparison.OrdinalIgnoreCase) >= 0) return "jsDelivr";
+            if (s.IndexOf("githubusercontent", StringComparison.OrdinalIgnoreCase) >= 0) return "GitHub";
+            if (s.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0) return "GitHub";
+            return "本地/自定义";
+        }
+
+        GameItem Selected { get { return (_sel >= 0 && _sel < _items.Count) ? _items[_sel] : null; } }
+
+        void OnSelectionChanged()
+        {
+            _sel = _list.Sel;
+            _confirmAll = false;
+            ResetChecked();
+            SetDefaultStatus();
+            UpdateUi();
+        }
+
+        void ResetChecked()
+        {
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported)
+            {
+                _checked = new bool[0];
+                return;
+            }
+            int n = it.Preset.Components.Count;
+            bool[] c = new bool[n];
+            for (int i = 0; i < n; i++) c[i] = !Core.IsInstalled(it.Dir, it.Preset.Components[i]);
+            _checked = c;
+        }
+
+        bool AnyInstalled(GameItem it)
+        {
+            if (it == null || it.Preset == null) return false;
+            foreach (ComponentDef c in it.Preset.Components)
+                if (Core.IsInstalled(it.Dir, c)) return true;
+            return false;
+        }
+
+        bool SelectedAnyInstalled()
+        {
+            GameItem it = Selected;
+            if (it == null || it.Preset == null) return false;
+            return AnyInstalled(it);
+        }
+
+        int CheckedCount()
+        {
+            int n = 0;
+            for (int i = 0; i < _checked.Length; i++) if (_checked[i]) n++;
+            return n;
+        }
+
+        void SetStatus(string text, Color color)
+        {
+            _status = text ?? "";
+            _statusColor = color;
+            Invalidate();
+        }
+
+        void SetDefaultStatus()
+        {
+            if (_presetsLoading)
+            {
+                SetStatus("正在从 GitHub 读取兼容列表…", P.Sub);
+                return;
+            }
+            if (!_presetsLoaded)
+            {
+                SetStatus("✗ 读取兼容列表失败（详见右栏提示）。", P.Err);
+                return;
+            }
+            GameItem it = Selected;
+            if (_items.Count == 0)
+            {
+                SetStatus("没有找到 Steam 游戏。可点「选择目录…」手动选择游戏目录。", P.Warn);
+                return;
+            }
+            if (it == null) { SetStatus("", P.Sub); return; }
+            if (it.Preset == null) { SetStatus("", P.Sub); return; }
+            if (it.Planned) { SetStatus("", P.Sub); return; }
+            int total = it.Preset.Components.Count;
+            int inst = 0;
+            foreach (ComponentDef c in it.Preset.Components) if (Core.IsInstalled(it.Dir, c)) inst++;
+            if (total == 0) SetStatus("这个预设没有可安装的组件。", P.Sub);
+            else if (inst == 0) SetStatus("勾选要安装的组件，点「安装所选」开始。", P.Sub);
+            else if (inst >= total) SetStatus("已全部安装。Steam 切离线模式 → 启动游戏 → 多人游戏。", P.Sub);
+            else SetStatus("已安装 " + inst + " / " + total + " 个组件，可继续勾选其余组件安装。", P.Sub);
+        }
+
+        void UpdateUi()
+        {
+            GameItem it = Selected;
+            bool busy = _busy;
+            bool supported = it != null && it.Preset != null && it.Preset.IsSupported;
+            int n = supported ? it.Preset.Components.Count : 0;
+            int cn = CheckedCount();
+
+            _btnScan.Enabled = !busy;
+            _btnClose.Enabled = !busy;
+            _btnPick.Enabled = !busy;
+            _btnCloseBottom.Enabled = !busy;
+            _list.Enabled = !busy;
+            _btnInstall.Enabled = !busy && cn > 0;
+            _btnInstall.Accent = true;
+            _btnInstall.Danger = false;
+            _btnInstall.Caption = busy ? _busyText : (cn > 0 ? ("安装所选（" + cn + "）") : "安装所选");
+
+            bool anyInst = SelectedAnyInstalled();
+            _btnUnAll.Visible = anyInst;
+            _btnUnAll.Enabled = anyInst && !busy;
+            _btnUnAll.Accent = _confirmAll;
+            _btnUnAll.Danger = _confirmAll;
+            _btnUnAll.Caption = _confirmAll ? "确认全部卸载" : "全部卸载";
+
+            for (int i = 0; i < _btnCardUn.Length; i++)
+            {
+                bool show = supported && i < n && !busy && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
+                _btnCardUn[i].Visible = show;
+                if (show)
+                {
+                    Rectangle r = GetCardRect(i, n);
+                    _btnCardUn[i].Bounds = new Rectangle(r.Right - S(14) - S(54), r.Y + r.Height / 2 - S(13), S(54), S(26));
+                    _btnCardUn[i].BackColor = (_checked.Length > i && _checked[i]) ? P.CardCheckedBg : P.CardBg;
+                }
+            }
+            Invalidate();
+        }
+
+        // -------------------------------------------------------- operations
+        void OnPickDir()
+        {
+            if (_busy) return;
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "选择游戏目录（含游戏 exe 的文件夹）";
+                dlg.ShowNewFolderButton = false;
+                GameItem cur = Selected;
+                if (cur != null && Directory.Exists(cur.Dir)) dlg.SelectedPath = cur.Dir;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ApplyManualDir(dlg.SelectedPath);
+            }
+        }
+
+        void ApplyManualDir(string dir)
+        {
+            string full;
+            try { full = Path.GetFullPath(dir); } catch { return; }
+            bool exists = false;
+            foreach (GameItem it in _items) if (string.Equals(it.Dir, full, StringComparison.OrdinalIgnoreCase)) exists = true;
+            if (!exists)
+            {
+                GameItem it = new GameItem();
+                it.AppId = "";
+                it.Name = Path.GetFileName(full.TrimEnd('\\'));
+                it.Dir = full;
+                it.Custom = true;
+                it.Preset = Core.MatchPreset(_presets, "", full);
+                it.Planned = it.Preset != null && it.Preset.IsPlanned;
+                int idx = 0;
+                while (idx < _items.Count && _items[idx].Custom) idx++;
+                _items.Insert(idx, it);
+                _list.S = _s;
+                _list.SetItems(_items, -1);
+            }
+            for (int i = 0; i < _items.Count; i++)
+                if (string.Equals(_items[i].Dir, full, StringComparison.OrdinalIgnoreCase))
+                {
+                    _sel = i;
+                    _list.SetSel(i);
+                    break;
+                }
+            _confirmAll = false;
+            ResetChecked();
+            SetDefaultStatus();
+            UpdateUi();
+        }
+
+        void OnCardToggle(int i)
+        {
+            if (_busy) return;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            if (i < 0 || i >= it.Preset.Components.Count || i >= _checked.Length) return;
+            _checked[i] = !_checked[i];
+            _confirmAll = false;
+            UpdateUi();
+        }
+
+        void StartInstallSelected()
+        {
+            if (_busy) return;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            List<ComponentDef> comps = new List<ComponentDef>();
+            for (int i = 0; i < it.Preset.Components.Count; i++)
+                if (i < _checked.Length && _checked[i]) comps.Add(it.Preset.Components[i]);
+            if (comps.Count == 0) return;
+            string dir = it.Dir;
+            Preset preset = it.Preset;
+            string nick = Core.DefaultNick();
+            _busy = true; _busyText = "正在安装…"; _progress = 0; _confirmAll = false;
+            SetStatus("正在准备安装…", P.Sub);
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                try { Core.InstallComponents(dir, preset, comps, nick, UiProgress); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { FinishInstall(comps, err); });
+            });
+        }
+
+        void FinishInstall(List<ComponentDef> comps, Exception err)
+        {
+            if (IsDisposed) return;
+            _busy = false; _progress = -1;
+            if (err != null)
+            {
+                SetStatus("✗ 安装失败：" + err.Message, P.Err);
+            }
+            else
+            {
+                StringBuilder sb = new StringBuilder();
+                foreach (ComponentDef c in comps) { if (sb.Length > 0) sb.Append("、"); sb.Append(c.Name); }
+                SetStatus("✓ 安装完成：" + sb.ToString() + " · Steam 切离线模式 → 启动游戏 → 多人游戏。", P.Good);
+            }
+            ResetChecked();
+            UpdateUi();
+        }
+
+        void OnUninstallComponent(int idx)
+        {
+            if (_busy) return;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            if (idx < 0 || idx >= it.Preset.Components.Count) return;
+            ComponentDef comp = it.Preset.Components[idx];
+            if (!Core.IsInstalled(it.Dir, comp)) return;
+            List<string> ids = new List<string>();
+            ids.Add(comp.Id);
+            string dir = it.Dir;
+            string compName = comp.Name;
+            _busy = true; _busyText = "正在卸载…"; _progress = 0; _confirmAll = false;
+            SetStatus("正在卸载：" + compName + "…", P.Sub);
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                try { Core.UninstallComponents(dir, ids, UiProgress); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { FinishUninstall("✓ 已卸载：" + compName + "。", err); });
+            });
+        }
+
+        void OnUninstallAll()
+        {
+            if (_busy) return;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            List<string> ids = new List<string>();
+            foreach (ComponentDef c in it.Preset.Components) if (Core.IsInstalled(it.Dir, c)) ids.Add(c.Id);
+            if (ids.Count == 0) ids = Core.SavedCompIds(it.Dir);
+            if (ids.Count == 0) return;
+            if (!_confirmAll)
+            {
+                _confirmAll = true;
+                SetStatus("再点一次「确认全部卸载」：将卸载全部组件并还原原版文件。", P.Warn);
+                UpdateUi();
+                return;
+            }
+            _confirmAll = false;
+            string dir = it.Dir;
+            _busy = true; _busyText = "正在卸载…"; _progress = 0;
+            SetStatus("正在卸载全部组件…", P.Sub);
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                try { Core.UninstallComponents(dir, ids, UiProgress); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { FinishUninstall("✓ 已全部卸载，原版文件已还原。", err); });
+            });
+        }
+
+        void FinishUninstall(string okText, Exception err)
+        {
+            if (IsDisposed) return;
+            _busy = false; _progress = -1;
+            _confirmAll = false;
+            if (err != null) SetStatus("✗ 卸载失败：" + err.Message, P.Err);
+            else SetStatus(okText, P.Good);
+            ResetChecked();
+            UpdateUi();
+        }
+
+        void OnPrimary()
+        {
+            if (_busy) return;
+            if (_confirmAll) { _confirmAll = false; UpdateUi(); }
+            StartInstallSelected();
+        }
+
+        void UiProgress(int p, string msg)
+        {
+            UiInvoke(delegate
+            {
+                if (IsDisposed) return;
+                _progress = p;
+                SetStatus(msg, P.Sub);
+            });
+        }
+
+        void UiInvoke(Action a)
+        {
+            if (IsDisposed) return;
+            try { if (IsHandleCreated) BeginInvoke(a); } catch { }
+        }
+
+        // -------------------------------------------------------------- input
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (_confirmAll && !_busy)
+            {
+                bool onUnAll = _btnUnAll.Bounds.Contains(e.Location);
+                if (!onUnAll) { _confirmAll = false; UpdateUi(); }
+            }
+            GameItem it = Selected;
+            if (!_busy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
+            {
+                int n = it.Preset.Components.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    if (GetCardRect(i, n).Contains(e.Location)) { OnCardToggle(i); return; }
+                }
+            }
+            if (!_busy)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1, 0x2, 0);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = -1;
+            GameItem it = Selected;
+            if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy)
+            {
+                int n = it.Preset.Components.Count;
+                for (int i = 0; i < n; i++)
+                    if (GetCardRect(i, n).Contains(e.Location)) { h = i; break; }
+            }
+            if (h != _hoverCard) { _hoverCard = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (_confirmAll) { _confirmAll = false; SetDefaultStatus(); UpdateUi(); e.Handled = true; return; }
+                if (!_busy) Close();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Enter)
+            {
+                if (!_busy && _btnInstall.Enabled) OnPrimary();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if (e.KeyCode == Keys.F5)
+            {
+                OnRescan();
+                e.Handled = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x02E0)
+            {
+                try
+                {
+                    int nd = (int)(m.WParam.ToInt64() & 0xFFFF);
+                    if (nd >= 72) _s = nd / 96f;
+                }
+                catch { }
+                base.WndProc(ref m);
+                try { if (IsHandleCreated) BeginInvoke((Action)delegate { ApplyLayout(); }); } catch { }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // -------------------------------------------------------------- layout
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+
+            _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 30), S(19), S(30), S(30));
+            _btnScan.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92), S(19), S(92), S(30));
+
+            _rLeftPanel = new RectangleF(S(24), S(98), S(300), S(360));
+            _rRightPanel = new RectangleF(S(340), S(98), S(436), S(360));
+
+            _list.S = _s;
+            _list.Bounds = new Rectangle(S(34), S(132), S(280), S(280));
+            try { _list.EnsureVisible(_list.Sel); } catch { }
+
+            _btnPick.Bounds = new Rectangle(S(40), S(420), S(108), S(28));
+            _rCardArea = new Rectangle(S(356), S(188), S(404), S(180));
+
+            _btnInstall.Bounds = new Rectangle(S(24), S(484), S(176), S(40));
+            _btnUnAll.Bounds = new Rectangle(S(210), S(484), S(116), S(40));
+            _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(484), S(92), S(40));
+            ResumeLayout(false);
+            UpdateUi();
+            Invalidate();
+        }
+
+        Rectangle GetCardRect(int i, int n)
+        {
+            if (n < 1) n = 1;
+            int gap = S(8);
+            int avail = _rCardArea.Height;
+            int h = (avail - gap * (n - 1)) / n;
+            if (h > S(86)) h = S(86);
+            if (h < S(40)) h = S(40);
+            return new Rectangle(_rCardArea.X, _rCardArea.Y + i * (h + gap), _rCardArea.Width, h);
+        }
+
+        // --------------------------------------------------------------- paint
+        void DrawWrapped(Graphics g, string text, Font font, Rectangle rect, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] paras = text.Replace("\r", "").Split('\n');
+            int y = rect.Y;
+            int lineH = TextRenderer.MeasureText(g, "Ag国", font).Height;
+            foreach (string para in paras)
+            {
+                if (y + lineH > rect.Bottom + 2) break;
+                Rectangle r = new Rectangle(rect.X, y, rect.Width, rect.Bottom - y);
+                TextRenderer.DrawText(g, para, font, r, color,
+                    TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Size sz = TextRenderer.MeasureText(g, para, font, new Size(rect.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                int h = sz.Height;
+                if (h < lineH) h = lineH;
+                y += h;
+            }
+        }
+
+        void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            int W = Width, H = Height;
+
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, W, H);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, W - 1f, H - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+
+            RectangleF logo = new RectangleF(SF(24f), SF(20f), SF(40f), SF(40f));
+            using (GraphicsPath lp = P.RoundRect(logo, SF(11f)))
+            using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, lp);
+            TextRenderer.DrawText(g, "SL", _fLogo, Rectangle.Round(logo), P.AccentText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            DrawOne(g, "SteamLAN", _fTitle, new Rectangle(S(76), S(13), S(420), S(36)), P.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            DrawOne(g, "SteamLAN 管理器 · 多游戏局域网联机安装器 · v" + Core.Version, _fSub,
+                new Rectangle(S(78), S(49), S(520), S(20)), P.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            int total = _items.Count;
+            int supported = 0;
+            foreach (GameItem it in _items) if (it.Preset != null && !it.Planned) supported++;
+            string sum;
+            if (_presetsLoaded) sum = "Steam 里共 " + total + " 个游戏，其中已支持 " + supported + " 个";
+            else if (_presetsLoading) sum = "Steam 里共 " + total + " 个游戏 · 正在读取兼容列表…";
+            else sum = "Steam 里共 " + total + " 个游戏 · 兼容列表未加载";
+            DrawOne(g, sum, _fBody, new Rectangle(S(24), S(74), S(520), S(20)), P.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            string sum2 = "";
+            if (_presetsLoaded) sum2 = "· 预设 " + CountSupportedPresets() + " 个 · 来自 " + SourceShort();
+            else if (_presetsLoading) sum2 = "· 来源 GitHub";
+            else sum2 = "· 预设未加载";
+            DrawOne(g, sum2, _fSmall, new Rectangle(S(360), S(75), S(230), S(20)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            using (GraphicsPath lp = P.RoundRect(_rLeftPanel, SF(12f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Panel)) g.FillPath(b, lp);
+                using (Pen pen = new Pen(P.PanelBorder, Math.Max(1f, _s))) g.DrawPath(pen, lp);
+            }
+            using (GraphicsPath rp = P.RoundRect(_rRightPanel, SF(12f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Panel)) g.FillPath(b, rp);
+                using (Pen pen = new Pen(P.PanelBorder, Math.Max(1f, _s))) g.DrawPath(pen, rp);
+            }
+
+            DrawOne(g, "游戏（" + _items.Count + "）", _fCaption, new Rectangle(S(40), S(108), S(200), S(18)), P.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            DrawOne(g, "非 Steam 目录 / 扫不到时", _fTiny, new Rectangle(S(156), S(424), S(160), S(20)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            GameItem sel = Selected;
+            if (sel == null)
+            {
+                DrawOne(g, _items.Count == 0 ? "没有找到 Steam 游戏" : "从左侧选择一个游戏", _fBody,
+                    new Rectangle(S(356), S(240), S(404), S(24)), P.Faint, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+            else
+            {
+                string title = (sel.Preset != null ? sel.Preset.Name : sel.Name);
+                DrawOne(g, title, _fGameTitle, new Rectangle(S(358), S(108), S(300), S(24)), P.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                string right = string.IsNullOrEmpty(sel.AppId) ? "自定义目录" : ("AppID " + sel.AppId);
+                DrawOne(g, right, _fSmall, new Rectangle(S(560), S(110), S(200), S(20)), P.Faint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                DrawOne(g, sel.Dir, _fTiny, new Rectangle(S(358), S(133), S(404), S(16)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+                if (!_presetsLoaded)
+                {
+                    if (_presetsLoading)
+                    {
+                        DrawWrapped(g, "正在从 GitHub 读取 SteamLAN 兼容列表（presets）…\n" + (_presetsSource ?? ""), _fBody,
+                            new Rectangle(S(358), S(156), S(404), S(80)), P.Sub);
+                    }
+                    else
+                    {
+                        string msg = "没有加载到兼容列表（presets）。\n" + _presetsError +
+                                     "\n点「重新扫描」重试；离线时可设 STEAMLAN_PRESETS_BASE 指向本地 presets 目录（或 http 镜像）。";
+                        DrawWrapped(g, msg, _fBody, new Rectangle(S(358), S(156), S(404), S(160)), P.Warn);
+                    }
+                }
+                else if (sel.Preset == null)
+                {
+                    DrawWrapped(g, "这个游戏还没有 SteamLAN 预设（未支持）。\n以后新增游戏 = 在仓库 presets/ 里加一个 <id>.json 并登记到 presets/index.json + 发布组件资产，管理器会自动识别。",
+                        _fSmall, new Rectangle(S(358), S(152), S(404), S(56)), P.Sub);
+                }
+                else if (sel.Planned)
+                {
+                    DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(152), S(404), S(60)), P.Sub);
+                    string pill = "即将支持";
+                    Size ps = TextRenderer.MeasureText(g, pill, _fSmall);
+                    RectangleF pr = new RectangleF(SF(358f), SF(216f), ps.Width + SF(18f), SF(24f));
+                    using (GraphicsPath pp = P.RoundRect(pr, SF(12f)))
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(30, 138, 166, 226))) g.FillPath(b, pp);
+                    TextRenderer.DrawText(g, pill, _fSmall, Rectangle.Round(pr), P.PlannedBlue, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+                else
+                {
+                    DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(152), S(404), S(34)), P.Sub);
+                    int n = sel.Preset.Components.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        ComponentDef c = sel.Preset.Components[i];
+                        bool chk = i < _checked.Length && _checked[i];
+                        bool inst = Core.IsInstalled(sel.Dir, c);
+                        bool hov = (i == _hoverCard);
+                        Rectangle r = GetCardRect(i, n);
+                        using (GraphicsPath cp = P.RoundRect(r, SF(10f)))
+                        {
+                            using (SolidBrush b = new SolidBrush(chk ? P.CardCheckedBg : P.CardBg)) g.FillPath(b, cp);
+                            Color bc = chk ? Color.FromArgb(150, 120, 50) : (hov ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64));
+                            using (Pen pen = new Pen(bc, chk ? Math.Max(1.3f, _s * 1.2f) : 1f)) g.DrawPath(pen, cp);
+                        }
+                        Rectangle cb = new Rectangle(r.X + S(14), r.Y + r.Height / 2 - S(9), S(18), S(18));
+                        if (chk)
+                        {
+                            using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
+                            using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, cp);
+                            TextRenderer.DrawText(g, "✓", _fCheck, cb, P.AccentText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                        }
+                        else
+                        {
+                            using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
+                            {
+                                using (SolidBrush b = new SolidBrush(Color.FromArgb(22, 22, 28))) g.FillPath(b, cp);
+                                using (Pen pen = new Pen(Color.FromArgb(100, 100, 116), Math.Max(1f, _s))) g.DrawPath(pen, cp);
+                            }
+                        }
+                        int nameW = r.Width - S(44) - S(70);
+                        DrawOne(g, c.Name, _fCardName, new Rectangle(r.X + S(44), r.Y + S(8), nameW, S(20)), P.Text,
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                        DrawOne(g, inst ? "已安装" : "未安装", _fSmall, new Rectangle(r.Right - S(14) - S(58), r.Y + S(9), S(58), S(18)),
+                            inst ? P.Good : P.Faint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                        int descW = r.Width - S(44) - S(14) - (inst ? S(62) : 0);
+                        string desc = c.Description;
+                        string meta = "";
+                        if (!string.IsNullOrEmpty(c.Version)) meta = "v" + c.Version;
+                        if (c.Size > 0) meta += (meta.Length > 0 ? " · " : "") + Core.SizeText(c.Size);
+                        if (meta.Length > 0) desc += "（" + meta + "）";
+                        DrawWrapped(g, desc, _fSmall, new Rectangle(r.X + S(44), r.Y + S(31), descW, r.Height - S(34)),
+                            chk ? Color.FromArgb(196, 196, 206) : P.Sub);
+                    }
+                    if (_progress >= 0)
+                    {
+                        RectangleF bar = new RectangleF(SF(356f), SF(374f), SF(404f), SF(4f));
+                        using (GraphicsPath bp = P.RoundRect(bar, SF(2f)))
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(44, 44, 54))) g.FillPath(b, bp);
+                        int p = _progress; if (p < 0) p = 0; if (p > 100) p = 100;
+                        if (p > 0)
+                        {
+                            float fw = bar.Width * p / 100f;
+                            if (fw < SF(4f)) fw = SF(4f);
+                            using (GraphicsPath fp = P.RoundRect(new RectangleF(bar.X, bar.Y, fw, bar.Height), SF(2f)))
+                            using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, fp);
+                        }
+                    }
+                }
+                DrawWrapped(g, _status, _fBody, new Rectangle(S(356), S(384), S(404), S(56)), _statusColor);
+            }
+        }
+
+        int CountSupportedPresets()
+        {
+            int n = 0;
+            foreach (Preset p in _presets) if (p.IsSupported) n++;
+            return n;
+        }
+    }
+}
