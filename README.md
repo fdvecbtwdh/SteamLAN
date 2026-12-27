@@ -1,36 +1,69 @@
 # SteamLAN
 
-把 Steam 联机游戏的「大厅发现 + 联机服务」改造成**局域网 / 自建网络**联机，做成**覆盖安装式 DLL 外挂**（替换 `steam_api64.dll` 及配套注入器），不改游戏本体、不打 exe/pck 补丁，游戏更新后依旧可用。
+把 Steam 联机游戏的「大厅 + 联机服务」改造成**局域网 / 虚拟局域网（Radmin VPN、ZeroTier 等）**联机，做成覆盖安装式的 DLL 外挂（不碰游戏本体），面向 **Steam 家庭库（各人离线模式启动）** 场景：不能同时上线用 Steam 联机服务时，大家靠它互相看见房间、直连开打。
 
-目标游戏（同一套 shim 框架，各自一个 profile）：
+目前主目标：**Defilade**（AppID 5246700）。二期：**Big Walk**（AppID 1478500，联机走 EOS，另做）。
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
 | **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化，SteamLAN 管理器 v1.1 安装 |
-| **Big Walk** | 1478500 | Unity IL2CPP（`GameAssembly.dll` + `UnityPlayer.dll`） | 二期 |
+| **Big Walk** | 1478500 | Unity IL2CPP（`GameAssembly.dll` + `UnityPlayer.dll`） | 二期（EOS，计划接进管理器 presets） |
+
+## 下载 · SteamLAN 管理器（Windows，v1.1）
+
+管理器是个**薄客户端**（约 90 KB 的 C# WinForms 单文件 EXE，不再内嵌任何 payload）：
+
+- **支持哪些游戏 / 每个游戏有哪些组件**：来自本仓库 [`presets/`](presets/)（`presets/index.json` → `presets/<id>.json`）。
+- **组件本体**（联机补丁、汉化等 zip）：来自 GitHub **Release 附件**（`components-v1` tag）。
+
+用法：
+
+1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v1.1.exe`，双击。
+2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets → 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）。
+3. 选中 `Defilade` → 勾选组件 → 点「安装所选（N）」：
+   - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；
+   - `完整汉化 + 字体加粗（Defilade_zh v0.5.2）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）。
+4. 卸载：组件卡片右侧「卸载」（只卸那一个），或「全部卸载」（点两次确认）；lan 会还原原版 `steam_api64.dll`。游戏目录里也会放一份独立的 `SteamLAN_卸载.cmd`。
+5. **玩的时候**：每个人把 Steam 切成**离线模式**后启动游戏 → 多人游戏 → 创建房间 / 在公开房间列表里看到彼此 → 加入 → 开战。**所有人要在同一个局域网里**（异地的用 Radmin VPN / ZeroTier 组虚拟局域网；Windows 防火墙要放行游戏）。
+
+> 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）。
+> v1.0 的「懒人包」（单文件 `.cmd`，内嵌 payload 的旧方案）仍在 Releases 里保留，已被管理器取代（记录见 `docs/installer.md`）。
 
 ## 文档
 
 - [调研：Steam 联机改局域网的既有方案](docs/research.md)
 - [Defilade 实现方案](docs/design-defilade.md)
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
-- [gbe_fork 崩溃根因与修复（Defilade 实测：建房 / 开战 / 双开互连）](docs/gbe-fork-fix.md)
-- [SteamLAN 管理器 v1.1（多游戏预设 + 组件勾选，单文件 EXE）：设计、预设 schema、验证记录](docs/manager.md) / [使用说明](installer/README.md)
+- [Defilade 真实 Steam 调用序列（trace）](docs/defilade-api-trace.md)
+- [gbe_fork 实测与崩溃修复](docs/gbe-fork-fix.md)
+- [SteamLAN 管理器 v1.1（薄客户端）：presets schema、组件 manifest、如何加新游戏、验证记录](docs/manager.md) · [使用说明](installer/README.md)
 - [v1.0 旧版安装器记录（已取代）](docs/installer.md)
 
 ## 目录
 
 ```
-docs/            调研、方案、分析记录
-games/defilade/  Defilade 专用文件（profile / 脚本 / 测试记录）
+docs/            调研、方案、分析、取证记录
+presets/         GitHub 拉取的兼容列表（index.json + <id>.json；加新游戏改这里）
+manager/         管理器源码（ManagerGui.cs / app.manifest / build_manager.py / build_components.py）
+installer/       v1.0 旧版安装器脚本（install.ps1 / uninstall.ps1 / stub.cmd 等；uninstall.ps1 仍随 lan 组件分发）
+src/proxy/       steam_api64 代理源码（trace + hook + 修复；build.cmd = MSVC）
+games/defilade/  Defilade 专用笔记
 games/bigwalk/   Big Walk（二期）
-src/proxy/       steam_api64 trace/修复代理（M0 + ConvertPingLocationToString 修复）
-installer/       SteamLAN 管理器（ManagerGui.cs + presets/*.json + app.manifest + assets + build_installer.py；v1.0 旧 ps1 也在）
-dist/            构建产物（.gitignore；python installer/build_installer.py 生成）
+dist/            构建产物（.gitignore；脚本生成）
 ```
 
-## 原则
+## 原理（一句话）
 
-- 不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，只替换 `steam_api64.dll`（原件改名备份，可一键还原）。
-- 不打 VAC 保护游戏的主意；仅用于自带/社区联机的 PvE 与好友联机。
-- 改动全部可逆：`install` 写备份，`uninstall` 还原。
+Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNetworkingSockets **P2P**（CreateListenSocketP2P / ConnectP2P，走 Steam 中继）。
+我们把 `steam_api64.dll` 换成自家代理 → 转发给 gbe_fork（它用局域网广播实现大厅和 P2P 连接，不需要 Steam 在线）→ 顺带修掉 gbe_fork 的 `ConvertPingLocationToString` 栈溢出崩溃（`strncpy` 按 1024 补 0 写爆 GodotSteam 513 字节缓冲）。
+
+## 原则 / 致谢
+
+- 只替换/新增游戏目录里的 DLL；不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，卸载可还原。
+- 仅限已购买/家庭库共享的自用游戏、好友间联机使用；不用于绕过 DRM 或商业分发。
+- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）与 [Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）。
+
+## 许可（License）
+
+- 本仓库自己的代码（`src/`、`manager/`、`installer/`、`presets/` 等）：**[GPL-3.0](LICENSE)**（Copyright (c) 2026 fdvecbtwdh）。
+- 随包分发的第三方组件：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（gbe_fork = LGPL-3.0，全文在 [LICENSES/LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)；Defilade_zh = MIT）。
