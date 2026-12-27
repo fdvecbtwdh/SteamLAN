@@ -1,6 +1,6 @@
 # Third-party notices / 第三方组件许可
 
-本仓库（SteamLAN）自己的代码按 [MIT](LICENSE) 发布。发布物（懒人包安装包）里还包含以下第三方组件，各自保留原许可：
+本仓库（SteamLAN）自己的代码按 **GNU General Public License v3.0**（[LICENSE](LICENSE)）发布。发布物（懒人包安装包）里还包含以下第三方组件，各自保留原许可：
 
 ## gbe_fork — LGPL-3.0
 
@@ -8,7 +8,7 @@
 - 版本：release-2026_09_27（`emu-win-release-vs26.7z` 里的 `release/regular/x64/steam_api64.dll`，11235240 字节）
 - 许可：GNU Lesser General Public License v3.0，全文见 [LICENSES/LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)
 - 使用方式：以独立 DLL 形式随安装包分发（安装到游戏目录的 `steam_api64_orig.dll`），由我们的 `steam_api64.dll` 在运行时通过 `LoadLibrary` 动态加载、调用其导出；未改动其二进制。
-- 源码：见上方上游仓库（同一 release 标签）。LGPL-3.0 允许这种动态链接的分发方式；需要 gbe_fork 的源码可到上游取。
+- 源码：见上方上游仓库（同一 release 标签）。LGPL-3.0 允许这种动态链接的分发方式；需要 gbe_fork 的源码可到上游取。本仓库整体按 GPL-3.0 发布，与 LGPL-3.0 兼容。
 
 ## Defilade_zh — MIT
 

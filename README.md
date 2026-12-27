@@ -60,5 +60,5 @@ Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNe
 
 ## 许可（License）
 
-- 本仓库自己的代码（`src/`、`installer/` 等）：**[MIT](LICENSE)**（Copyright (c) 2026 fdvecbtwdh）。
+- 本仓库自己的代码（`src/`、`installer/` 等）：**[GPL-3.0](LICENSE)**（Copyright (c) 2026 fdvecbtwdh）。
 - 随包分发的第三方组件：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（gbe_fork = LGPL-3.0，全文在 [LICENSES/LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)；Defilade_zh = MIT）。
