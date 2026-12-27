@@ -35,6 +35,7 @@
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
 - [Defilade 真实 Steam 调用序列（trace）](docs/defilade-api-trace.md)
 - [gbe_fork 实测与崩溃修复](docs/gbe-fork-fix.md)
+- [懒人包安装器（设计 + 验证记录）](docs/installer.md) · [安装器使用说明](installer/README.md)
 
 ## 目录
 
