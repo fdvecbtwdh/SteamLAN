@@ -53,7 +53,7 @@ static void log_line(const char* text)
     LeaveCriticalSection(&g_cs);
 }
 
-static void note(const char* fmt, ...)
+void note(const char* fmt, ...)
 {
     char t[400];
     va_list ap;
@@ -166,6 +166,10 @@ static void init_orig(HMODULE self)
     }
     g_restart_orig = (restart_fn)ptrs[IDX_SteamAPI_RestartAppIfNecessary];
     ptrs[IDX_SteamAPI_RestartAppIfNecessary] = (void*)&hook_restart;
+    {
+        extern void install_hooks(void** ptrs);
+        install_hooks(ptrs);
+    }
     note("=== steamlan proxy init pid=%lu orig_loaded=%d resolved=%d/%d",
          (unsigned long)GetCurrentProcessId(), g_orig ? 1 : 0, got, PROXY_EXPORT_COUNT);
 }
