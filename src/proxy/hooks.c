@@ -65,6 +65,8 @@ DEF_ORIG(int, ReceiveMessagesOnPollGroup, (void*, unsigned int, void**, int))
 /* ---- ISteamNetworkingUtils config ---- */
 DEF_ORIG(int, SetGlobalConfigValueInt32, (void*, int, int))
 DEF_ORIG(int, GetConfigValue, (void*, int, int, void*, int*))
+DEF_ORIG(float, GetLocalPingLocation, (void*, void*))
+DEF_ORIG(void, ConvertPingLocationToString, (void*, const void*, char*, int))
 
 static char g_seen_keys[512][40];
 static int g_seen_count = 0;
@@ -329,6 +331,28 @@ static int h_GetConfigValue(void* s, int val, int scope, void* out, int* sz)
     int r = p_GetConfigValue(s, val, scope, out, sz);
     return r;
 }
+static float h_GetLocalPingLocation(void* s, void* result)
+{
+    float r;
+    note("nu\tGetLocalPingLocation(self=%p, result=%p) -> entering", s, result);
+    r = p_GetLocalPingLocation(s, result);
+    note("nu\tGetLocalPingLocation returned %f", r);
+    return r;
+}
+static void h_ConvertPingLocationToString(void* s, const void* loc, char* buf, int size)
+{
+    /* M0 experiment: gbe_fork only writes "fra=10+2"; the game crashed right after.
+       Emit a realistic ping-location string (captured from a real Steam run). */
+    static const char kFake[] =
+        "tyo=33+3,hkg=34+3,gum=62+6/62+3,seo=81+8/63+3,sgp=/67+3,maa2=362+36/97+3,"
+        "bom2=376+37/116+3,sea=164+16/125+3,syd=297+29/132+3,fra=230+23/172+27,"
+        "iad=203+20/185+3,gru=322+32/317+20";
+    note("nu\tConvertPingLocationToString(self=%p, loc=%p, buf=%p, size=%d) -> faking full string", s, loc, buf, size);
+    if (buf && size > 0) {
+        strncpy(buf, kFake, (size_t)size - 1);
+        buf[size - 1] = 0;
+    }
+}
 
 void install_hooks(void** ptrs)
 {
@@ -420,7 +444,11 @@ void install_hooks(void** ptrs)
     /* networking utils */
     p_SetGlobalConfigValueInt32 = (void*)ptrs[IDX_SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32];
     p_GetConfigValue = (void*)ptrs[IDX_SteamAPI_ISteamNetworkingUtils_GetConfigValue];
+    p_GetLocalPingLocation = (void*)ptrs[IDX_SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation];
+    p_ConvertPingLocationToString = (void*)ptrs[IDX_SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString];
     ptrs[IDX_SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32] = (void*)&h_SetGlobalConfigValueInt32;
     ptrs[IDX_SteamAPI_ISteamNetworkingUtils_GetConfigValue] = (void*)&h_GetConfigValue;
+    ptrs[IDX_SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation] = (void*)&h_GetLocalPingLocation;
+    ptrs[IDX_SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString] = (void*)&h_ConvertPingLocationToString;
     note("=== hooks installed");
 }
