@@ -1,0 +1,25 @@
+# build outputs
+build/
+out/
+dist/
+bin/
+obj/
+*.obj
+*.pdb
+*.lib
+*.exp
+*.dll.bak
+
+# local game dumps / logs (never commit game binaries)
+*.pck
+*.log
+*.log.*
+dump/
+scratch/
+tmp/
+
+# editor / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
