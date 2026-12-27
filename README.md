@@ -14,6 +14,8 @@
 - [调研：Steam 联机改局域网的既有方案](docs/research.md)
 - [Defilade 实现方案](docs/design-defilade.md)
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
+- [gbe_fork 崩溃根因与修复（Defilade 实测：建房 / 开战 / 双开互连）](docs/gbe-fork-fix.md)
+- [懒人包安装器（设计 + 验证记录）](docs/installer.md) / [使用说明](installer/README.md)
 
 ## 目录
 
@@ -21,7 +23,9 @@
 docs/            调研、方案、分析记录
 games/defilade/  Defilade 专用文件（profile / 脚本 / 测试记录）
 games/bigwalk/   Big Walk（二期）
-src/             shim 源码（待写）
+src/proxy/       steam_api64 trace/修复代理（M0 + ConvertPingLocationToString 修复）
+installer/       单文件懒人包安装器（stub.cmd + install.ps1 / uninstall.ps1 + build_installer.py）
+dist/            构建产物（.gitignore；python installer/build_installer.py 生成）
 ```
 
 ## 原则
