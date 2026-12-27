@@ -1,10 +1,10 @@
 # Defilade LAN 懒人包安装器（v1.0，旧版记录 —— 已被管理器取代）
 
-> **已被取代**：v1.1 起改为「SteamLAN 管理器」（多游戏预设 + 组件勾选，单文件 EXE）：见 `docs/manager.md`。
+> **已被取代**：v1.1 起改为「SteamLAN 管理器」（薄客户端：单文件 EXE 从 GitHub 拉多游戏预设 `presets/`、组件从 Release 附件下载）：见 `docs/manager.md`，使用说明见 `manager/README.md`。
 > 这篇保留为 v1.0 的「stub.cmd + zip + PowerShell GUI」安装器记录；对应的 `stub.cmd` / `install.ps1` 仍在 `installer/` 里作参考。
 > 下面 `dist\SteamLAN-Defilade-懒人包.cmd` 的构建输出已不再由 `build_installer.py` 生成（现在产出 `dist\SteamLAN-Manager-v1.1.exe`）。
 
-> 日期：2026-12-28。代码在 `installer/`，使用说明见 `installer/README.md`。
+> 日期：2026-12-28。代码在 `installer/`（v1.1 起管理器在 `manager/`，见 `manager/README.md`）。
 > 产物：`dist\SteamLAN-Defilade-懒人包.cmd`（27,674,296 字节，sha256 `d227056b2e5cb657b3819c9415ec0df2f3f78f7dddcafb2509f6c00d5b6f51c9`；`dist/` 不进 git，构建脚本可重建）。
 > 内容 = 已验证的 SteamLAN 方案（`src/proxy` proxy + gbe_fork `release-2026_09_27` + `steam_settings`）+ Defilade_zh v0.5.2（`hid.dll` + `defilade_zh\`）+ 安装/卸载脚本。
 

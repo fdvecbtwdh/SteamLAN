@@ -1,201 +1,385 @@
-# SteamLAN 管理器（v1.1）——多游戏预设 + 组件勾选
+# SteamLAN 管理器（v1.1，薄客户端）
 
-> 日期：2026-12-28。代码在 `installer/`；产物 `dist\SteamLAN-Manager-v1.1.exe`（27,742,203 字节，sha256 `a2bee116…`，`dist/` 不进 git，用构建脚本重建）。
-> 取代上一版「单游戏 Defilade 安装器 / 懒人包 cmd」（旧记录见 `docs/installer.md`）。
+> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.1.exe`（88,064 字节，sha256 `f6b8cecc…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 88,064 B）。
+> 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256）；组件本体 = GitHub Release `components-v1` 的附件。
+> 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
+> 面向玩家的使用说明：[`manager/README.md`](../manager/README.md)。
 
-## 1. 它是什么
+## 1. 它是什么（薄客户端）
 
-一个**单文件 EXE**（C# WinForms，.NET Framework 4.x csc 编译，免装运行时）：每次打开都重新扫描本机 Steam 库，列出全部已安装的 Steam 游戏，标出哪些已有 SteamLAN 预设；选中受支持的游戏 → 勾选组件 → 安装 / 卸载（组件级）。
+一个 **88 KB 的单文件 EXE**（C# WinForms，.NET Framework 4.x csc 编译，免装运行时），**不内嵌任何 payload**。每次启动：
 
-* 启动时扫：注册表 `Valve\Steam` InstallPath / SteamPath → 各库 `steamapps\libraryfolders.vdf` → 各库 `appmanifest_*.acf`（appid / name / installdir）→ `<lib>\steamapps\common\<installdir>` 存在才算。
-* 另有环境变量 `STEAMLAN_GAME_DIR=<目录>`：把任意目录（测试副本/非 Steam 目录）作为「自定义目录」项排在最前并默认选中（也可以点窗口里的「选择目录…」）。
-* 不常驻、不写全局配置；只对选中的游戏目录读写。
-* 界面：PerMonitorV2 DPI 感知（`app.manifest`）、`Microsoft YaHei UI`、暗色卡片 + 金 `#E8B33A` 强调色、自绘圆角控件（`FormBorderStyle=None` 可拖动，Esc 关闭，Enter 触发「安装所选」，F5 重新扫描）。窗口 800×540 逻辑像素（125% → 1000×675，150% → 1200×810，实测截图见 §5）。
+1. **扫本机 Steam 库**：注册表 `Valve\Steam`（InstallPath / SteamPath）→ 各库 `steamapps\libraryfolders.vdf` → 各库 `appmanifest_*.acf`（appid / name / installdir）→ `<lib>\steamapps\common\<installdir>` 存在才算。`STEAMLAN_GAME_DIR` 额外作为一个「自定义目录」项排在最前（可以点窗口里的「选择目录…」手动加目录）。
+2. **拉兼容列表（presets）**：`presets/index.json` → 逐个 `presets/<id>.json`。默认按顺序回退：
+   1. `https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main`
+   2. `https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main`
+   3. `https://github.com/fdvecbtwdh/SteamLAN/raw/main`
 
-截图：`docs/ui-manager.png`（扫描结果 + Defilade 组件）、`docs/ui-manager-installed.png`（只装了 lan 后）、`docs/ui-manager-confirm.png`（全部卸载确认态）。
+   每个来源先试 `<base>/presets/index.json`，失败再试 `<base>/index.json`（兼容 base 直接指向 `presets/` 目录）。设了 `STEAMLAN_PRESETS_BASE`（本地目录或 URL）就只用它，不走镜像。
+3. **匹配游戏**：Steam 库里的游戏按 `appid` 匹配预设；自定义目录/没有 appid 时按预设的 `game_exe` + `game_files` 都在目录里来匹配。`status: supported` 显示「已支持」，`planned` 显示「即将支持」（不可安装），其余显示「未支持」。
+4. **组件卡片**：受支持的游戏在右栏列出组件（复选框、名字、`已安装/未安装`、版本 · 大小、说明）。`installed_if` 里的路径都在 = 已安装。
+5. **安装**：下载组件 zip（URL 来自预设；`STEAMLAN_ASSETS_BASE` 可覆盖）→ 校验 `size` 和 `sha256` → 解压 → 读 zip 里的 `manifest.json` → 按 manifest 执行（`backup` / `files` / `generate`）→ 把「本次安装的 manifest + 各文件 sha256」存为游戏目录 `SteamLAN_<组件id>.json`，并更新 `SteamLAN_安装信息.txt`。
+6. **卸载**：用游戏目录里保存的 `SteamLAN_<组件id>.json` 执行 `uninstall.restore` / `uninstall.remove`，删掉该 manifest 并更新 `SteamLAN_安装信息.txt`（全部卸完就删掉它）。
 
-## 2. 预设（数据驱动）——加游戏 = 加 preset + payload
+没有任何 Defilade 专属逻辑写死在 C# 里：游戏/组件全部由 `presets/*.json` + 组件 zip 里的 `manifest.json` 描述（见 §3、§4、§6）。
 
-预设是 zip 包里的 `presets/*.json`（源文件 `installer/presets/*.json`），管理器启动时直接从自身 zip 读出；**加游戏不用改 C#**。
+其他：
 
-### 2.1 Schema（`schema: 1`）
+- 不常驻、不写全局配置；只读写选中的游戏目录（以及 `%TEMP%\SteamLAN_<随机>` 临时目录，结束即删）。
+- `Program.Main` 里把 `ServicePointManager.SecurityProtocol` 打开 TLS 1.2/1.1（.NET Framework 4.x 默认旧协议，连 GitHub 会报「未能为 SSL/TLS 安全通道建立信任关系」）。
+- 控制台输出（CLI）强制 UTF-8（重定向/管道里中文不会变 `?`）。
+- 界面：PerMonitorV2 DPI 感知（`manager/app.manifest`）、`Microsoft YaHei UI`、暗色卡片 + 金 `#E8B33A`、自绘圆角控件（`FormBorderStyle=None` 可拖动，Esc 关闭，Enter 触发「安装所选」，F5 重新扫描）。窗口 800×540 逻辑像素（150% → 1200×810，见下方截图）。
+- 截图：
+  - `docs/ui-manager.png` —— 真实 GitHub 拉取、未安装：`Steam 里共 51 个游戏，其中已支持 1 个`、`预设 1 个 · 来自 GitHub`，Defilade 两组件 `v1 · 3.6 MB` / `v0.5.2 · 22.8 MB`。
+  - `docs/ui-manager-installed.png` —— `STEAMLAN_GAME_DIR` 自定义目录 + GUI 点「安装所选（2）」装完：两组件「已安装」+「卸载」，绿字 `✓ 安装完成：…`。
+  - `docs/ui-manager-confirm.png` —— 点一次「全部卸载」后的确认态（红色「确认全部卸载」）。
+  - `docs/ui-manager-nopresets.png` —— 拉不到 presets 时的提示（右栏黄字 + 状态行红字 + 「安装所选」禁用）。
 
-```jsonc
+## 2. 环境变量与命令行
+
+### 2.1 环境变量
+
+| 变量 | 作用 |
+| --- | --- |
+| `STEAMLAN_GAME_DIR` | 把该目录作为「自定义目录」排在最前并默认选中（GUI）；CLI 里 `--dir` 省略时也用它。适合测试副本/非 Steam 目录。 |
+| `STEAMLAN_PRESETS_BASE` | presets 的 base：本地目录（如 `<repo>\presets` 或含 `presets\` 的目录）或 http(s) URL（含 `/presets/` 的仓库根或直接指向 presets 目录都行）。设了就不走默认镜像。 |
+| `STEAMLAN_ASSETS_BASE` | 组件下载的 base：保留组件 URL 的文件名，替换目录部分（本地目录或 URL）。离线/测试用。 |
+| `STEAMLAN_NICK` | 写进生成配置文件（`${NICK}`/`${ACCOUNT_NAME}`）的昵称；默认 Windows 用户名。 |
+| `STEAMLAN_PROXY` | 下载用的 HTTP 代理，如 `http://127.0.0.1:7890`。 |
+
+### 2.2 命令行（脚本/测试用）
+
+```
+SteamLAN-Manager-v1.1.exe                                                   # 不给参数 = GUI
+SteamLAN-Manager-v1.1.exe --scan                                            # 列预设 + 全部游戏（--list-games 同义）
+SteamLAN-Manager-v1.1.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
+（--silent 是 --install 的别名）
+```
+
+- 退出码：0 成功；1 失败（`[install] ERROR: …` / `[uninstall] ERROR: …`）。
+- `--dir` 省略：`--install` 用 `STEAMLAN_GAME_DIR`，否则自动挑扫描结果里第一个 supported 游戏；`--uninstall` 用 `STEAMLAN_GAME_DIR`（都没有就报错）。
+- `--components` 省略：`--install` = 预设里的全部组件；`--uninstall` = 目录里所有 `SteamLAN_*.json` 对应的组件 id。
+- `--game <presetId>`：强制用某个预设（不按目录/AppID 推断）。
+- 输出行前缀：`[presets]` / `[preset]` / `[scan]` / `[install]` / `[uninstall]`。
+- 安装/卸载要求游戏进程没在跑（按游戏 exe 名查进程），否则报错。
+
+## 3. presets（`presets/`，GitHub 拉取）
+
+### 3.1 `presets/index.json`
+
+```json
 {
   "schema": 1,
-  "id": "defilade",                 // 预设 id（小写，唯一）
-  "name": "Defilade",               // 显示名
-  "appid": "5246700",               // Steam AppID（字符串；用于和 appmanifest 匹配）
-  "status": "supported",            // "supported" | "planned"（planned = 占位「即将支持」）
-  "game_exe": "Defilade.exe",       // 选目录/自定义目录时按这个认游戏
-  "game_files": ["Defilade.pck"],   // 除 game_exe 外必须存在的文件（可选）
-  "version": "v0.1.277",            // 适配的游戏版本说明（仅展示）
-  "summary": "……",                  // 一句话介绍（右栏显示）
-  "components": [                   // 组件列表（顺序即 UI 顺序）
+  "updated": "2026-12-28",
+  "presets": ["defilade"]
+}
+```
+
+`presets` 数组每项可以是字符串 `"<id>"`（→ `<id>.json`），也可以是对象 `{"id": "defilade", "file": "defilade.json"}`。
+
+当前只列了 `defilade`；Big Walk（AppID 1478500）的 `presets/bigwalk.json` 由另一个 worker/分支补，补完在 `presets` 数组里加上 `"bigwalk"` 即可（§6）。
+
+### 3.2 `presets/<id>.json`
+
+字段（`schema: 1`）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 预设 id（小写、唯一；CLI `--game` / 文件名用） |
+| `name` | 显示名 |
+| `appid` | Steam AppID（字符串；用于和 `appmanifest` 匹配） |
+| `status` | `supported`（可安装；缺省值）或 `planned`（占位「即将支持」，不可安装） |
+| `game_exe` | 游戏主 exe 文件名；自定义目录/无 appid 时靠它 + `game_files` 认游戏 |
+| `game_files` | 除 `game_exe` 外必须存在的文件（数组，可空） |
+| `version` | 适配的游戏版本说明（只展示/记录） |
+| `summary` | 一句话介绍（右栏显示） |
+| `components` | 组件数组（顺序 = 卡片顺序） |
+
+`components[]`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 组件 id（唯一；CLI `--components` 用；必须和组件 zip 里 `manifest.id` 一致） |
+| `name` | 显示名 |
+| `description` | 卡片上的一句说明 |
+| `version` | 组件版本（展示，如 `1`、`0.5.2`） |
+| `url` | 组件 zip 的下载地址（完整 URL，GitHub Release 附件；设了 `STEAMLAN_ASSETS_BASE` 时替换成 `<base>/<文件名>`） |
+| `size` | zip 字节数（>0 时显示 MB 并在下载后校验，不符拒绝安装） |
+| `sha256` | zip 的 sha256 hex（非空时下载后校验，不一致拒绝安装） |
+| `installed_if` | 相对游戏目录的路径数组（文件或目录）；全部存在 = 已安装（不读 manifest；旧安装器/手工装的也能认出来） |
+
+当前文件 `presets/defilade.json`（即 GitHub 上的 `main` 版本）：
+
+```json
+{
+  "schema": 1,
+  "id": "defilade",
+  "name": "Defilade",
+  "appid": "5246700",
+  "status": "supported",
+  "game_exe": "Defilade.exe",
+  "game_files": ["Defilade.pck"],
+  "version": "v0.1.277",
+  "summary": "Godot 4 + GodotSteam。用 gbe_fork 把 Steam 大厅 / P2P 改成局域网直连，附简中补丁。",
+  "components": [
     {
-      "id": "lan",                  // 组件 id（唯一；CLI --components 用）
+      "id": "lan",
       "name": "联机补丁（SteamLAN）",
-      "description": "……",           // 卡片上的一句说明
-      "payload": "payloads/defilade/lan",   // zip 里的目录，整个目录树按相对路径拷进游戏目录
-      "backup": [                   // 覆盖前备份（已存在就不覆盖）
-        { "file": "steam_api64.dll", "to": "steam_api64_valve_backup.dll" }
-      ],
-      "installed_if": [             // 这些路径（文件或目录）都存在 = 已安装（UI/CLI 判定用）
-        "steam_api64_orig.dll", "steam_settings/steam_appid.txt"
-      ],
-      "uninstall": {
-        "restore": [                // 卸载时先还原
-          { "from": "steam_api64_valve_backup.dll", "to": "steam_api64.dll", "hash_key": "proxy_sha256" }
-        ],
-        "remove": [                 // 再删（文件或目录；目录递归）
-          "steam_api64_orig.dll", "steam_settings", "SteamLAN_卸载.cmd", "SteamLAN_uninstall.ps1"
-        ]
-      }
+      "description": "SteamLAN 代理 + gbe_fork 局域网大厅 / P2P；自动备份原版 steam_api64.dll，写入 steam_settings（昵称 / 机器 SteamID）。",
+      "version": "1",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip",
+      "size": 3730702,
+      "sha256": "9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5",
+      "installed_if": ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]
+    },
+    {
+      "id": "zh",
+      "name": "完整汉化 + 字体加粗（Defilade_zh v0.5.2）",
+      "description": "hid.dll 加载器 + defilade_zh\\：界面文本简体中文化、思源黑体加粗。",
+      "version": "0.5.2",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.2.zip",
+      "size": 23933236,
+      "sha256": "2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0",
+      "installed_if": ["hid.dll", "defilade_zh/VERSION"]
     }
   ]
 }
 ```
 
-约定/语义：
+### 3.3 拉取失败时的表现
 
-* **payload 目录整树拷贝**：`payloads/<preset>/<component>/**` → 游戏目录同名相对路径；目录自动创建、同名覆盖。
-* **模板文件**：payload 里以 `.in` 结尾的文件不直接拷，而是按 `目标名 = 去掉 .in` 生成文本，替换 `${NICK}`、`${STEAMID}`、`${ACCOUNT_NAME}`。
-  Defilade 的 `steam_settings/configs.user.ini.in` → `configs.user.ini`（`account_name=${NICK}`、`account_steamid=${STEAMID}`、`language=schinese`）。
-  `${NICK}` 取 `STEAMLAN_NICK` 环境变量 → 否则 Windows 用户名；`${STEAMID}` = `76561197960265728 + (FNV-1a(COMPUTERNAME|"steamlan") % 2^31)`，同机固定、异机不同（本机 `76561198327211618`）。
-* **backup**：安装该组件时，若 `to` 不存在且 `file` 存在且内容 ≠ payload 里的同名文件 → 拷一份 `to`。已存在则不覆盖（重复安装不会毁掉原始备份）。
-* **installed_if**：全部存在 → 组件视为「已安装」（不看 manifest；所以 v1.0 旧安装器装过的目录也能识别）。
-* **restore**：卸载时若 `from`（备份）存在 → 拷回 `to` 并删备份；否则若 `to` 存在且 manifest 里 `hash_key` 值（安装时写入的 payload 哈希）等于当前 `to` 的 sha256 → 删掉 `to`（并提示用 Steam「验证文件完整性」）；否则不动。
-* **remove**：文件删除；目录递归删除。
-* 安装/卸载后重写游戏目录的 `SteamLAN_安装信息.txt`（`version / installed / nick / account_steamid / game / components=<逗号列表> / <hash_key>=…`）；所有组件都不在了就删掉 manifest。
-* 运行中检查：游戏 exe 进程在跑 → 拒绝安装/卸载（报错「…正在运行，请先关闭游戏」）。
+- GUI：右栏黄字 `没有加载到兼容列表（presets）。<错误> 点「重新扫描」重试；离线时可设 STEAMLAN_PRESETS_BASE 指向本地 presets 目录（或 http 镜像）。`，状态行红字 `✗ 读取兼容列表失败（详见右栏提示）。`，「安装所选」禁用；左列照常列出本机游戏（全部「未支持」）。见 `docs/ui-manager-nopresets.png`（`STEAMLAN_PRESETS_BASE=C:\no_such_dir`）。
+- CLI `--scan`：打印 `[presets] ERROR: 本地找不到文件：C:\no_such_dir\presets\index.json`，照常列游戏，rc=0。
+- CLI `--install`：`[install] ERROR: 读取兼容列表失败：本地找不到文件：…`，rc=1，不碰游戏目录。
 
-### 2.2 现有预设
+## 4. 组件包（zip）与 `manifest.json`
 
-| 文件 | appid | 状态 | 组件 |
-| --- | --- | --- | --- |
-| `presets/defilade.json` | 5246700 | supported | `lan`（联机补丁：proxy `steam_api64.dll` + gbe_fork `steam_api64_orig.dll` + `steam_settings\` + 备份 + 卸载入口）、`zh`（Defilade_zh v0.5.2：`hid.dll` + `defilade_zh\`） |
-| `presets/bigwalk.json` | 1478500 | planned | 无（占位说明：联机走 EOS，计划 EOS LAN 模拟器，二期） |
-
-### 2.3 zip 布局（= 改后缀 .zip 后 7-Zip 里看到的）
+组件 zip 就两层：根下 `manifest.json` + payload 文件。
 
 ```
-presets/defilade.json
-presets/bigwalk.json
-payloads/defilade/lan/steam_api64.dll                     (SteamLAN proxy, 427008 B)
-payloads/defilade/lan/steam_api64_orig.dll                (gbe_fork regular x64, 11235240 B)
-payloads/defilade/lan/steam_settings/steam_appid.txt
-payloads/defilade/lan/steam_settings/steam_interfaces.txt
-payloads/defilade/lan/steam_settings/configs.user.ini.in
-payloads/defilade/lan/SteamLAN_卸载.cmd
-payloads/defilade/lan/SteamLAN_uninstall.ps1              (独立卸载脚本，PS 5.1 也能跑)
-payloads/defilade/zh/hid.dll
-payloads/defilade/zh/defilade_zh/…                        (21 个文件)
-```
-共 31 个 zip 条目。exe 前缀（csc 产物 76800 B）+ zip（绝对偏移修正）= 27,742,203 B。
-
-## 3. 交互
-
-* 左列：游戏列表（`自定义目录` 优先，然后 `已支持`，再 `即将支持`，其余 `未支持` 按名字排序）；每行：名字、`AppID xxxx` / `自定义目录`、右侧徽章（已支持=金 / 即将支持=蓝 / 未支持=灰）；装了任一组件的行名字前有绿点。滚轮 / 拖动滚动条 / ↑↓。
-* 右栏：选中游戏 → 标题 + AppID + 目录 + 简介 → 组件卡片（复选框、名字、`已安装/未安装`、说明；已安装的右侧有 `卸载` 小按钮，点了只卸这个组件）。
-* 底部：`安装所选（N）`（只装勾选的组件；已安装的也可再勾上重装；无勾选禁用）、`全部卸载`（出现于有组件已安装时；第一次点变红色「确认全部卸载」+ 状态提示，再点一次才执行，点别处/Esc 取消）、`关闭`。
-* 顶部：`重新扫描`（F5）、`×`；拖动空白处移动窗口；Esc 关闭（busy 时忽略）。
-* 状态行：默认提示 / 进度文案（解包→备份/拷贝→配置→安装信息）/ 结果（`✓ 安装完成：… · Steam 切离线模式 → 启动游戏 → 多人游戏。`、`✓ 已卸载：…`、`✗ 安装失败：…`、`✗ 卸载失败：…`）。安装/卸载在后台线程跑，带 4px 进度条。
-
-## 4. 命令行（脚本/测试用）
-
-```
-SteamLAN-Manager-v1.1.exe --scan
-SteamLAN-Manager-v1.1.exe --install    [--dir <gameDir>] [--components lan,zh] [--nick N]
-SteamLAN-Manager-v1.1.exe --uninstall  [--dir <gameDir>] [--components lan,zh]
-（--silent 是 --install 的别名；--dir 省略时用 STEAMLAN_GAME_DIR 或自动挑第一个已支持游戏）
+<component>.zip
+├── manifest.json
+└── …（files[].from 引用的文件，路径为 zip 内相对路径）
 ```
 
-## 5. 构建与验证（2026-12-28）
+`manifest.json` 字段（`schema: 1`，目前不校验 schema 值）：
 
-### 5.1 构建
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 组件 id；必须等于预设里该组件的 `id`（不一致拒绝安装） |
+| `name` / `version` / `game` | 记录信息（`game` = 预设 id） |
+| `files` | `[{"from": "<zip 内路径>", "to": "<游戏目录相对路径>"}]`：覆盖拷贝；zip 里缺 `from` 报「组件包缺少文件」 |
+| `generate` | `[{"to": "<相对路径>", "template": "<文本>"}]`：写文本文件（UTF-8 无 BOM）。模板替换 `${NICK}`、`${ACCOUNT_NAME}`（都 = 昵称）和 `${STEAMID}`（机器 SteamID，见下） |
+| `backup` | `[{"file": "<游戏目录相对路径>", "to": "<备份相对路径>"}]`：安装时若 `to` 不存在、`file` 存在、且 `file` 的 sha256 ≠ zip 里同名 `from` 文件的 sha256 → 复制 `file` → `to`（`to` 已存在则不覆盖：重复安装不会毁掉原始备份） |
+| `uninstall.restore` | `[{"from": "<备份相对路径>", "to": "<还原目标>"}]`：`from` 存在 → 拷回 `to` 并删备份；否则若 `to` 存在且其 sha256 == 安装时记录的 sha → 删掉（并提示可在 Steam 里验证文件完整性）；否则不动 |
+| `uninstall.remove` | 相对路径数组：文件删除；目录递归删除（重试 5 次） |
 
-`python installer/build_installer.py`（`--build-proxy` 可先跑 `src/proxy/build.cmd`；`--gbe-dll/--zh-zip/--csc/--out` 可覆盖路径）：
+（manifest 里的 `installed_if` 字段不参与判断——「是否已安装」只看预设里的 `installed_if`。）
+
+### 4.1 安装时写到游戏目录的东西
+
+- 组件文件：`files[].to`、`generate[].to`。
+- `SteamLAN_<组件id>.json`：zip 里的 manifest + `installed_files`（`{相对路径: sha256}`，本次写入的全部文件），以后卸载就靠它。
+- `SteamLAN_安装信息.txt`（`[SteamLAN]` 段，UTF-8 无 BOM）：
+
+  ```
+  [SteamLAN]
+  version=1.1
+  installed=2026-12-28 04:12:36
+  game=defilade
+  game_exe=Defilade.exe
+  nick=gusiy
+  account_steamid=76561198327211618
+  components=lan,zh
+  ```
+
+  `components` 只列 `installed_if` 全部成立的组件。全部组件卸载后这个文件和所有 `SteamLAN_*.json` 都不存在了。
+
+### 4.2 机器 SteamID
+
+`76561197960265728 + x`，其中 `x = FNV-1a-32(lower(COMPUTERNAME + "|steamlan")) % 2^31`，若 `x < 2^24` 则 `x += 2^24`（本机：`76561198327211618`）。同一台机器固定、不同机器不同（不经 Steam 服务器）。
+
+### 4.3 其他行为
+
+- **运行中检查**：安装前按 `game_exe` 去扩展名的进程名查进程；卸载前读 `SteamLAN_安装信息.txt` 的 `game_exe` 同样查。有进程 → `Defilade 正在运行，请先关闭游戏再安装。`（卸载同理）。
+- **校验顺序**：先下载 → 校验 size → 校验 sha256 → 解压 → 读 manifest → 校验 `manifest.id` → 才写游戏目录。
+- **临时目录**：`%TEMP%\SteamLAN_<10位随机>`，`finally` 里删（重试）。
+- **不回滚**：一次装多个组件时，如果第 2 个失败，第 1 个已装好的不回滚（修好后重跑即可；已装组件重复安装是幂等的）。
+
+## 5. 组件资产（GitHub Release `components-v1`）
+
+| Release | 资产 | 大小（字节） | sha256 | 对应 |
+| --- | --- | --- | --- | --- |
+| `components-v1` | `defilade-lan-v1.zip` | 3,730,702 | `9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5` | defilade / `lan` |
+| `components-v1` | `defilade-zh-v0.5.2.zip` | 23,933,236 | `2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0` | defilade / `zh` |
+
+下载地址：`https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/<文件>`。
+`components-v1` 是「组件下载源」专用 release（`--latest=false`；v1.0 的懒人包 release 仍是 Latest，保留不动）。
+
+- `defilade-lan-v1.zip`（6 个 payload 文件 + manifest）：
+  - `steam_api64.dll` = SteamLAN proxy（427,008 B，sha256 `ca0cb9de…`）
+  - `steam_api64_orig.dll` = gbe_fork regular x64（11,235,240 B，sha256 `4946d19c…`）
+  - `steam_settings/steam_appid.txt`、`steam_settings/steam_interfaces.txt`
+  - `SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`（BOM UTF-8；独立卸载脚本，来自 `installer/`）
+  - `generate`: `steam_settings/configs.user.ini`（`account_name=${NICK}`、`account_steamid=${STEAMID}`、`language=schinese`）
+  - `backup`: `steam_api64.dll` → `steam_api64_valve_backup.dll`
+  - `uninstall.restore`: `steam_api64_valve_backup.dll` → `steam_api64.dll`；`remove`: `steam_api64_orig.dll`、`steam_settings`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`
+- `defilade-zh-v0.5.2.zip`（22 个 payload 文件 + manifest）：`hid.dll`（115,200 B）+ `defilade_zh/`（21 个文件）；`uninstall.remove`: `hid.dll`、`defilade_zh`。
+
+## 6. 给新游戏加支持（不用改 C#、不用重发 EXE）
+
+前提：只改 `presets/` + 传 Release 资产，客户端下次启动/点「重新扫描」就生效。以 Big Walk（AppID 1478500，Unity IL2CPP，联机走 EOS）为例（**当前仓库还没有 bigwalk 预设**，由另一个 worker/分支按下面步骤补）：
+
+1. **写 `presets/bigwalk.json`**（先占位 `planned`，做成 `supported` 时再填组件）：
+
+   ```json
+   {
+     "schema": 1,
+     "id": "bigwalk",
+     "name": "Big Walk",
+     "appid": "1478500",
+     "status": "planned",
+     "game_exe": "Big Walk.exe",
+     "game_files": [],
+     "version": "",
+     "summary": "Unity IL2CPP；联机走 EOS，计划做 EOS LAN 模拟器（二期）。",
+     "components": []
+   }
+   ```
+
+   做成 `supported` 时：`status` 改 `"supported"`，`components` 里每个组件填 `id/name/description/version/url/size/sha256/installed_if`（字段见 §3.2）。
+2. **登记到 `presets/index.json`**：`"presets": ["defilade", "bigwalk"]`。
+3. **做组件 zip**：根放 `manifest.json`（§4），payload 按 `files[].from` 放好。Defilade 的组件 zip 由 `manager/build_components.py` 生成；新游戏可以仿照它写个小脚本（或手工 zip，注意 zip 内路径用 `/`）。
+4. **上传成 Release 资产**：
+
+   ```powershell
+   # 已有 release（components-v1）追加/替换同名资产：
+   gh release upload components-v1 path\to\bigwalk-xxx-v1.zip --clobber
+   # 或者为这个游戏新开一个 release（不加 --latest，免得顶掉 Latest）：
+   gh release create bigwalk-components-v1 path\to\bigwalk-xxx-v1.zip --latest=false --title "..." --notes "..."
+   ```
+
+   然后把完整下载地址填进组件 `url`（形如 `https://github.com/fdvecbtwdh/SteamLAN/releases/download/<tag>/<文件名>`）。
+5. **填 `size` 和 `sha256`**：对 defilade，`python manager/build_components.py --update-presets` 会自动回填 `presets/defilade.json`；其它游戏的组件手动填（`Get-FileHash <zip> -Algorithm SHA256`、`(Get-Item <zip>).Length`），或在 `build_components.py` 里加对应的打包函数。
+6. **提交 `presets/` 到 `main`**（`git push origin HEAD:main`）。管理器端：`presets/index.json` 多一条 → 启动多拉一个 `presets/<id>.json` → 该游戏显示「已支持」+ 组件卡片。
+
+## 7. 自己重新构建
+
+### 7.1 管理器 EXE
+
+```powershell
+python manager\build_manager.py
+# 可选：--csc <csc.exe>  --out <输出路径>
+```
+
+- 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；参数 `/target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:manager\app.manifest /win32icon:manager\assets\steamlan.ico`，引用 `System`、`System.Core`、`System.Drawing`、`System.Windows.Forms`、`System.IO.Compression`、`System.IO.Compression.FileSystem`、`System.Web.Extensions`。
+- 输出 `dist\SteamLAN-Manager-v1.1.exe`（88,064 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（本次记录 `f6b8cecc90ab30377b7e11b09f950804d68b8533cd7daf5bc6cb1978c14a1e57`）。
+- 源码：`manager/ManagerGui.cs`（约 2,450 行，C# 5）、`manager/app.manifest`、`manager/assets/steamlan.ico`。
+
+### 7.2 组件 zip（Defilade）
+
+```powershell
+python manager\build_components.py --update-presets
+# 可选：--proxy-dll --gbe-dll/GBE_DLL --zh-zip/ZH_ZIP --out-dir --release-tag --release-base --preset
+```
+
+- 输入：`src\proxy\gen\steam_api64.dll`（先 `cmd /c src\proxy\build.cmd`）、gbe_fork DLL（默认 `D:\SteamLANTest\gbefork_raw\release\regular\x64\steam_api64.dll`）、`Defilade_zh` 的 zip（默认 `D:\SteamLANTest\dl\Defilade_zh-win64-v0.5.2.zip`）、`installer\assets\steam_settings\{steam_appid.txt,steam_interfaces.txt}`、`installer\SteamLAN_卸载.cmd`、`installer\uninstall.ps1`。
+- 输出：`dist\defilade-lan-v1.zip`、`dist\defilade-zh-v0.5.2.zip`、`dist\components-info.json`；`--update-presets` 把 size/sha256/url 写回 `presets\defilade.json`（url 按 `--release-base` + `--release-tag` 拼，默认 GitHub `components-v1`）。
+- zip 条目时间戳固定（2026-12-28 00:00:00）→ 同样输入字节一致。
+
+## 8. 验证记录（2026-12-28）
+
+测试副本 `D:\SteamLANTest\defilade_inst` = 原版目录 hardlink 拷贝（`Defilade.exe` / `.pck` 硬链，其余拷贝；`steam_api64.dll` = Valve 原版 319,128 B，sha256 `8de54d32508e216c…`）。**全程没碰正版目录** `D:\SteamLibrary\steamapps\common\Defilade`（验证后仍是 8 项、原版 sha `8de54d32…`）。
+
+### 8.1 构建
 
 ```
-[stage] presets: presets/bigwalk.json, presets/defilade.json
-[stage] Defilade_zh files: 22
-[stage] zip: 27665403 bytes, 31 entries
-[csc] .../csc.exe /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001
-      /win32manifest:...\app.manifest /win32icon:...\steamlan.ico /out:... /r:System.dll ...
-      /r:System.Web.Extensions.dll ...\ManagerGui.cs
-[csc] ok: ...\SteamLAN-Manager-v1.1.exe (76800 bytes)
-[done] ...\dist\SteamLAN-Manager-v1.1.exe
-       exe-prefix = 76800 bytes, zip = 27665403 bytes
-       total = 27742203 bytes  sha256=a2bee11638db048642c445a04f11f9b4b3604195a4c8589942e68a15be053e94
-       proxy sha256=ca0cb9deaf0fff53c2ea3a6a9ac0dc8015bb3a46370f1b9adc61598419cd882f (427008 bytes)
-       gbe   sha256=4946d19c986aa9634c3be802a946c4e0739bcfe56669779abdc4d17a077ac273 (11235240 bytes)
+[done] C:\Users\gusiy\orca\workspaces\SteamLAN\cowfish\dist\SteamLAN-Manager-v1.1.exe
+       total = 88064 bytes  sha256=f6b8cecc90ab30377b7e11b09f950804d68b8533cd7daf5bc6cb1978c14a1e57
+
+[lan] …\dist\defilade-lan-v1.zip     3730702 bytes  sha256=9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5  (6 files)
+[zh]  …\dist\defilade-zh-v0.5.2.zip 23933236 bytes  sha256=2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0  (22 files)
+[presets] updated …\presets\defilade.json
 ```
 
-### 5.2 改名 .zip → 7-Zip 能列（含 presets）
+### 8.2 GitHub 侧
+
+- `gh release create components-v1 dist\defilade-lan-v1.zip dist\defilade-zh-v0.5.2.zip --latest=false` → `https://github.com/fdvecbtwdh/SteamLAN/releases/tag/components-v1`；`gh release list`：`components-v1`（非 Latest）、`v1.0`（Latest，保留）。
+- `gh release view components-v1`：`defilade-lan-v1.zip 3730702`、`defilade-zh-v0.5.2.zip 23933236`。
+- `curl -L …/components-v1/defilade-lan-v1.zip` → `200 3730702`，落盘 sha256 = `9fa31b8b…`（与预设一致）；zh → `HTTP/1.1 200 OK`、`Content-Length: 23933236`。
+- `curl https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main/presets/index.json` / `presets/defilade.json` → 200，内容与仓库一致。
+
+### 8.3 CLI（真实 GitHub，不设任何 env）
 
 ```
-> copy dist\SteamLAN-Manager-v1.1.exe %TEMP%\sl7z\manager.zip
-> 7z l %TEMP%\sl7z\manager.zip
-Warning: The archive is open with offset ; Type = zip ; Embedded Stub Size = 76800
-... presets\bigwalk.json / presets\defilade.json / payloads\defilade\lan\… / payloads\defilade\zh\…
-Files: 31
-> 7z t %TEMP%\sl7z\manager.zip  →  Everything is Ok
-```
-（Explorer 的 zip 壳同样能枚举，上一版验证方法 `Shell.Application.NameSpace` 同结构。）
-
-### 5.3 扫描（`--scan`，本机）
-
-```
+> SteamLAN-Manager-v1.1.exe --scan
+[presets] source=https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main count=1
 [preset] defilade appid=5246700 status=supported components=lan,zh
-[preset] bigwalk appid=1478500 status=planned components=
 [scan] 5246700 | Defilade | supported:defilade | D:\SteamLibrary\steamapps\common\Defilade
-[scan] 1478500 | Big Walk | planned:bigwalk | F:\SteamLibrary\steamapps\common\Big Walk
-[scan] 5734740 | ALL PASSENGERS BUCKLE UP Demo | unsupported | F:\...
-[scan] 1874880 | Arma Reforger | unsupported | ...
-...（共 51 个游戏；库 C:\Program Files (x86)\Steam、D:\SteamLibrary、F:\SteamLibrary）
+[scan] 1478500 | Big Walk | unsupported | F:\SteamLibrary\steamapps\common\Big Walk
+…（共 51 个游戏；库 C:\Program Files (x86)\Steam、D:\SteamLibrary、F:\SteamLibrary）
+
+> SteamLAN-Manager-v1.1.exe --install --dir D:\SteamLANTest\defilade_inst --components lan,zh
+（下载 lan 3.6 MB → 校验 → 解压 → 写入；下载 zh 22.8 MB → 校验 → 解压 → 写入）
+[install] 安装完成
+[install] OK                                                             rc=0，约 9 s
 ```
-（带 `STEAMLAN_GAME_DIR` 时在最前面多一行自定义目录，如 `[scan] - | defilade_inst | supported:defilade | D:\SteamLANTest\defilade_inst`。）
 
-### 5.4 组件级安装/卸载（CLI，测试副本 `D:\SteamLANTest\defilade_inst`）
+装完：18 项 = 8 个原文件（`steam_api64.dll` 换成 proxy）+ lan 新增 7 个（`steam_api64_orig.dll`、`steam_api64_valve_backup.dll`、`steam_settings\`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`、`SteamLAN_lan.json`、`SteamLAN_安装信息.txt`）+ zh 新增 3 个（`hid.dll`、`defilade_zh\`、`SteamLAN_zh.json`）；`steam_settings\configs.user.ini` = `account_name=gusiy` / `account_steamid=76561198327211618` / `language=schinese`；`steam_api64.dll` sha `ca0cb9de…`（proxy）、`steam_api64_valve_backup.dll` = 原版 `8de54d32…`。
 
-测试副本 = 原版目录 hardlink 拷贝（`Defilade.exe/.pck` 硬链，其余拷贝；`steam_api64.dll` = Valve 原版 319128 B，sha256 `8de54d32…`）。全程不碰正版目录。
+### 8.4 CLI（本地 base：`STEAMLAN_PRESETS_BASE=<repo>\presets` + `STEAMLAN_ASSETS_BASE=<repo>\dist`）
 
 | 操作 | 结果 |
 | --- | --- |
-| `--install --dir … --components lan` | rc=0；目录出现 `steam_api64.dll`(427008, sha `ca0cb9de…`)、`steam_api64_orig.dll`(11235240, sha `4946d19c…`)、`steam_api64_valve_backup.dll`(319128, sha `8de54d32…`)、`steam_settings\{steam_appid.txt,steam_interfaces.txt,configs.user.ini}`（`account_name=gusiy / account_steamid=76561198327211618 / language=schinese`）、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`、`SteamLAN_安装信息.txt`（`components=lan`、`proxy_sha256=CA0CB9DE…`）；**无** `hid.dll` / `defilade_zh` |
-| `--uninstall --dir … --components lan` | rc=0；回到 8 个文件，`steam_api64.dll` 回到原版 sha `8de54d32…`，manifest 删除 |
-| `--install --components zh` | rc=0；只有 `hid.dll`(115200) + `defilade_zh\`(23 项=目录+22 文件)；`steam_api64.dll` 仍是原版 sha；manifest `components=zh`（无 `proxy_sha256`） |
-| `--uninstall --components zh` | rc=0；回到 8 个文件，manifest 删除 |
-| `--install --components lan,zh` | rc=0；16 项；manifest `components=lan,zh` + `proxy_sha256` |
-| `--uninstall`（默认全部组件） | rc=0；回到 8 个文件、原版哈希 |
+| `--scan` | rc=0；`[presets] source=<repo>\presets count=1` |
+| `--install --components lan` | rc=0；15 项 = 8 个原文件（`steam_api64.dll` 换成 proxy `ca0cb9de…`）+ 7 个新增（`steam_api64_orig.dll`、`steam_api64_valve_backup.dll`、`steam_settings\`、`SteamLAN_lan.json`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`、`SteamLAN_安装信息.txt`） |
+| `--uninstall` | rc=0；回到 8 项，`steam_api64.dll` sha `8de54d32…` |
+| `--install --components zh` | rc=0；12 项（8 + `hid.dll` + `defilade_zh\` + `SteamLAN_zh.json` + `SteamLAN_安装信息.txt`）；`steam_api64.dll` 未变 |
+| `--uninstall` | rc=0；回到 8 项 |
+| `--install`（不带 `--components`） | rc=0；装全部（lan+zh）→ 18 项；`SteamLAN_安装信息.txt` `components=lan,zh` |
+| `--silent --components lan`（`--install` 别名） | rc=0；15 项，同 lan |
+| `--install` + 预设 sha256 改成全 0 | rc=1；`[install] ERROR: 组件校验失败（sha256 不一致）：联机补丁（SteamLAN）`；目录保持 8 项 |
+| `--install` 时 `Defilade.exe` 在跑 | rc=1；`[install] ERROR: Defilade 正在运行，请先关闭游戏再安装。` |
+| `STEAMLAN_PRESETS_BASE=C:\no_such_dir` + `--scan` | rc=0；`[presets] ERROR: 本地找不到文件：C:\no_such_dir\presets\index.json`，51 个游戏全部 `unsupported` |
+| 同上 + `--install` | rc=1；`[install] ERROR: 读取兼容列表失败：本地找不到文件：C:\no_such_dir\presets\index.json` |
+| 全部卸载后 | 8 项，`steam_api64.dll` `8de54d32…`，无 `SteamLAN_*.json` / `SteamLAN_安装信息.txt` |
 
-### 5.5 管理器 GUI（真实点击，150% DPI 下 1200×810 物理像素）
+### 8.5 GUI（真实 GitHub，150% DPI，1200×810 截图）
 
-1. 无环境变量启动：左列 51 个 Steam 游戏，`Defilade` 置顶并高亮（金色「已支持」、右侧两组件卡片、默认都勾选、安装所选（2））；`Big Walk` 蓝「即将支持」；其余灰「未支持」；顶部「Steam 里共 51 个游戏，其中已支持 1 个 · 预设 1 个」。截图 `docs/ui-manager.png`。点未支持项（Arma Reforger）→ 右栏「这个游戏还没有 SteamLAN 预设（未支持）…」；点 Big Walk → 右栏「即将支持」+ EOS 说明。**没有**点安装（不碰正版目录）。
-2. `STEAMLAN_GAME_DIR=D:\SteamLANTest\defilade_inst` 启动：列表首项 `defilade_inst`（自定义目录，金「已支持」）自动选中、目录步显示 `D:\SteamLANTest\defilade_inst`。
-3. 只勾 lan（点掉 zh 卡片）→「安装所选（1）」→ 装完：lan 卡片「已安装」+「卸载」小按钮，状态 `✓ 安装完成：联机补丁（SteamLAN）· Steam 切离线模式 → 启动游戏 → 多人游戏。`，目录里只有 lan 组件（无 hid.dll/defilade_zh），manifest `components=lan`。截图 `docs/ui-manager-installed.png`。
-4. 再勾 zh →「安装所选（1）」→ 两个都「已安装」，`defilade_zh`+`hid.dll` 出现，manifest `components=lan,zh`。
-5. 点 lan 卡片上的「卸载」→ 仅 lan 被卸：`steam_api64.dll` 回到原版 sha、`steam_api64_orig.dll`/`steam_settings`/卸载脚本/备份都删；`hid.dll`+`defilade_zh` 保留；manifest `components=zh`；状态 `✓ 已卸载：联机补丁（SteamLAN）。`（另：游戏还在跑时点卸载 → 红色 `✗ 卸载失败：Defilade 正在运行，请先关闭游戏再卸载。`）
-6. 「全部卸载」→ 按钮变红「确认全部卸载」+ 状态提示（`docs/ui-manager-confirm.png`）→ 再点一次 → 目录回到 8 个文件原版哈希。
+1. 不设 env 启动（本机 51 个游戏）：Defilade 置顶「已支持」，右栏两张组件卡片默认勾选（`v1 · 3.6 MB`、`v0.5.2 · 22.8 MB`），右上 `预设 1 个 · 来自 GitHub`；`docs/ui-manager.png`。
+2. `STEAMLAN_GAME_DIR=D:\SteamLANTest\defilade_inst` 启动 → 列表首项 `defilade_inst`（自定义目录）+ 原 `Defilade` 行（52 个游戏，其中已支持 2 个）→ 点「安装所选（2）」→ 约 20 s 后绿字 `✓ 安装完成：联机补丁（SteamLAN）、完整汉化 + 字体加粗（Defilade_zh v0.5.2）· Steam 切离线模式 → 启动游戏 → 多人游戏。`，两卡片显示「已安装」+「卸载」；目录 18 项、`SteamLAN_lan.json` + `SteamLAN_zh.json`、`steam_api64.dll` `ca0cb9de…`；`docs/ui-manager-installed.png`。
+3. 点「全部卸载」→ 按钮变红「确认全部卸载」+ 黄字 `再点一次「确认全部卸载」：将卸载全部组件并还原原版文件。`（`docs/ui-manager-confirm.png`）→ 再点一次 → 目录回到 8 项、`steam_api64.dll` `8de54d32…`。
+4. `STEAMLAN_PRESETS_BASE=C:\no_such_dir` 启动：右栏黄字提示 + 状态行红字 + 「安装所选」禁用（`docs/ui-manager-nopresets.png`）。
 
-### 5.6 由管理器装好的测试副本启动游戏（lan+zh）
+### 8.6 装好的测试副本启动游戏（真实 GitHub 装的 lan+zh）
 
-`D:\SteamLANTest\defilade_inst`（lan+zh，GUI 装的）启动 `Defilade.exe`（带 `STEAMLAN_TRACE_FILE`）：
+带 `STEAMLAN_TRACE_FILE` 启动 `D:\SteamLANTest\defilade_inst\Defilade.exe`：
 
 ```
-[Defilade_zh] 腳本自檢 95 檔，失敗 0，20288 ms
+[Defilade_zh] 腳本自檢 95 檔，失敗 0，31272 ms
 [steam] on: gusiy (76561198327211618), app 5246700
 [gate] open: Steam has this account's copy (app 5246700)
-[lobby] opened 109775242947695297
+[lobby] opened 109775241471893798
 ```
-proxy trace：`=== steamlan proxy init pid=9384 orig_loaded=1 resolved=1064/1064`、`CreateLobby(type=2, maxMembers=4) -> call …`、`SetLobbyMemberData(109775242947695297, "hplace", "fra=10+2")`（ConvertPingLocationToString 修复生效）。
-操作路径：主菜单用键盘 ↓↓ + Enter 进「多人游戏」（中文界面：快速匹配/创建游戏/按昵称搜索房主…），真实鼠标点「创建游戏」→ 进大厅 `[lobby] opened …`。
 
-## 6. 没验证 / 注意
+proxy trace：
 
-* 「选择目录…」（FolderBrowserDialog）没有自动化测试；代码路径 = 加入 `_manualDirs` + `ApplyManualDir` 按 `game_exe` 匹配预设（与 `STEAMLAN_GAME_DIR` 的自定义目录走同一段逻辑，后者已验证）。
-* 「重新扫描」按钮、滚轮/滚动条拖动、↑↓ 列表键盘导航：代码在，但没逐项截图验证。
-* 150% DPI 下的点击：游戏（Godot，DPI 感知）窗口是 2560×1602 物理，界面画在左上 1:1 物理像素区，`pwshot` 的 1707×1068 图是左上角 1:1 裁切；真鼠标点击要用物理坐标（本机屏幕上「创建游戏」在 (186,640)）。这只是测试自动化的事，与管理器无关。
-* 只在 `Defilade` 上走通端到端；`Big Walk` 只有占位 preset（无 payload）。
-* 管理器里昵称取 Windows 用户名（或 `STEAMLAN_NICK`），没在 UI 上给输入框；要改就改 `steam_settings\configs.user.ini`。
-* 旧版 `installer/install.ps1` / `stub.cmd`（v1.0 的 PowerShell 安装器）保留作参考，不再是构建产物的一部分；`uninstall.ps1` 仍被 lan 组件拷进游戏目录（`SteamLAN_卸载.cmd` 一键还原，独立于管理器 EXE）。
+```
+=== steamlan proxy init pid=57520 orig_loaded=1 resolved=1064/1064
+mm  CreateLobby(type=2, maxMembers=4) -> call …
+nu  ConvertPingLocationToString(…, buf=…, size=1024) -> "fra=10+2" (len=8, …)
+mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
+```
+
+## 9. 注意 / 没验证
+
+- 没在正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 上实际点过安装/卸载（只在 hardlink 副本上做；正版目录验证后仍是原版 8 项、原版 `steam_api64.dll`）。
+- 「选择目录…」（FolderBrowserDialog）没有自动化点击；它和 `STEAMLAN_GAME_DIR` 走同一段「自定义目录」逻辑，后者已验证。
+- 镜像回退：raw.githubusercontent 正常时不会走 jsDelivr / github.com；只观察到过一次 raw 失败时回退到 jsDelivr 的日志（`[presets] source=https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main count=1`）。没有模拟「三个镜像全挂」的界面状态（本地目录不存在的失败态已验证，提示文案一致）。
+- `--uninstall` 时游戏在跑的拒绝逻辑（读 `SteamLAN_安装信息.txt` 的 `game_exe`）只看过代码，没有单独跑一次「装好后启动游戏再 `--uninstall`」。
+- 一次装多个组件时，中途失败不回滚已装组件（重跑即可）。
+- 管理器 EXE 的 v1.1 GitHub Release 由协调者发布；本分支只上传了组件 release `components-v1`。
+- Big Walk：`presets/bigwalk.json` 与相关组件资产由另一个 worker/分支补；当前 `presets/index.json` 只列 `defilade`。
+- GUI 里不能改昵称（用 `STEAMLAN_NICK` 或 Windows 用户名）；装好后要改就改 `steam_settings\configs.user.ini`。
+- 旧版 `installer/install.ps1` / `stub.cmd` 仍是 v1.0 原样（legacy，不再参与构建）；`installer/uninstall.ps1` 仍被 lan 组件打包成 `SteamLAN_uninstall.ps1` 拷进游戏目录。

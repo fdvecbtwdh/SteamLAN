@@ -36,7 +36,7 @@
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
 - [Defilade 真实 Steam 调用序列（trace）](docs/defilade-api-trace.md)
 - [gbe_fork 实测与崩溃修复](docs/gbe-fork-fix.md)
-- [SteamLAN 管理器 v1.1（薄客户端）：presets schema、组件 manifest、如何加新游戏、验证记录](docs/manager.md) · [使用说明](installer/README.md)
+- [SteamLAN 管理器 v1.1（薄客户端）：presets schema、组件 manifest、如何加新游戏、验证记录](docs/manager.md) · [使用说明](manager/README.md)
 - [v1.0 旧版安装器记录（已取代）](docs/installer.md)
 
 ## 目录
@@ -44,7 +44,7 @@
 ```
 docs/            调研、方案、分析、取证记录
 presets/         GitHub 拉取的兼容列表（index.json + <id>.json；加新游戏改这里）
-manager/         管理器源码（ManagerGui.cs / app.manifest / build_manager.py / build_components.py）
+manager/         管理器源码（ManagerGui.cs / app.manifest / build_manager.py / build_components.py / README.md 使用说明）
 installer/       v1.0 旧版安装器脚本（install.ps1 / uninstall.ps1 / stub.cmd 等；uninstall.ps1 仍随 lan 组件分发）
 src/proxy/       steam_api64 代理源码（trace + hook + 修复；build.cmd = MSVC）
 games/defilade/  Defilade 专用笔记
