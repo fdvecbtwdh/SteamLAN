@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "gen/proxy_names.h"
 
@@ -331,26 +332,109 @@ static int h_GetConfigValue(void* s, int val, int scope, void* out, int* sz)
     int r = p_GetConfigValue(s, val, scope, out, sz);
     return r;
 }
+/* --- ping-location experiment helpers ---
+ * STEAMLAN_PING_LOG_HEX=1   log the 512-byte SteamNetworkPingLocation_t result as hex
+ * STEAMLAN_PING_RAW=<file>  replace GetLocalPingLocation output with the 512 raw bytes in <file>
+ *                            (used to feed gbe_fork real-Steam ping location data)
+ * STEAMLAN_PING_AGE=<f>     age returned when STEAMLAN_PING_RAW is used (default 0.05)
+ * STEAMLAN_PING_STR=<file>  replace ConvertPingLocationToString output with the text in <file>
+ */
+static int g_ping_log_hex = -1;
+static int g_ping_log_hex_on(void)
+{
+    if (g_ping_log_hex < 0) {
+        const char* e = getenv("STEAMLAN_PING_LOG_HEX");
+        g_ping_log_hex = (e && *e && strcmp(e, "0") != 0) ? 1 : 0;
+    }
+    return g_ping_log_hex;
+}
+
+static int load_file_into(const char* env, void* dst, size_t cap)
+{
+    const char* path = getenv(env);
+    FILE* f;
+    size_t got;
+    if (!path || !*path) return 0;
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    got = fread(dst, 1, cap, f);
+    fclose(f);
+    return got > 0 ? (int)got : 0;
+}
+
+static void log_hex_block(const char* tag, const unsigned char* p, int len)
+{
+    int off;
+    for (off = 0; off < len; off += 120) {
+        char line[300];
+        int i, n = len - off; if (n > 120) n = 120;
+        int pos = _snprintf(line, sizeof(line), "nu\t%s[%03d] ", tag, off);
+        for (i = 0; i < n && pos < (int)sizeof(line) - 3; i++)
+            pos += _snprintf(line + pos, sizeof(line) - pos, "%02x", p[off + i]);
+        note("%s", line);
+    }
+}
+
 static float h_GetLocalPingLocation(void* s, void* result)
 {
     float r;
-    note("nu\tGetLocalPingLocation(self=%p, result=%p) -> entering", s, result);
     r = p_GetLocalPingLocation(s, result);
-    note("nu\tGetLocalPingLocation returned %f", r);
+    note("nu\tGetLocalPingLocation(self=%p, result=%p) -> %f", s, result, r);
+    if (g_ping_log_hex_on() && result)
+        log_hex_block("pingloc", (const unsigned char*)result, 512);
+    if (result) {
+        unsigned char raw[512];
+        int got = load_file_into("STEAMLAN_PING_RAW", raw, 512);
+        if (got == 512) {
+            const char* a = getenv("STEAMLAN_PING_AGE");
+            float age = (a && *a) ? (float)atof(a) : 0.05f;
+            memcpy(result, raw, 512);
+            note("nu\tGetLocalPingLocation -> replaced with STEAMLAN_PING_RAW (age=%f)", age);
+            return age;
+        }
+    }
     return r;
 }
 static void h_ConvertPingLocationToString(void* s, const void* loc, char* buf, int size)
 {
-    /* M0 experiment: gbe_fork only writes "fra=10+2"; the game crashed right after.
-       Emit a realistic ping-location string (captured from a real Steam run). */
-    static const char kFake[] =
-        "tyo=33+3,hkg=34+3,gum=62+6/62+3,seo=81+8/63+3,sgp=/67+3,maa2=362+36/97+3,"
-        "bom2=376+37/116+3,sea=164+16/125+3,syd=297+29/132+3,fra=230+23/172+27,"
-        "iad=203+20/185+3,gru=322+32/317+20";
-    note("nu\tConvertPingLocationToString(self=%p, loc=%p, buf=%p, size=%d) -> faking full string", s, loc, buf, size);
+    /*
+     * gbe_fork (release-2026_09_27) implements this as
+     *     strncpy(pszBuf, "fra=10+2", cchBufSize);
+     * true to strncpy semantics that NUL-pads up to cchBufSize (1024), but the
+     * GodotSteam caller only owns `char buffer[512 + 1]` and passes
+     * k_cchMaxSteamNetworkingPingLocationString (1024) as the count.  The
+     * 1024-byte pad smashes ~511 bytes of the caller's stack, wiping the
+     * return addresses of GodotSteam's MethodBindTR::call and
+     * MethodBind::bind_call -> `ret` jumps to 0 -> 0xc0000005.
+     * Fix here: write only the string plus its terminating NUL (no padding),
+     * and never call the gbe version.
+     */
+    char emu[1024];
+    int got;
+    static int step_armed = 0;
+    const char* out = "fra=10+2";
+    size_t n;
+    got = load_file_into("STEAMLAN_PING_STR", emu, sizeof(emu) - 1);
+    if (got > 0) { emu[got] = 0; out = emu; }
+    n = strlen(out);
     if (buf && size > 0) {
-        strncpy(buf, kFake, (size_t)size - 1);
-        buf[size - 1] = 0;
+        if (n > (size_t)size - 1) n = (size_t)size - 1;
+        memcpy(buf, out, n);
+        buf[n] = 0;
+    }
+    note("nu\tConvertPingLocationToString(self=%p, loc=%p, buf=%p, size=%d) -> \"%s\" (len=%u, no NUL padding)",
+         s, loc, buf, size, buf ? buf : "", (unsigned)n);
+    (void)p_ConvertPingLocationToString;
+    if (g_ping_log_hex_on() && loc)
+        log_hex_block("pingloc_loc", (const unsigned char*)loc, 512);
+    if (!step_armed) {
+        const char* e = getenv("STEAMLAN_STEP");
+        if (e && *e && strcmp(e, "0") != 0) {
+            extern void crashlog_arm_step(void);
+            step_armed = 1;
+            note("nu\tarming single-step trace");
+            crashlog_arm_step();
+        }
     }
 }
 

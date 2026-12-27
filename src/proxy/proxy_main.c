@@ -168,6 +168,18 @@ static void init_orig(HMODULE self)
     ptrs[IDX_SteamAPI_RestartAppIfNecessary] = (void*)&hook_restart;
     {
         extern void install_hooks(void** ptrs);
+        /* Debug-only instrumentation (crash VEH + single-step tracer + call_func
+         * probe that int3-patches Defilade.exe). Off by default; enable with
+         * STEAMLAN_DEBUG=1 when investigating a crash. */
+        {
+            const char* dbg = getenv("STEAMLAN_DEBUG");
+            if (dbg && *dbg) {
+                extern void install_crashlog(void);
+                extern void install_probe(void);
+                install_crashlog();
+                install_probe();
+            }
+        }
         install_hooks(ptrs);
     }
     note("=== steamlan proxy init pid=%lu orig_loaded=%d resolved=%d/%d",
