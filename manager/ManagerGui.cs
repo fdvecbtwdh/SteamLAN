@@ -54,6 +54,22 @@ namespace SteamLAN
         [STAThread]
         static int Main(string[] args)
         {
+            // GitHub (raw.githubusercontent / jsdelivr / release assets) needs TLS 1.2+;
+            // .NET Framework 4.x defaults to old protocols unless we opt in.
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls;
+                ServicePointManager.Expect100Continue = false;
+            }
+            catch { }
+            // CLI output is Chinese; make pipes / redirected files UTF-8
+            // (on a non-Chinese code page the ANSI fallback would turn it into '?').
+            try { Console.OutputEncoding = new UTF8Encoding(false); } catch { }
+            try
+            {
+                Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+            }
+            catch { }
             bool scan = false, install = false, uninstall = false;
             string dir = null, nick = null, game = null, comps = null;
             for (int i = 0; i < args.Length; i++)
