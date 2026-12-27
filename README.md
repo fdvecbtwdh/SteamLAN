@@ -56,4 +56,9 @@ Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNe
 
 - 只替换/新增游戏目录里的 DLL；不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，卸载可还原。
 - 仅限已购买/家庭库共享的自用游戏、好友间联机使用；不用于绕过 DRM 或商业分发。
-- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（GPL-3.0，附其 DLL，源码见上游）与 [Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（v0.5.2，含其 `hid.dll` 与 `defilade_zh/`，许可证见该仓库 `defilade_zh\licenses\`）。
+- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）与 [Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）。
+
+## 许可（License）
+
+- 本仓库自己的代码（`src/`、`installer/` 等）：**[MIT](LICENSE)**（Copyright (c) 2026 fdvecbtwdh）。
+- 随包分发的第三方组件：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（gbe_fork = LGPL-3.0，全文在 [LICENSES/LGPL-3.0.txt](LICENSES/LGPL-3.0.txt)；Defilade_zh = MIT）。
