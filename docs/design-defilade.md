@@ -18,6 +18,24 @@
 - 不改游戏玩法/数值；不碰 pck 里的脚本。
 - 不去接 Valve SDR（官方明确第三方不能接入）。
 
+## 1.1 使用场景（2026-12-27 主人补充，定稿依据）
+
+**Steam 家庭库 + 离线模式多人联机**：库里只有 1 份 Defilade，同时只能 1 人在线；大家把各自 Steam 调成**离线模式**后都能启动游戏（家庭库离线可启动），但此时拿不到 Steam 的联机服务（大厅列表、SDR relay、在线票据）。
+
+对这场景的含义（直接决定方案）：
+
+| 约束 | 对方案的要求 |
+| --- | --- |
+| Steam 处于 **离线模式**（客户端在跑、但不连 Valve 后端） | 不能依赖 Steam 任何在线服务：大厅匹配→必须由 shim 的局域网伪大厅接管；`ConnectP2P`/SDR → 必须改走 LAN/IP 直连 |
+| 家庭库**借用者**离线时 License 不一定判给本地账号 | `[gate] open: Steam has this account's copy` 这一步在离线/借用者场景大概率会失败 → shim 必须**接管门禁**返回「已拥有」 |
+| 不能改游戏本体（更新会失效） | 继续用 `hid.dll` 覆盖安装口 + 不动原档（见 §3.4） |
+| 多人各自离线、互不依赖 Valve 服务器 | 只有**同一局域网/虚拟 LAN（Radmin、ZeroTier）**内互联可行 → 选 IP 直连（24850/UDP）+ LAN 广播发现（§3.3） |
+| 不能靠 Steam 昵称/SteamID 做身份 | 昵称/SteamID 由 `steamlan.ini` 或机器名生成（每台机唯一） |
+
+> 结论：家庭库离线场景 = **「Steam 在离线状态」**，它比「Steam 在跑但只用它做 init」更严格：我们连 `SteamAPI_Init` 的返回值都不能依赖真的 steam_api64（离线+借用者时可能失败/门禁失败）。所以默认走 **「steam_api64 完全由 shim 顶替」** 模式（真 dll 只作可选转发底），这也是 Goldberg / gbe_fork 的路线。
+>
+> 由此 M0 结束后会先花半天实测 **gbe_fork 直接覆盖**（离线 + 同 LAN 大厅/SNS 是它的主场）；如果它接口版本对得上（`SteamMatchmaking009`、`SteamNetworkingSockets013`、`SteamAPI_SteamNetworkingSockets_SteamAPI_v013`），我们就只做「配置 + 少量补丁」；对不上再走自写 shim。
+
 ## 2. 已确认的架构事实（决定方案形状）
 
 1. `libgodotsteam.windows.template_release.x86_64.dll` **静态导入** `steam_api64.dll` 的 770 个导出（766 `SteamAPI_*` + 4 `SteamInternal_*`，按名字）。
@@ -183,9 +201,13 @@ trace_file=
 - 方向：替换 `EOSSDK-Win64-Shipping.dll` 为 EOS LAN 模拟器（EOS-Reimagined / eosemu 为参考或改造）+ 虚拟 LAN；先确认该游戏链接的 EOS SDK 版本和导出表。
 - 所以 `SteamLAN` 仓库里的 shim 框架（导出表转发、LAN 发现、回调查找）可以复用，但 EOS 适配放到 `games/bigwalk/`。
 
-## 10. 待你确认 / 待定
+## 10. 已确认 / 仍待确认
 
-1. 最终形态是否要求**完全不启动 Steam 客户端**？还是「Steam 在跑就行，只是不经过 Steam 服务器」？
-2. 互联范围：只要同一物理局域网（含 Radmin VPN）能搜到即可，还是要做跨网自建 broker？
+已确认（2026-12-27）：
 
-（回答会影响 M1 的难度：若允许 Steam 客户端在跑，M1 可先只 shim 大厅/门禁、SNS 用真的 IP 模式，速度快很多。）
+- 使用场景 = **Steam 家庭库 + 全员离线模式**（见 §1.1）。Steam 客户端可以在跑但必须处于离线状态；联机完全不走 Valve 服务器。
+
+仍待定：
+
+1. 互联范围：同一物理局域网 / Radmin VPN（本机已有）就能搜到即可，还是还要跨网 broker（ZeroTier 之类）？
+2. `gbe_fork` 直测允许吗（会短暂把游戏目录 `steam_api64.dll` 换成 gbe_fork 的，测完还原；或复制一份游戏目录到别处测，7 GB 拷贝）？

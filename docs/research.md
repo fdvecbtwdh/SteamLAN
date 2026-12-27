@@ -79,7 +79,42 @@
 
 - 联机走 **EOS**，不是 Steam。要做的是 **EOS DLL drop-in 模拟器**（EOS-Reimagined / eosemu 为参考或直接改）+ 虚拟 LAN；需先确认它实际链接的 `EOSSDK-Win64-Shipping.dll` 版本与导出。PS5/Switch 2 跨平台无法靠 PC DLL 替换实现。
 
-## 8. 未确认清单
+## 8. 使用度数据（2026-12-27 实时抓取：GitHub API / GitLab API / Modrinth API）
+
+> stars、fork、release 下载量都是抓取当时的数字；「下载量」= 该仓库所有 GitHub Release 附件的 download_count 之和（只算 GitHub Releases，不代表全部用户，很多项目靠网盘/QQ 群/其它镜像分发）。
+
+| 项目 | 平台 | Stars | Forks | Release 下载 | 最后推送 | 备注 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **gbe_fork**（Detanup01） | GitHub | 3,017 | 371 | 624,898 | 2026-12-25 | 事实上的 Goldberg 主流分叉，活跃 |
+| **Goldberg**（原版） | GitLab | 1,102 | 380 | —（GitLab 不计） | 2026-09（活动） | 停更但基数大，社区到处在用 |
+| **Steamless** | GitHub | 5,303 | 329 | 993,583 | 2024-03-30 | SteamStub 解包，最热门 |
+| **CreamInstaller**（CreamAPI 管理） | GitHub | 2,148 | 163 | 634,157 | 2026-12-18 | 只解锁 DLC，不涉联机 |
+| **SteamKit** | GitHub | 3,263 | 545 | 17,483 | 2026-12-18 | Steam 客户端协议库（参考/工具用） |
+| open-steamworks | GitHub | 262 | 90 | 0 | 2017-01-14 | 已归档 |
+| **SKYNET Steam Emulator** | GitHub | 147 | 19 | 0 | 2026-12-13 | 内存 hook + 自建 SDR relay，小众 |
+| **ReFix** | GitHub | 46 | 10 | 2,226 | 2026-12-26 | 很年轻但迭代快（48h 内 3 个 release）；fork `Getotem/ReFix-resocket` 32★ |
+| **steamemu**（partyessenist） | GitHub | 1 | 0 | 82 | 2026-07-17 | 极早期实验品（但方向最贴近我们） |
+| **eosemu** | GitHub | 0 | 0 | 10 | 2026-07-17 | 极早期 |
+| **EOS-Reimagined** | GitHub | 14 | 7 | 540 | 2026-12-25 | EOS 侧唯一还在更新的，仍早期 |
+| **Defilade_zh**（Defilade 中文化，含 hid.dll 覆盖安装 loader） | GitHub | 19 | — | 43,053 | 2026-12-27 | 本游戏作者在用，下载量不错 → loader 已被大量玩家验证 |
+| **GameNetworkingSockets**（Valve 开源 SNS） | GitHub | 10,172 | 790 | 0 | 2026-12-05 | 官方开源实现 |
+| **GodotSteam** | GitHub(已归档) | 3,780 | 225 | 32,423 | 2026-11-08 | 主开发已迁 Codeberg |
+| **steam-multiplayer-peer**（ExpressoBits） | GitHub | 519 | 29 | — | 2025-12-04 | 已停更，作者推荐改用 GodotSteam |
+| **ZeroTierOne** | GitHub | 17,362 | 2,008 | 242 | 2026-12-17 | |
+| **Tailscale** | GitHub | 41,778 | 3,766 | 579 | 2026-12-26 | |
+| **coop-anything**（Spacewar 480 手册） | GitHub | 2,372 | 329 | 0 | 2026-12-14 | 社区热度高，纯文档 |
+| **Moon-River**（Steamworks 480 + LAN 双栈文档） | GitHub | 78 | 2 | 19,247 | 2026-12-27 | |
+| **Joint-Operations**（Steam 接口研究文档） | GitHub | 5 | 3 | — | 2026-12-25 | 研究向 |
+| **unsteam** | GitHub | 39 | 3 | 2,551 | 2025-08-01 | 教学性质 |
+| **steam-bridge**（Modrinth，内部 SNS 走 SDR） | Modrinth | — | — | 2,109 次下载 | — | Minecraft mod |
+
+**怎么读这些数**
+
+- 「Steam 模拟器」大类里真正的赢家是 **gbe_fork**（3k★ + 62 万次下载）与老牌 **Goldberg**（1.1k★@GitLab）；它们自带「离线模式 + 同一 LAN 联机」路线，正好对我们**家庭库离线**的用法。
+- 和我们最像的**drop-in 新项目**都还很年轻：ReFix 46★、EOS-Reimagined 14★、steamemu 1★、eosemu 0★ —— 说明「有人在做、方向对，但都别指望开箱即用」。
+- **Defilade_zh 的 `hid.dll` loader 已有 4.3 万次下载**（本游戏玩家圈实打实使用），说明这条覆盖安装路线在 Defilade 上是被大量玩家验证过的。
+
+## 9. 未确认清单
 
 - Defilade 在线 join 时客户端到底调 `ConnectP2P`（SteamID）还是 `ConnectByIPAddress`（IP:24850）—— 读 pck 不可行（自定义加密包），要 Phase 0 动态钩一次。
 - 游戏读大厅字段用的 key 名（版本号、密码、座位、模式、房主 IP 等）—— Phase 0 抓 `SetLobbyData` 即可列出。
