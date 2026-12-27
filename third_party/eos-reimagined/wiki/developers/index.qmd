@@ -1,0 +1,89 @@
+---
+title: "For developers"
+description: "Where things are in the source, the rules of the code, and how to test a change."
+aliases:
+  - /developers/contributing.html
+  - /developers/internals/index.html
+---
+
+The library exports the EOS SDK's C functions and answers them itself. The vendored headers in
+`include/eos/` are the contract. Epic's public
+[documentation](https://dev.epicgames.com/docs/epic-online-services) explains them, and the headers win where
+the two differ.
+
+## Source map
+
+| Path | What it holds |
+|---|---|
+| `include/eos/` | The EOS SDK headers |
+| `src/flat/` | The exported C functions, a thin layer. `generated/` holds the ones without behavior, written by `tools/gen_stubs.py`. |
+| `src/interfaces/` | The behavior of each interface. Lobby and Sessions are folders; `regex_match` and `attribute_compare` serve both searches. |
+| `src/core/` | Platform, callbacks, configuration, identity, id tokens, trace |
+| `src/net/` | Finding peers, the secure channel, the message router and the wire format |
+| `src/control/` | The local port through which the companion reaches a running game |
+| `src/companion/` | The companion program |
+| `src/manager/` | The manager: its logic, `ui/` for the window, `cli/` for the command line, `manager_session/` for the shared session |
+| `src/common/` | Types, byte buffers, cryptography wrappers, JSON writer, handles |
+| `src/platform/` | The only code that depends on the operating system |
+| `tests/` | `unit/`, `integration/` (loads the built library), `e2e/` (several processes), `manager/` |
+| `tools/` | `inspect_game.py`, `alpha_runner.py`, `gen_stubs.py`, the release packers, a tracing proxy for Epic's own DLL |
+| `third_party/` | Monocypher, and FLTK for the manager |
+| `docs/` | The [network protocol](https://github.com/anishgoyal1108/EOS-Reimagined/blob/main/docs/protocol.md) and recorded data on game compatibility |
+
+## Rules
+
+- C++11 only, without compiler extensions. Old games ship with old toolchains.
+- One source tree for Windows and Linux. Only `src/platform/` includes system headers.
+- As few dependencies as possible. A small vendored library is better than a package.
+- Simple code over clever code, and early returns over nesting. Prefer plain values and `std::unique_ptr`.
+- `snake_case`, four spaces, `const` where possible, named constants instead of bare numbers.
+- A comment is one line and says why, where the code cannot.
+- An answer is honest. A call that does nothing says so and does not report success.
+
+## Handles
+
+A handle that the game gets is a number that was never used before, not a pointer to an object. A released
+handle is therefore refused and never means a newer object. Player ids are looked up in a table before
+anything is read from them.
+
+A call takes the platform's lock until it returns, so a game may call from any thread. Callbacks run
+only inside `EOS_Platform_Tick`, and never inside the call that started the work. The lock is open while a callback runs.
+If a callback throws past the library and never returns, the next call from the same thread finishes that tick.
+
+## Test a change
+
+```sh
+./scripts/test-all.sh
+```
+
+This builds and tests the library, the companion and the manager for Linux, and then for Windows with
+MinGW-w64 under Wine if both are installed. One system alone:
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+A build with `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"` finds memory errors. A change in behavior
+needs a test that fails without it. A new or changed stub is made in `tools/gen_stubs.py`, never in
+`src/flat/generated/`.
+
+On GitHub, the workflows for tests (CI), releases and this wiki are started by hand.
+
+## Contribute
+
+Pull requests and issues are welcome: another game, a wrong answer, a better page. The most useful report is
+a run of a game you own, see [Adding a game](../users/adding-a-game.qmd). Contributions are released under
+the GPL-3.0. Work for piracy or cheating is not accepted.
+
+## Reference
+
+- [Interfaces and exports](internals/interfaces.qmd)
+- [Network protocol](https://github.com/anishgoyal1108/EOS-Reimagined/blob/main/docs/protocol.md) (in the repository)
+- [Run files and trace format](internals/alpha-tracing.qmd)
+- [Companion](internals/companion-client.qmd) and [manager](internals/manager.qmd)
+- Decisions: [0001 identity](internals/adr/0001-authenticated-mesh-identity.qmd),
+  [0002 bootstrap descriptor](internals/adr/0002-bootstrap-descriptor.qmd),
+  [0003 managed session](internals/adr/0003-managed-session.qmd)
+- [The emulator that was studied](internals/protocol.qmd)

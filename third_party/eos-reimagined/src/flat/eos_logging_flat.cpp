@@ -1,0 +1,26 @@
+// By the header these are refused before EOS_Initialize.
+#include "eos_logging.h"
+
+#include "common/log.h"
+#include "core/client.h"
+#include "core/runtime.h"
+#include "core/tracer.h"
+#include "flat/shared.h"
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_Logging_SetCallback(EOS_LogMessageFunc Callback) {
+    eosr::sync_call eosr_trace("EOS_Logging_SetCallback");
+    if (!eosr::global_client().is_initialized()) {
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_NotConfigured);
+    }
+    eosr::logger::instance().set_callback(Callback);
+    return eosr::traced_result(eosr_trace, EOS_EResult::EOS_Success);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_Logging_SetLogLevel(EOS_ELogCategory LogCategory, EOS_ELogLevel LogLevel) {
+    eosr::sync_call eosr_trace("EOS_Logging_SetLogLevel");
+    if (!eosr::global_client().is_initialized()) {
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_NotConfigured);
+    }
+    eosr::logger::instance().set_level(LogCategory, LogLevel);
+    return eosr::traced_result(eosr_trace, EOS_EResult::EOS_Success);
+}

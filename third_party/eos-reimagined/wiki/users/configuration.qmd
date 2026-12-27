@@ -1,0 +1,142 @@
+---
+title: "Configuration"
+description: "Every key of eosr.json and every environment variable, the data folder, and the profile key."
+aliases:
+  - /users/identity-and-profiles.html
+tbl-colwidths: [23, 29, 14, 34]
+---
+
+Nothing has to be configured. To change something, create a file `eosr.json` in the data folder, or set an
+environment variable for the game. The library reads both once, when the game starts it, and never writes
+the file.
+
+```json
+{
+  "display_name": "Alice"
+}
+```
+
+For each setting the environment variable wins over the file, and the file over the default. A value that
+is not valid is skipped, and the next one in that order is used. An empty variable counts as not set.
+
+## Data folder {#data-folder}
+
+The data folder holds `eosr.json`, your profile key and the traces. It is the first of these:
+
+1. the folder in the environment variable `EOSR_DATA_DIR`
+2. the folder named in `eosr-bootstrap.json` beside the library, a file that the manager writes
+3. on Linux `$XDG_DATA_HOME/eos-reimagined`, else `~/.local/share/eos-reimagined`;
+   on Windows `%LOCALAPPDATA%\eos-reimagined`
+
+A Windows game under Proton uses the Windows folder inside its own Proton prefix.
+
+## Names and language
+
+| Key | Variable | Default | What it does |
+|---|---|---|---|
+| `display_name` | `EOSR_DISPLAY_NAME` | `"Player"` | Your name for other players. At most 16 characters and 64 bytes; a longer name is cut. |
+| `locale` | `EOSR_LOCALE` | `"en"` | The language told to the game, such as `en` or `pt-BR`. A language that the game sets itself wins. |
+| `instance_label` | `EOSR_INSTANCE_LABEL` | none | A label for the trace. At most 32 letters, digits, `.`, `_` or `-`. |
+
+`username`, `language` and `instance_name` are accepted as other names of these three keys.
+
+A game may show your Steam name instead of `display_name`. That is the game's choice.
+
+## Ports and addresses {#ports}
+
+| Key | Variable | Default | What it does |
+|---|---|---|---|
+| `discovery_ports` | `EOSR_DISCOVERY_PORTS` | `[55789, 55798]` | The UDP ports for finding players and for game data. At most 64 ports. **Every player needs the same range.** As a variable: `55789-55798`. |
+| `mesh_port` | `EOSR_MESH_PORT` | `0` | The TCP port that other players connect to, 0 to 65535. `0` takes any free port. If the port is taken, the next 15 are tried, then any. Choose one below 32768. |
+| `peer_seeds` | `EOSR_PEER_SEEDS` | `[]` | Addresses of players outside your local network, at most 16. |
+| `discovery_mode` | none | `"broadcast_and_loopback"` | This is the only value there is. |
+| `enable_lan` | `EOSR_ENABLE_LAN` | `true` | `false` turns all networking off. No other player appears. |
+
+### Playing outside one local network {#peer-seeds}
+
+Players find each other by a broadcast, which does not leave the local network. On a private network such as
+Tailscale, list the IPv4 addresses of the other players. Host names are not accepted. One wrong entry drops
+the whole list.
+
+```json
+{
+  "peer_seeds": ["100.80.37.76", "100.91.2.3:28900"]
+}
+```
+
+As a variable: `EOSR_PEER_SEEDS="100.80.37.76,100.91.2.3:28900"`.
+
+- An address alone is asked on every port of `discovery_ports`. Everyone can use the same list; your own
+  address in it does no harm.
+- An address with a port is connected to directly. That player sets `mesh_port` to the port. UDP on their
+  `discovery_ports` must be reachable as well, because game data uses it.
+
+There is no way through a router (NAT) and no relay.
+
+## Timeouts
+
+Whole seconds. A value outside the range is ignored.
+
+| Key | Variable | Default | Range | What it does |
+|---|---|---|---|---|
+| `peer_timeout_seconds` | `EOSR_PEER_TIMEOUT_SECONDS` | `30` | 5 to 600 | How long a silent player stays connected. Raise it if players drop while a level loads. |
+| `dial_timeout_seconds` | `EOSR_DIAL_TIMEOUT_SECONDS` | `8` | 1 to 60 | How long to wait for another computer to answer. |
+| `handshake_timeout_seconds` | `EOSR_HANDSHAKE_TIMEOUT_SECONDS` | `10` | 1 to 60 | How long a new connection has to prove who it is. |
+
+## Trace and log
+
+| Key | Variable | Default | What it does |
+|---|---|---|---|
+| `trace_level` | `EOSR_TRACE` | `"off"` | `off`, `errors`, `lifecycle` or `full`. See [Troubleshooting](troubleshooting.qmd#trace). |
+| `trace_dir` | `EOSR_TRACE_DIR` | `"traces"` | Where traces go. A relative path starts in the data folder; `~` is not expanded. |
+| `trace_max_bytes` | `EOSR_TRACE_MAX_BYTES` | `67108864` | Size at which a new trace file starts; later if another program has a file open. Held between 65536 and 1073741824. |
+| `trace_max_rotated_files` | `EOSR_TRACE_MAX_ROTATED` | `8` | How many full trace files are kept. Held between 0 and 64. |
+| `log_level` | `EOSR_LOG_LEVEL` | `"off"` | `off`, `fatal`, `err`, `warn`, `info`, `debug` or `trace`. The log goes only to the game, which may ignore it. Use the trace instead. |
+
+## Accepted without effect
+
+| Key | Variable | Default | Why |
+|---|---|---|---|
+| `enable_overlay` | `EOSR_ENABLE_OVERLAY` | `false` | There is no overlay. |
+| `unlock_dlcs` | `EOSR_UNLOCK_DLCS` | `false` | The store functions are not implemented. |
+
+`epicid`, `productuserid`, `product_user_id` and `log_path` from other emulators are refused with a line in
+the trace. Your identity comes from the profile key below, and a trace has a folder and not one file.
+
+## Only as variables
+
+| Variable | What it does |
+|---|---|
+| `EOSR_DATA_DIR` | The data folder. |
+| `EOSR_CONFIG` | Another file to read in place of `eosr.json`. A relative path starts in the data folder. |
+| `EOSR_RUN_DIR` | An existing folder for this one run's trace files. For tools that start the game. |
+
+## Rules of the file
+
+The file is one JSON object of at most 64 KiB, with whole numbers, texts, `true` and `false`, and lists of
+at most 64 entries. A mistake in the syntax, or a key that stands there twice, makes the library ignore the
+whole file. A key it does not know is skipped. In a variable, true and false can also be written `1` and `0`,
+`yes` and `no`, or `on` and `off`.
+
+If a setting seems to do nothing, start the game once with `EOSR_TRACE=errors`. The first lines of
+`trace.jsonl` name every value that was not taken. `runtime.json` beside it shows the values in use and where
+each came from.
+
+## Your profile key {#profile}
+
+You have no account. At the first start the library writes a key to `profile.key` in the data folder, and
+your player ids are computed from it.
+
+- **Back it up.** Nobody can give it to you again. Without it you are a new player.
+- **Keep it secret.** Whoever has the file can be you.
+- **Copy it to move.** On another machine the same file makes you the same player. Do not use one key on two
+  machines at the same time; the second connection is refused.
+
+Your name is not part of your identity, so you can change it at any time.
+
+Several copies of a game on one machine each take a key of their own: `profile.key`, `profile-1.key`, up to
+`profile-9.key`. The first free one is taken at each start. To decide yourself which copy is which player,
+give each its own `EOSR_DATA_DIR`.
+
+If the data folder cannot be written, or a key is there but cannot be read, the game still runs with a key
+for that run only. A damaged key file is replaced by a new key.

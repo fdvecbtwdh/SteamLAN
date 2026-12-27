@@ -1,0 +1,63 @@
+---
+title: "EOS Reimagined"
+description: "A drop-in replacement for the Epic Online Services SDK library that connects copies of a game directly over the local network."
+aliases:
+  - /users/index.html
+  - /users/roadmap.html
+  - /users/scope.html
+---
+
+Many games use the Epic Online Services (EOS) SDK for multiplayer. They stop playing together when
+Epic's servers no longer answer for them. EOS Reimagined replaces the SDK's library file in the game's
+folder. It answers the game's calls on your own machine and connects the players directly over the
+local network. There is no account, no login and no server.
+
+It builds as `EOSSDK-Win64-Shipping.dll` for Windows games, also under Proton and Wine, and as
+`libEOSSDK-Linux-Shipping.so` for native Linux games.
+
+- [Install](users/getting-started.qmd)
+- [Per-game setup](users/games.qmd)
+- [Configuration](users/configuration.qmd)
+- [Troubleshooting](users/troubleshooting.qmd)
+- [Known limits](users/known-limits.qmd)
+- [Adding a game](users/adding-a-game.qmd)
+- [For developers](developers/index.qmd)
+
+## State
+
+This is alpha software. What is listed as implemented passes the project's automated tests, which also run
+several copies of the built library against each other on one machine. Two games, Risk of Rain 2 and Escape
+the Backrooms, have been played between Linux and a Windows virtual machine on the same PC. The
+[known limits](users/known-limits.qmd) say what has not been seen or does not work.
+
+| Part of the SDK | State |
+|---|---|
+| Platform, Connect, Auth, P2P, Sessions, Lobby, Presence, Friends, UserInfo | Implemented |
+| UI (the overlay), IntegratedPlatform | All calls answer, but nothing is ever shown |
+| Voice, achievements, stats, leaderboards, cloud saves, store, custom invites, anti-cheat and the rest | Not implemented |
+
+Every function that the SDK's headers declare is there, so a missing feature does not keep a game from
+loading. Such a call answers `EOS_NotImplemented`. A game that needs one of these features before it
+lets you into multiplayer will not get there. The [interfaces page](developers/internals/interfaces.qmd)
+has the details.
+
+## What it does not do
+
+- **It does not talk to Epic.** Players with EOS Reimagined only meet other players with EOS Reimagined.
+- **It does not work across the Internet by itself.** Players are on one local network, or on a private
+  network such as Tailscale with each other's [addresses configured](users/configuration.qmd#peer-seeds).
+- **It does not prove an Epic account or that a game is owned.** It proves that a player holds the same
+  key as before.
+- **It has no anti-cheat and does not get around any.** Do not put it into a game that uses anti-cheat.
+
+This tool is for keeping games playable. We will never support players who wish to use EOS Reimagined to
+play on cracked copies of games or develop cheats. You are expected to own the games you play. Issues and
+pull requests for piracy or cheating are closed.
+
+## Credits
+
+This project would not exist without Nemirtingas, whose original work on EOS emulation years ago helped
+make it a reality. Thanks also to Stop Killing Games, SplitScreen.me, Nucleus Co-op and PartyDeck.
+
+EOS Reimagined is free software under the GPL-3.0. It is an independent project, not affiliated with or
+endorsed by Epic Games. "Epic", "Epic Games" and "Epic Online Services" are trademarks of Epic Games, Inc.

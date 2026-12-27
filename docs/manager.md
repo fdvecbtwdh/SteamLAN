@@ -78,7 +78,7 @@ SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
 
 `presets` 数组每项可以是字符串 `"<id>"`（→ `<id>.json`），也可以是对象 `{"id": "defilade", "file": "defilade.json"}`。
 
-当前只列了 `defilade`；Big Walk（AppID 1478500）的 `presets/bigwalk.json` 由另一个 worker/分支补，补完在 `presets` 数组里加上 `"bigwalk"` 即可（§6）。
+当前列出 `defilade` 和 `bigwalk`（Big Walk，AppID 1478500，见 `presets/bigwalk.json` 与 `docs/bigwalk-eos.md`）。
 
 ### 3.2 `presets/<id>.json`
 
@@ -213,6 +213,8 @@ SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
 | --- | --- | --- | --- | --- |
 | `components-v1` | `defilade-lan-v1.zip` | 3,730,702 | `9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5` | defilade / `lan` |
 | `components-v1` | `defilade-zh-v0.5.2.zip` | 23,933,236 | `2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0` | defilade / `zh` |
+| `components-v1` | `bigwalk-eos-v1.zip` | 716,891 | `e0585854154bb781ebf59c461e48f3656f900812763320efd55cf0f3c7d018c2` | bigwalk / `eos` |
+| `components-v1` | `bigwalk-steam-v1.zip` | 3,586,163 | `15e77c45d9679391a9365cc7912abef63ac26c043cd8a7cde57e1ded040b38bc` | bigwalk / `steam` |
 
 下载地址：`https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/<文件>`。
 `components-v1` 是「组件下载源」专用 release（`--latest=false`；v1.0 的懒人包 release 仍是 Latest，保留不动）。
@@ -226,6 +228,10 @@ SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
   - `backup`: `steam_api64.dll` → `steam_api64_valve_backup.dll`
   - `uninstall.restore`: `steam_api64_valve_backup.dll` → `steam_api64.dll`；`remove`: `steam_api64_orig.dll`、`steam_settings`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`
 - `defilade-zh-v0.5.2.zip`（22 个 payload 文件 + manifest）：`hid.dll`（115,200 B）+ `defilade_zh/`（21 个文件）；`uninstall.remove`: `hid.dll`、`defilade_zh`。
+- `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`（Big Walk，payload 按游戏目录全路径存成 `Big Walk_Data/Plugins/x86_64/...`，由 `bigwalk/build_components.py` 生成）：
+  - `eos`：`EOSSDK-Win64-Shipping.dll` = EOS-Reimagined 分叉（1,573,376 B，sha256 `9c69abc9…`）+ `eosr-version.txt`；`backup` 原版到 `EOSSDK-Win64-Shipping_valve_backup.dll`；`installed_if` = `eosr-version.txt`
+  - `steam`：`steam_api64.dll` = gbe_fork（同 `defilade/lan`，`4946d19c…`）+ `steam_settings/{steam_appid.txt=1478500, steam_interfaces.txt}`；`generate` `steam_settings/configs.user.ini`；`backup` 原版到 `steam_api64_valve_backup.dll`
+  - 详细说明与验证记录：[`docs/bigwalk-eos.md`](bigwalk-eos.md)
 
 ## 6. 给新游戏加支持（不用改 C#、不用重发 EXE）
 
@@ -380,6 +386,6 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 - `--uninstall` 时游戏在跑的拒绝逻辑（读 `SteamLAN_安装信息.txt` 的 `game_exe`）只看过代码，没有单独跑一次「装好后启动游戏再 `--uninstall`」。
 - 一次装多个组件时，中途失败不回滚已装组件（重跑即可）。
 - 管理器 EXE 的 v1.1 GitHub Release 由协调者发布；本分支只上传了组件 release `components-v1`。
-- Big Walk：`presets/bigwalk.json` 与相关组件资产由另一个 worker/分支补；当前 `presets/index.json` 只列 `defilade`。
+- Big Walk 已支持：`presets/bigwalk.json`（组件 `eos`、`steam`）与 `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`，说明见 [`docs/bigwalk-eos.md`](bigwalk-eos.md)；管理器 CLI 装/卸和双开联机已在测试副本验证。
 - GUI 里不能改昵称（用 `STEAMLAN_NICK` 或 Windows 用户名）；装好后要改就改 `steam_settings\configs.user.ini`。
 - 旧版 `installer/install.ps1` / `stub.cmd` 仍是 v1.0 原样（legacy，不再参与构建）；`installer/uninstall.ps1` 仍被 lan 组件打包成 `SteamLAN_uninstall.ps1` 拷进游戏目录。

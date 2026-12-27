@@ -1,0 +1,308 @@
+#include "interfaces/friends.h"
+
+#include <memory>
+
+#include "common/ids.h"
+#include "core/callback_manager.h"
+#include "core/settings.h"
+#include "interfaces/callback_info.h"
+#include "net/message_router.h"
+#include "net/messages.h"
+
+namespace eosr {
+
+namespace {
+
+// One id does for all one-shot completions; the two notifications are looked up by theirs.
+const callback_type_id cb_completion = 1;
+const callback_type_id cb_friends_update = 2;
+const callback_type_id cb_blocked_users_update = 3;
+
+EOS_EpicAccountId epic_from(const std::string& id_str) {
+    return id_str.empty() ? 0 : id_registry::instance().get_epic_account_id(id_str);
+}
+
+} // namespace
+
+sdk_friends::sdk_friends(sdk_settings& settings, callback_manager& callbacks, message_router& network)
+    : settings_(settings), callbacks_(callbacks), network_(network), registered_(false) {
+}
+
+sdk_friends::~sdk_friends() {
+    emu_deinit();
+}
+
+void sdk_friends::emu_init() {
+    if (registered_) {
+        return;
+    }
+    callbacks_.register_frame(this);
+    callbacks_.register_callbacks(this);
+    network_.register_listener(message_type::peer_connected, this);
+    registered_ = true;
+}
+
+void sdk_friends::emu_deinit() {
+    if (!registered_) {
+        return;
+    }
+    network_.unregister_listener(message_type::peer_connected, this);
+    callbacks_.unregister_callbacks(this);
+    callbacks_.unregister_frame(this);
+    friends_.clear();
+    pending_updates_.clear();
+    registered_ = false;
+}
+
+bool sdk_friends::is_local_user(EOS_EpicAccountId id) const {
+    return id_registry::instance().owns_epic_account_id(id) && id->valid &&
+           id->id_str == settings_.epic_account_id();
+}
+
+bool sdk_friends::is_friend(const std::string& epic_id) const {
+    for (std::size_t i = 0; i < friends_.size(); i++) {
+        if (friends_[i] == epic_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void sdk_friends::deliver_simple(void* client_data, completion_delegate delegate,
+                                 std::size_t info_size, EOS_EResult code, const std::string& local,
+                                 const std::string& target) {
+    if (delegate == 0) {
+        return;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    void* payload = result->create_callback(cb_completion, info_size, delegate);
+    // Every friends completion begins with these fields; the invite ones add TargetUserId.
+    EOS_Friends_QueryFriendsCallbackInfo* prefix =
+        static_cast<EOS_Friends_QueryFriendsCallbackInfo*>(payload);
+    prefix->ResultCode = code;
+    prefix->ClientData = client_data;
+    prefix->LocalUserId = epic_from(local);
+    // Only the invite callbacks carry a target, and only their payload has room for it.
+    if (!target.empty()) {
+        EOS_Friends_SendInviteCallbackInfo* full =
+            static_cast<EOS_Friends_SendInviteCallbackInfo*>(payload);
+        full->TargetUserId = epic_from(target);
+    }
+    result->set_done(true);
+    callbacks_.add_callback(this, std::move(result));
+}
+
+// The roster is there already, so the query succeeds on the next tick.
+void sdk_friends::query_friends(const EOS_Friends_QueryFriendsOptions* options, void* client_data,
+                                EOS_Friends_OnQueryFriendsCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const std::size_t info_size = sizeof(EOS_Friends_QueryFriendsCallbackInfo);
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_FRIENDS_QUERYFRIENDS_API_LATEST) ||
+        !id_registry::instance().owns_epic_account_id(options->LocalUserId) ||
+        !options->LocalUserId->valid) {
+        deliver_simple(client_data, reinterpret_cast<completion_delegate>(delegate), info_size,
+                       EOS_EResult::EOS_InvalidParameters, std::string(), std::string());
+        return;
+    }
+    if (!is_local_user(options->LocalUserId)) {
+        deliver_simple(client_data, reinterpret_cast<completion_delegate>(delegate), info_size,
+                       EOS_EResult::EOS_InvalidUser, options->LocalUserId->id_str, std::string());
+        return;
+    }
+    deliver_simple(client_data, reinterpret_cast<completion_delegate>(delegate), info_size,
+                   EOS_EResult::EOS_Success, options->LocalUserId->id_str, std::string());
+}
+
+// A peer on the mesh is a friend already; an account we never met is NotFound.
+void sdk_friends::answer_invite(void* client_data, completion_delegate delegate,
+                                std::size_t info_size, EOS_EpicAccountId local,
+                                EOS_EpicAccountId target) {
+    if (delegate == 0) {
+        return;
+    }
+    if (!id_registry::instance().owns_epic_account_id(local) ||
+        !id_registry::instance().owns_epic_account_id(target) || !local->valid || !target->valid) {
+        deliver_simple(client_data, delegate, info_size, EOS_EResult::EOS_InvalidParameters,
+                       std::string(), std::string());
+        return;
+    }
+    if (!is_local_user(local)) {
+        deliver_simple(client_data, delegate, info_size, EOS_EResult::EOS_InvalidUser,
+                       local->id_str, target->id_str);
+        return;
+    }
+    const EOS_EResult code = is_friend(target->id_str) ? EOS_EResult::EOS_Success
+                                                       : EOS_EResult::EOS_NotFound;
+    deliver_simple(client_data, delegate, info_size, code, local->id_str, target->id_str);
+}
+
+void sdk_friends::send_invite(const EOS_Friends_SendInviteOptions* options, void* client_data,
+                              EOS_Friends_OnSendInviteCallback delegate) {
+    const bool usable = options != 0 &&
+                        version_ok(options->ApiVersion, EOS_FRIENDS_SENDINVITE_API_LATEST);
+    answer_invite(client_data, reinterpret_cast<completion_delegate>(delegate),
+                  sizeof(EOS_Friends_SendInviteCallbackInfo), usable ? options->LocalUserId : 0,
+                  usable ? options->TargetUserId : 0);
+}
+
+void sdk_friends::accept_invite(const EOS_Friends_AcceptInviteOptions* options, void* client_data,
+                                EOS_Friends_OnAcceptInviteCallback delegate) {
+    const bool usable = options != 0 &&
+                        version_ok(options->ApiVersion, EOS_FRIENDS_ACCEPTINVITE_API_LATEST);
+    answer_invite(client_data, reinterpret_cast<completion_delegate>(delegate),
+                  sizeof(EOS_Friends_AcceptInviteCallbackInfo), usable ? options->LocalUserId : 0,
+                  usable ? options->TargetUserId : 0);
+}
+
+void sdk_friends::reject_invite(const EOS_Friends_RejectInviteOptions* options, void* client_data,
+                                EOS_Friends_OnRejectInviteCallback delegate) {
+    const bool usable = options != 0 &&
+                        version_ok(options->ApiVersion, EOS_FRIENDS_REJECTINVITE_API_LATEST);
+    answer_invite(client_data, reinterpret_cast<completion_delegate>(delegate),
+                  sizeof(EOS_Friends_RejectInviteCallbackInfo), usable ? options->LocalUserId : 0,
+                  usable ? options->TargetUserId : 0);
+}
+
+i32 sdk_friends::get_friends_count(const EOS_Friends_GetFriendsCountOptions* options) const {
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_FRIENDS_GETFRIENDSCOUNT_API_LATEST) ||
+        !is_local_user(options->LocalUserId)) {
+        return 0;
+    }
+    return static_cast<i32>(friends_.size());
+}
+
+EOS_EpicAccountId sdk_friends::get_friend_at_index(
+    const EOS_Friends_GetFriendAtIndexOptions* options) const {
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_FRIENDS_GETFRIENDATINDEX_API_LATEST) ||
+        !is_local_user(options->LocalUserId) || options->Index < 0 ||
+        static_cast<std::size_t>(options->Index) >= friends_.size()) {
+        return 0;
+    }
+    return epic_from(friends_[static_cast<std::size_t>(options->Index)]);
+}
+
+EOS_EFriendsStatus sdk_friends::get_status(const EOS_Friends_GetStatusOptions* options) const {
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_FRIENDS_GETSTATUS_API_LATEST) ||
+        !is_local_user(options->LocalUserId) ||
+        !id_registry::instance().owns_epic_account_id(options->TargetUserId) ||
+        !options->TargetUserId->valid) {
+        return EOS_EFriendsStatus::EOS_FS_NotFriends;
+    }
+    return is_friend(options->TargetUserId->id_str) ? EOS_EFriendsStatus::EOS_FS_Friends
+                                                     : EOS_EFriendsStatus::EOS_FS_NotFriends;
+}
+
+EOS_NotificationId sdk_friends::add_notify_friends_update(
+    const EOS_Friends_AddNotifyFriendsUpdateOptions* options, void* client_data,
+    EOS_Friends_OnFriendsUpdateCallback delegate) {
+    if (delegate == 0 || options == 0 ||
+        !version_ok(options->ApiVersion, EOS_FRIENDS_ADDNOTIFYFRIENDSUPDATE_API_LATEST)) {
+        return EOS_INVALID_NOTIFICATIONID;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Friends_OnFriendsUpdateInfo* info = static_cast<EOS_Friends_OnFriendsUpdateInfo*>(
+        result->create_callback(cb_friends_update, sizeof(EOS_Friends_OnFriendsUpdateInfo),
+                                reinterpret_cast<completion_delegate>(delegate)));
+    info->ClientData = client_data;
+    info->LocalUserId = 0;
+    info->TargetUserId = 0;
+    info->PreviousStatus = EOS_EFriendsStatus::EOS_FS_NotFriends;
+    info->CurrentStatus = EOS_EFriendsStatus::EOS_FS_NotFriends;
+    return callbacks_.add_notification(this, std::move(result), "FriendsUpdate");
+}
+
+void sdk_friends::remove_notify_friends_update(EOS_NotificationId id) {
+    callbacks_.remove_notification(this, id);
+}
+
+// There is no block list -- nothing here can block a peer -- so it is always empty.
+i32 sdk_friends::get_blocked_users_count(
+    const EOS_Friends_GetBlockedUsersCountOptions* options) const {
+    (void)options;
+    return 0;
+}
+
+EOS_EpicAccountId sdk_friends::get_blocked_user_at_index(
+    const EOS_Friends_GetBlockedUserAtIndexOptions* options) const {
+    (void)options;
+    return 0;
+}
+
+// Never fires, because nobody can be blocked; the game still gets a valid id to remove.
+EOS_NotificationId sdk_friends::add_notify_blocked_users_update(
+    const EOS_Friends_AddNotifyBlockedUsersUpdateOptions* options, void* client_data,
+    EOS_Friends_OnBlockedUsersUpdateCallback delegate) {
+    if (delegate == 0 || options == 0 ||
+        !version_ok(options->ApiVersion, EOS_FRIENDS_ADDNOTIFYBLOCKEDUSERSUPDATE_API_LATEST)) {
+        return EOS_INVALID_NOTIFICATIONID;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Friends_OnBlockedUsersUpdateInfo* info = static_cast<EOS_Friends_OnBlockedUsersUpdateInfo*>(
+        result->create_callback(cb_blocked_users_update, sizeof(EOS_Friends_OnBlockedUsersUpdateInfo),
+                                reinterpret_cast<completion_delegate>(delegate)));
+    info->ClientData = client_data;
+    info->LocalUserId = 0;
+    info->TargetUserId = 0;
+    info->bBlocked = EOS_FALSE;
+    return callbacks_.add_notification(this, std::move(result), "BlockedUsersUpdate");
+}
+
+void sdk_friends::remove_notify_blocked_users_update(EOS_NotificationId id) {
+    callbacks_.remove_notification(this, id);
+}
+
+bool sdk_friends::cb_run_frame() {
+    if (pending_updates_.empty()) {
+        return false;
+    }
+    std::vector<std::string> updates;
+    updates.swap(pending_updates_);
+    const EOS_EpicAccountId self = epic_from(settings_.epic_account_id());
+    for (std::size_t i = 0; i < updates.size(); i++) {
+        // Copies, so a delegate may remove any notification.
+        const std::vector<EOS_NotificationId> ids =
+            callbacks_.notification_ids(this, cb_friends_update);
+        for (std::size_t n = 0; n < ids.size(); n++) {
+            std::unique_ptr<frame_result> note = callbacks_.clone_notification(this, ids[n]);
+            if (!note) {
+                continue;
+            }
+            EOS_Friends_OnFriendsUpdateInfo* info =
+                note->get_callback<EOS_Friends_OnFriendsUpdateInfo>();
+            info->LocalUserId = self;
+            info->TargetUserId = epic_from(updates[i]);
+            info->PreviousStatus = EOS_EFriendsStatus::EOS_FS_NotFriends;
+            info->CurrentStatus = EOS_EFriendsStatus::EOS_FS_Friends;
+            callbacks_.queue_notification(this, ids[n], std::move(note));
+        }
+    }
+    return false;
+}
+
+bool sdk_friends::run_callbacks(frame_result&) {
+    return false;
+}
+
+void sdk_friends::free_callback(frame_result&) {
+}
+
+bool sdk_friends::on_network_message(const net_envelope& message) {
+    if (message.source_id.empty() || message.source_id == settings_.product_user_id()) {
+        return true;
+    }
+    if (message.type_tag == static_cast<u16>(message_type::peer_connected)) {
+        // The router derives this id from the peer's key, so nobody can become a friend under another's id.
+        const std::string epic(message.payload.begin(), message.payload.end());
+        if (epic.empty() || epic == settings_.epic_account_id() || is_friend(epic)) {
+            return true;
+        }
+        friends_.push_back(epic);
+        pending_updates_.push_back(epic);
+        return true;
+    }
+    return false;
+}
+
+} // namespace eosr

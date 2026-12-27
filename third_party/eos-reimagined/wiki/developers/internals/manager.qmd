@@ -1,0 +1,89 @@
+---
+title: "Manager"
+description: "How the manager stores its data, changes a game's file safely, and starts a game."
+---
+
+How to use it is in [Install](../../users/getting-started.qmd). The code is in `src/manager/`: the logic is a
+library without a window, `ui/` is the window (FLTK, linked into the manager only) and `cli/` the command
+line. The EOS library does not know the manager.
+
+## What it does
+
+| View | What it is for |
+|---|---|
+| Games | Find Steam games, also in Flatpak Steam, or add a folder. Choose the EOS file, install, restore, launch. |
+| Instances | Make, label, configure and delete local players. Each has its own data folder and profile key. |
+| Runs | List the runs of an instance with their results, and make a folder for sharing. |
+| Session | See the managers of other testers on the network and send them a run's log. |
+
+It changes game files only when asked to. It does not edit Steam's settings, contact Epic or get around
+anti-cheat.
+
+## Its data
+
+The folder is `%LOCALAPPDATA%\eos-reimagined-manager` on Windows, and `$XDG_DATA_HOME/eos-reimagined-manager` or
+`~/.local/share/eos-reimagined-manager` on Linux. An instance's data folder is in
+`games/<game-id>/instances/<name>/data/` and holds `eosr.json`, `profile.key` and `traces/`.
+
+Flatpak Steam cannot see that folder, so for its games the instances are under
+`~/.var/app/com.valvesoftware.Steam/.local/share/eos-reimagined-manager/`. It is the only copy.
+
+A game started by Steam cannot be given environment variables. The manager therefore writes
+`eosr-bootstrap.json` beside the library, which names the data folder
+([decision 0002](adr/0002-bootstrap-descriptor.qmd)). For a game under Proton the path is a Windows path, and
+the manager first proves that it leads back to the same folder. One game folder has one active instance at a time.
+
+## Install and restore
+
+| State | Meaning |
+|---|---|
+| Original | The game's own file, not touched by the manager |
+| Installed (current) | Our file, with a checked copy of the original |
+| Installed (other build) | Another build of our file |
+| Externally changed | The file is no longer the one that was installed, for example after an update |
+| Recovery required | An installation was cut off and can be finished or undone |
+| Original unknown | Our file was put there without the manager, and there is no copy of the original |
+| Missing, ambiguous, unwritable | Nothing can be done safely |
+
+To install, the manager refuses a link and a file in use, copies the original and checks the copy, writes a
+journal, replaces the file, checks it, and writes `eosr-bootstrap.json`. Restore checks the hashes of the
+journal, the file and the copy first. A file that it does not recognize is never overwritten.
+
+## Configuration
+
+The form is made from one table in `src/manager/configuration_model.cpp`, which the tests hold against the
+library. Its groups are Identity, Language, LAN, Connection (the three timeouts), Diagnostics and
+Compatibility. The keys and ranges are in [Configuration](../../users/configuration.qmd). Compatibility shows
+`enable_overlay` and `unlock_dlcs`, which cannot be changed because they have no effect.
+
+## Launch and runs
+
+A launch goes through Steam. The manager then waits up to 45 seconds for a new `runtime.json`, which proves
+that the game loaded the library with this instance.
+
+A run's summary shows the build, the system, how often players were found and connected, the traffic, and the
+functions that are not implemented and were called. A folder for sharing is made from a list of what may be in it: no profile key, no output of the game,
+no display name, no unknown file.
+
+## Session
+
+Testers who enter the same code see each other's managers and the state of each game: idle, installed,
+launching, running, exited or failed. A tester can offer a log, and each receiver takes or declines it. A
+received log is stored in `received-logs` and not opened. The managers use their own key and UDP ports 55810 to
+55819 ([decision 0003](adr/0003-managed-session.qmd)).
+
+## Command line
+
+`eosr-manager-cli` (`EOSReimaginedManagerCLI.exe` on Windows) does the same without a window. Without arguments
+it lists its commands. This one installs the file for a Steam game and launches it, or stops before the launch
+with `--no-launch`:
+
+```sh
+eosr-manager-cli install-and-launch <appid> /absolute/path/to/EOSSDK-Win64-Shipping.dll "Alice"
+```
+
+## Limits
+
+- The window was not seen on a real Windows machine.
+- It starts one copy of a game. Several copies at once, each with its own data folder, are started
+  [by hand](../../users/getting-started.qmd#try-it-on-one-machine).

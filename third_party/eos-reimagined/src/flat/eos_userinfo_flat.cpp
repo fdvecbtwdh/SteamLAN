@@ -1,0 +1,207 @@
+#include "eos_userinfo.h"
+
+#include "common/eos_names.h"
+#include "core/platform.h"
+#include "core/runtime.h"
+#include "core/tracer.h"
+#include "flat/shared.h"
+#include "interfaces/userinfo.h"
+
+namespace {
+
+eosr::sdk_userinfo* resolve_userinfo(eosr::sdk_platform* platform) {
+    return (platform != 0 && platform->is_created()) ? &platform->userinfo() : 0;
+}
+
+typedef eosr::interface_lease<eosr::sdk_userinfo> locked_userinfo;
+
+locked_userinfo checked_userinfo(EOS_HUserInfo handle) {
+    return locked_userinfo(handle, eosr::if_userinfo, resolve_userinfo);
+}
+
+template <class T>
+EOS_EResult traced_copy_result(eosr::tracer& trace, eosr::trace_scope& scope,
+                               EOS_EResult result, T** out) {
+    eosr::trace_return value =
+        eosr::return_result(static_cast<i32>(result), eosr::result_name(result));
+    if (result == EOS_EResult::EOS_Success && out != 0 && *out != 0) {
+        value.out.push_back(eosr::make_field(
+            eosr::field_id::handle,
+            eosr::tv_label(trace.label_pointer(eosr::label_kind::handle, *out))));
+    }
+    scope.returns(value);
+    return result;
+}
+
+} // namespace
+
+EOS_DECLARE_FUNC(void) EOS_UserInfo_QueryUserInfo(
+    EOS_HUserInfo Handle, const EOS_UserInfo_QueryUserInfoOptions* Options, void* ClientData,
+    const EOS_UserInfo_OnQueryUserInfoCallback CompletionDelegate) {
+    eosr::async_call eosr_trace("EOS_UserInfo_QueryUserInfo", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo != 0) {
+        userinfo->query_user_info(Options, ClientData, CompletionDelegate);
+    }
+}
+
+EOS_DECLARE_FUNC(void) EOS_UserInfo_QueryUserInfoByDisplayName(
+    EOS_HUserInfo Handle, const EOS_UserInfo_QueryUserInfoByDisplayNameOptions* Options,
+    void* ClientData, const EOS_UserInfo_OnQueryUserInfoByDisplayNameCallback CompletionDelegate) {
+    eosr::async_call eosr_trace("EOS_UserInfo_QueryUserInfoByDisplayName", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo != 0) {
+        userinfo->query_user_info_by_display_name(Options, ClientData, CompletionDelegate);
+    }
+}
+
+EOS_DECLARE_FUNC(void) EOS_UserInfo_QueryUserInfoByExternalAccount(
+    EOS_HUserInfo Handle, const EOS_UserInfo_QueryUserInfoByExternalAccountOptions* Options,
+    void* ClientData, const EOS_UserInfo_OnQueryUserInfoByExternalAccountCallback CompletionDelegate) {
+    eosr::async_call eosr_trace("EOS_UserInfo_QueryUserInfoByExternalAccount", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo != 0) {
+        userinfo->query_user_info_by_external_account(Options, ClientData, CompletionDelegate);
+    }
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyUserInfo(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyUserInfoOptions* Options,
+    EOS_UserInfo** OutUserInfo) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyUserInfo", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutUserInfo != 0) {
+            *OutUserInfo = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace, userinfo->copy_user_info(Options, OutUserInfo), OutUserInfo);
+}
+
+EOS_DECLARE_FUNC(uint32_t) EOS_UserInfo_GetExternalUserInfoCount(
+    EOS_HUserInfo Handle, const EOS_UserInfo_GetExternalUserInfoCountOptions* Options) {
+    eosr::sync_call eosr_trace("EOS_UserInfo_GetExternalUserInfoCount", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    return eosr::traced_count(
+        eosr_trace, (userinfo != 0) ? userinfo->get_external_user_info_count(Options) : 0);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyExternalUserInfoByIndex(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyExternalUserInfoByIndexOptions* Options,
+    EOS_UserInfo_ExternalUserInfo** OutExternalUserInfo) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyExternalUserInfoByIndex", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutExternalUserInfo != 0) {
+            *OutExternalUserInfo = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace,
+        userinfo->copy_external_user_info_by_index(Options, OutExternalUserInfo),
+        OutExternalUserInfo);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyExternalUserInfoByAccountType(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyExternalUserInfoByAccountTypeOptions* Options,
+    EOS_UserInfo_ExternalUserInfo** OutExternalUserInfo) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyExternalUserInfoByAccountType", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutExternalUserInfo != 0) {
+            *OutExternalUserInfo = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace,
+        userinfo->copy_external_user_info_by_account_type(Options, OutExternalUserInfo),
+        OutExternalUserInfo);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyExternalUserInfoByAccountId(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyExternalUserInfoByAccountIdOptions* Options,
+    EOS_UserInfo_ExternalUserInfo** OutExternalUserInfo) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyExternalUserInfoByAccountId", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutExternalUserInfo != 0) {
+            *OutExternalUserInfo = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace,
+        userinfo->copy_external_user_info_by_account_id(Options, OutExternalUserInfo),
+        OutExternalUserInfo);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyBestDisplayName(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyBestDisplayNameOptions* Options,
+    EOS_UserInfo_BestDisplayName** OutBestDisplayName) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyBestDisplayName", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutBestDisplayName != 0) {
+            *OutBestDisplayName = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace, userinfo->copy_best_display_name(Options, OutBestDisplayName),
+        OutBestDisplayName);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_UserInfo_CopyBestDisplayNameWithPlatform(
+    EOS_HUserInfo Handle, const EOS_UserInfo_CopyBestDisplayNameWithPlatformOptions* Options,
+    EOS_UserInfo_BestDisplayName** OutBestDisplayName) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace("EOS_UserInfo_CopyBestDisplayNameWithPlatform", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    if (userinfo == 0) {
+        if (OutBestDisplayName != 0) {
+            *OutBestDisplayName = 0;
+        }
+        return eosr::traced_result(eosr_trace, EOS_EResult::EOS_InvalidParameters);
+    }
+    return traced_copy_result(
+        trace, eosr_trace,
+        userinfo->copy_best_display_name_with_platform(Options, OutBestDisplayName),
+        OutBestDisplayName);
+}
+
+EOS_DECLARE_FUNC(EOS_OnlinePlatformType) EOS_UserInfo_GetLocalPlatformType(
+    EOS_HUserInfo Handle, const EOS_UserInfo_GetLocalPlatformTypeOptions* Options) {
+    eosr::sync_call eosr_trace("EOS_UserInfo_GetLocalPlatformType", Options);
+    locked_userinfo userinfo = checked_userinfo(Handle);
+    const EOS_OnlinePlatformType result =
+        (userinfo != 0) ? userinfo->get_local_platform_type(Options) : EOS_OPT_Unknown;
+    return eosr::traced_enum(
+        eosr_trace, result, eosr::online_platform_type_name(result));
+}
+
+// These have no handle; the store knows only the structs it gave out.
+EOS_DECLARE_FUNC(void) EOS_UserInfo_Release(EOS_UserInfo* UserInfo) {
+    eosr::sync_call eosr_trace("EOS_UserInfo_Release");
+    eosr::release_user_info(UserInfo);
+}
+
+EOS_DECLARE_FUNC(void) EOS_UserInfo_ExternalUserInfo_Release(
+    EOS_UserInfo_ExternalUserInfo* ExternalUserInfo) {
+    eosr::sync_call eosr_trace("EOS_UserInfo_ExternalUserInfo_Release");
+    eosr::release_external_user_info(ExternalUserInfo);
+}
+
+EOS_DECLARE_FUNC(void) EOS_UserInfo_BestDisplayName_Release(
+    EOS_UserInfo_BestDisplayName* BestDisplayName) {
+    eosr::sync_call eosr_trace("EOS_UserInfo_BestDisplayName_Release");
+    eosr::release_best_display_name(BestDisplayName);
+}

@@ -1,0 +1,108 @@
+---
+title: "Troubleshooting"
+description: "What to check when a game does not start, players do not meet, or a feature does nothing."
+aliases:
+  - /users/networking.html
+  - /users/tracing.html
+---
+
+## The game does not start
+
+If it starts with Epic's file and not with ours, the game may ask for a function that the file does not
+have, or the file is the wrong one. A Windows game needs the `.dll`, also under Proton. Then check the game:
+
+```sh
+python3 tools/inspect_game.py "/path/to/Game" --our-library /path/to/our/EOSSDK-Win64-Shipping.dll
+```
+
+`LOADER-FATAL` must be 0. Anything else with a current build is a bug;
+[report it](https://github.com/anishgoyal1108/EOS-Reimagined/issues/new) with the output.
+
+Windows may warn about the file because it is not signed.
+
+## Players do not see each other {#peers-dont-see-each-other}
+
+1. Are both on the same local network? Guest Wi-Fi and most VPNs do not carry the broadcast. Use
+   [`peer_seeds`](configuration.qmd#peer-seeds) there.
+2. Does the [firewall](getting-started.qmd#firewall) let the game through on both machines? On Windows a
+   "Cancel" at the first question leaves a rule that blocks it.
+3. Do both run the same game, in the same version, with the same build of EOS Reimagined?
+4. Is [`discovery_ports`](configuration.qmd#ports) the same on both, and `enable_lan` not `false`?
+5. Are there more than ten copies on one machine? The eleventh finds no free port.
+
+Two copies on one PC need no network at all, not even a network card. A disabled or missing card once kept them apart on
+Windows, and that is mended in this version. A pulled cable was never the cause, because Windows still lists the card.
+
+If all of that is right, turn on the trace on both machines and look for these events in this order:
+
+| Event | If it is missing |
+|---|---|
+| `mesh_listen` | Networking is off or could not start. |
+| `discover` | The other player's broadcast does not arrive: network, firewall or ports. |
+| `handshake` | The connection to the other machine fails: its firewall, most often. |
+| `adopt` | The two do not match: another game, another version, or the same profile key. |
+
+A player should appear within about five seconds of the start. With an address that has a port in
+`peer_seeds`, there is no `discover`.
+
+If `reason` says `own_identity`, the address is your own machine, or the other one has a copy of your
+[profile key](configuration.qmd#profile). `configured_port_taken` means that `mesh_port` was in use and
+another port was taken.
+
+## Players drop
+
+A player who sends nothing for 30 seconds is removed. A game in a long loading screen sends nothing: raise
+[`peer_timeout_seconds`](configuration.qmd#timeouts) on both machines.
+
+The log line "a handler of the game never returned" means that the game's own code failed inside a callback,
+often when a player left. The library goes on, but what the game was doing there may stay half done. In the trace
+it is `callback_abandoned`; look there first, because many games do not show the library's log.
+
+## Two copies are one player
+
+They use the same profile key. Give each copy its own `EOSR_DATA_DIR`. If you copied a whole data folder to
+another machine, delete `profile.key` there.
+
+## I am a new player after moving
+
+Copy `profile.key` from the old [data folder](configuration.qmd#data-folder) to the new one.
+
+## Invites do nothing, or there is no way to join
+
+There is no overlay. Join with the [companion](games.qmd#companion).
+
+## Voice, achievements, cloud saves or DLC are missing
+
+They are [not implemented](../developers/internals/interfaces.qmd#not-implemented). The game asks, and the
+answer is that there is nothing.
+
+## Can I play with someone who uses Epic's own SDK?
+
+No. EOS Reimagined never contacts Epic, and the two cannot connect.
+
+## Does it get around anti-cheat or ownership checks?
+
+No, and it will not. See [what it does not do](../index.qmd#what-it-does-not-do).
+
+## Turn on the trace {#trace}
+
+The trace is a file in which the library writes what it did. It is off by default.
+
+```sh
+EOSR_TRACE=lifecycle ./the-game
+```
+
+| Level | What it records |
+|---|---|
+| `errors` | Failed calls, lost connections, settings that were not taken |
+| `lifecycle` | Also logins, callbacks, notifications and everything about connections. Start with this one. |
+| `full` | Every call. The file grows fast. |
+
+Each run makes a folder in `traces` in the data folder. `trace.jsonl` holds the events, one per line;
+`trace.1.jsonl` and so on hold older ones. `runtime.json` holds the build, the system and the settings in use.
+
+The trace holds no keys, no passwords, no messages and no real player ids. `runtime.json` holds your display
+name and the path of the trace folder, so look at it before you share the folder.
+
+To report a problem, use the run described in [Adding a game](adding-a-game.qmd). It makes a folder that is
+meant for sharing.

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "bigwalk",
+  "name": "Big Walk",
+  "appid": "1478500",
+  "status": "supported",
+  "game_exe": "Big Walk.exe",
+  "game_files": [
+    "Big Walk_Data/Plugins/x86_64/EOSSDK-Win64-Shipping.dll"
+  ],
+  "version": "v1.6.0 2609301522",
+  "summary": "Unity IL2CPP；联机走 Epic Online Services（Join Code + 密码 + EOS P2P）。用 EOS-Reimagined 分叉把 EOS 换成局域网 P2P，附 gbe_fork Steam 离线身份（游戏自带简中）。",
+  "components": [
+    {
+      "id": "eos",
+      "name": "EOS 局域网联机补丁（EOS-Reimagined 分叉）",
+      "description": "把 EOSSDK-Win64-Shipping.dll 换成局域网 P2P 模拟器：同一局域网自动发现，Join Code / 密码 / 大厅 / P2P 都走本地网络；自动备份原版 DLL。",
+      "version": "1",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/bigwalk-eos-v1.zip",
+      "size": 716891,
+      "sha256": "e0585854154bb781ebf59c461e48f3656f900812763320efd55cf0f3c7d018c2",
+      "installed_if": [
+        "Big Walk_Data/Plugins/x86_64/eosr-version.txt"
+      ]
+    },
+    {
+      "id": "steam",
+      "name": "Steam 离线身份补丁（gbe_fork）",
+      "description": "把 steam_api64.dll 换成 gbe_fork + steam_settings（appid 1478500、昵称、机器 SteamID）：Steam 离线/家庭库也能进游戏，EOS 侧用同一个假 SteamID 验证身份。",
+      "version": "1",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/bigwalk-steam-v1.zip",
+      "size": 3586163,
+      "sha256": "15e77c45d9679391a9365cc7912abef63ac26c043cd8a7cde57e1ded040b38bc",
+      "installed_if": [
+        "Big Walk_Data/Plugins/x86_64/steam_settings/steam_appid.txt",
+        "Big Walk_Data/Plugins/x86_64/steam_settings/steam_interfaces.txt"
+      ]
+    }
+  ]
+}

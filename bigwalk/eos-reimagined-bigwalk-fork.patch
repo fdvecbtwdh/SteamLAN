@@ -1,0 +1,509 @@
+--- a/src/interfaces/connect.cpp
++++ b/src/interfaces/connect.cpp
+@@ -5,10 +5,22 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <map>
+ #include <memory>
+ #include <mutex>
++
++#if defined(_WIN32)
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
+ 
+ #include "common/ids.h"
+ #include "common/log.h"
+@@ -48,7 +60,7 @@
+ 
+ EOS_Connect_ExternalAccountInfo* build_external_account_info(
+     EOS_ProductUserId product_user_id, const std::string& display_name,
+-    const std::string& account_id) {
++    const std::string& account_id, EOS_EExternalAccountType account_type) {
+     std::unique_ptr<external_account_info_holder> holder(new external_account_info_holder());
+     holder->display_name = display_name;
+     holder->account_id = account_id;
+@@ -56,7 +68,7 @@
+     holder->info.ProductUserId = product_user_id;
+     holder->info.DisplayName = holder->display_name.c_str();
+     holder->info.AccountId = holder->account_id.c_str();
+-    holder->info.AccountIdType = EOS_EExternalAccountType::EOS_EAT_EPIC;
++    holder->info.AccountIdType = account_type;
+     holder->info.LastLoginTime = EOS_CONNECT_TIME_UNDEFINED;
+     EOS_Connect_ExternalAccountInfo* info = &holder->info;
+     {
+@@ -77,6 +89,73 @@
+ i64 unix_seconds() {
+     return static_cast<i64>(
+         std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
++}
++
++bool looks_like_steam_id(const std::string& value) {
++    if (value.size() < 15 || value.size() > 20) {
++        return false;
++    }
++    for (std::size_t i = 0; i < value.size(); ++i) {
++        if (value[i] < '0' || value[i] > '9') {
++            return false;
++        }
++    }
++    return true;
++}
++
++// The Steam ID of the process, so a game that signs in with a Steam session ticket can be
++// told apart from other players on the local network. EOSR_STEAM_ID wins; otherwise the
++// game's own steam_api64.dll is asked, which returns the same id the game itself sees.
++std::string detect_steam_id() {
++    const char* from_env = std::getenv("EOSR_STEAM_ID");
++    if (from_env != 0) {
++        const std::string value = from_env;
++        if (looks_like_steam_id(value)) {
++            return value;
++        }
++    }
++#if defined(_WIN32)
++    HMODULE steam = GetModuleHandleA("steam_api64.dll");
++    if (steam == 0) {
++        steam = LoadLibraryA("steam_api64.dll");
++    }
++    if (steam == 0) {
++        return std::string();
++    }
++    typedef void* (*steam_user_fn)();
++    static const char* const user_getters[] = {
++        "SteamAPI_SteamUser_v023", "SteamAPI_SteamUser_v022", "SteamAPI_SteamUser_v021",
++        "SteamAPI_SteamUser_v020"
++    };
++    steam_user_fn get_user = 0;
++    for (std::size_t i = 0; i < sizeof(user_getters) / sizeof(user_getters[0]); ++i) {
++        get_user = reinterpret_cast<steam_user_fn>(
++            reinterpret_cast<void*>(GetProcAddress(steam, user_getters[i])));
++        if (get_user != 0) {
++            break;
++        }
++    }
++    typedef unsigned long long (*steam_id_fn)(void*);
++    steam_id_fn get_id = reinterpret_cast<steam_id_fn>(
++        reinterpret_cast<void*>(GetProcAddress(steam, "SteamAPI_ISteamUser_GetSteamID")));
++    if (get_user == 0 || get_id == 0) {
++        return std::string();
++    }
++    void* user = get_user();
++    if (user == 0) {
++        return std::string();
++    }
++    const unsigned long long id = get_id(user);
++    if (id == 0) {
++        return std::string();
++    }
++    char buffer[32];
++    std::snprintf(buffer, sizeof(buffer), "%llu", id);
++    const std::string value = buffer;
++    return looks_like_steam_id(value) ? value : std::string();
++#else
++    return std::string();
++#endif
+ }
+ 
+ // The token is not checked, but an unsupported version, a missing token or an unknown type is refused.
+@@ -162,6 +241,8 @@
+     callbacks_.unregister_frame(this);
+     local_users_.clear();
+     peers_.clear();
++    peer_steam_ids_.clear();
++    local_steam_id_.clear();
+     names_.clear();
+     pending_status_changes_.clear();
+     device_id_exists_ = false;
+@@ -211,6 +292,14 @@
+         id_registry::instance().get_product_user_id(settings_.product_user_id());
+     // A completion dropped by callback backpressure must not leave a login the game was never told about.
+     if (deliver_login_result(EOS_EResult::EOS_Success, self, client_data, delegate)) {
++        if (options->Credentials->Type ==
++            EOS_EExternalCredentialType::EOS_ECT_STEAM_SESSION_TICKET) {
++            const std::string steam_id = detect_steam_id();
++            if (!steam_id.empty()) {
++                local_steam_id_ = steam_id;
++                log_info("connect: steam id " + steam_id);
++            }
++        }
+         record_login(self, options->Credentials->Type ==
+                                EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN);
+     }
+@@ -416,14 +505,19 @@
+         const char** const first = options->ExternalAccountIds;
+         const char** const end = first + options->ExternalAccountIdCount;
+         if (std::find(first, end, static_cast<const char*>(0)) == end) {
+-            code = EOS_EResult::EOS_Success;
+-            for (const char** id = first; id != end; ++id) {
+-                targets.push_back(player_of_account(*id));
+-            }
+-            if (options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC ||
+-                std::find(targets.begin(), targets.end(), static_cast<EOS_ProductUserId>(0)) !=
+-                    targets.end()) {
++            const EOS_EExternalAccountType type = options->AccountIdType;
++            if (type != EOS_EExternalAccountType::EOS_EAT_EPIC &&
++                type != EOS_EExternalAccountType::EOS_EAT_STEAM) {
+                 code = EOS_EResult::EOS_NotFound;
++            } else {
++                code = EOS_EResult::EOS_Success;
++                for (const char** id = first; id != end; ++id) {
++                    targets.push_back(player_of_account(type, *id));
++                }
++                if (std::find(targets.begin(), targets.end(),
++                              static_cast<EOS_ProductUserId>(0)) != targets.end()) {
++                    code = EOS_EResult::EOS_NotFound;
++                }
+             }
+         }
+     }
+@@ -470,8 +564,10 @@
+     }
+     std::string display_name;
+     std::string account_id;
+-    if (options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC ||
+-        !external_account_for(options->TargetProductUserId, display_name, account_id)) {
++    if ((options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC &&
++         options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_STEAM) ||
++        !external_account_for_type(options->TargetProductUserId, options->AccountIdType,
++                                   display_name, account_id)) {
+         return EOS_EResult::EOS_NotFound;
+     }
+     const i32 needed = static_cast<i32>(account_id.size()) + 1;
+@@ -486,37 +582,77 @@
+ 
+ bool sdk_connect::external_account_for(EOS_ProductUserId target, std::string& display_name,
+                                        std::string& account_id) const {
++    return external_account_for_type(target, EOS_EExternalAccountType::EOS_EAT_EPIC,
++                                     display_name, account_id);
++}
++
++std::string sdk_connect::steam_id_of(EOS_ProductUserId target) const {
++    if (!id_registry::instance().owns_product_user_id(target) || !target->valid) {
++        return std::string();
++    }
++    if (is_logged_in() && target == local_user()) {
++        return local_steam_id_;
++    }
++    const std::map<std::string, std::string>::const_iterator peer =
++        peer_steam_ids_.find(target->id_str);
++    return peer == peer_steam_ids_.end() ? std::string() : peer->second;
++}
++
++bool sdk_connect::external_account_for_type(EOS_ProductUserId target,
++                                            EOS_EExternalAccountType type,
++                                            std::string& display_name,
++                                            std::string& account_id) const {
+     display_name.clear();
+     account_id.clear();
+     if (!id_registry::instance().owns_product_user_id(target) || !target->valid) {
+         return false;
+     }
++    bool known = false;
++    std::string name;
+     if (is_logged_in() && target == local_user()) {
+-        display_name = settings_.username();
++        known = true;
++        name = settings_.username();
++    } else {
++        const std::map<std::string, std::string>::const_iterator peer =
++            peers_.find(target->id_str);
++        if (peer != peers_.end()) {
++            known = true;
++            name = peer->second;
++        }
++    }
++    if (!known) {
++        return false;
++    }
++    if (type == EOS_EExternalAccountType::EOS_EAT_EPIC) {
++        display_name = name;
+         account_id = target->id_str;
+         return true;
+     }
+-    const std::map<std::string, std::string>::const_iterator peer = peers_.find(target->id_str);
+-    if (peer == peers_.end()) {
+-        return false;
+-    }
+-    display_name = peer->second;
+-    account_id = target->id_str;
+-    return true;
++    if (type == EOS_EExternalAccountType::EOS_EAT_STEAM) {
++        const std::string steam_id = steam_id_of(target);
++        if (steam_id.empty()) {
++            return false;
++        }
++        display_name = name;
++        account_id = steam_id;
++        return true;
++    }
++    return false;
+ }
+ 
+ EOS_EResult sdk_connect::copy_external_account(
+-    EOS_ProductUserId target, EOS_Connect_ExternalAccountInfo** out) const {
++    EOS_ProductUserId target, EOS_EExternalAccountType type,
++    EOS_Connect_ExternalAccountInfo** out) const {
+     if (out == 0) {
+         return EOS_EResult::EOS_InvalidParameters;
+     }
+     *out = 0;
+     std::string display_name;
+     std::string account_id;
+-    if (!external_account_for(target, display_name, account_id)) {
++    if (!external_account_for_type(target, type, display_name, account_id)) {
+         return EOS_EResult::EOS_NotFound;
+     }
+-    *out = build_external_account_info(target, display_name, account_id);
++    *out = build_external_account_info(target, display_name, account_id, type);
+     return EOS_EResult::EOS_Success;
+ }
+ 
+@@ -525,14 +661,30 @@
+     if (options == 0 ||
+         !version_ok(options->ApiVersion, EOS_CONNECT_GETEXTERNALACCOUNTMAPPING_API_LATEST) ||
+         options->LocalUserId == 0 || options->LocalUserId != local_user() ||
+-        options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC ||
+         options->TargetExternalUserId == 0) {
+         return 0;
+     }
+-    return player_of_account(options->TargetExternalUserId);
+-}
+-
+-EOS_ProductUserId sdk_connect::player_of_account(const std::string& account_id) const {
++    if (options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC &&
++        options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_STEAM) {
++        return 0;
++    }
++    return player_of_account(options->AccountIdType, options->TargetExternalUserId);
++}
++
++EOS_ProductUserId sdk_connect::player_of_account(EOS_EExternalAccountType type,
++                                                 const std::string& account_id) const {
++    if (type == EOS_EExternalAccountType::EOS_EAT_STEAM) {
++        if (is_logged_in() && !local_steam_id_.empty() && local_steam_id_ == account_id) {
++            return local_user();
++        }
++        for (std::map<std::string, std::string>::const_iterator it = peer_steam_ids_.begin();
++             it != peer_steam_ids_.end(); ++it) {
++            if (it->second == account_id && is_known_peer(it->first)) {
++                return id_registry::instance().get_product_user_id(it->first);
++            }
++        }
++        return 0;
++    }
+     if (is_logged_in() && local_user()->id_str == account_id) {
+         return local_user();
+     }
+@@ -549,7 +701,12 @@
+     }
+     std::string display_name;
+     std::string account_id;
+-    return external_account_for(options->TargetUserId, display_name, account_id) ? 1 : 0;
++    if (!external_account_for(options->TargetUserId, display_name, account_id)) {
++        return 0;
++    }
++    // A player who signed in with a Steam session ticket has the one Steam account, as in
++    // Epic's backend; the product user id is not one of its external accounts.
++    return 1u;
+ }
+ 
+ EOS_EResult sdk_connect::copy_product_user_external_account_by_index(
+@@ -567,7 +724,12 @@
+     if (options->ExternalAccountInfoIndex != 0) {
+         return EOS_EResult::EOS_NotFound;
+     }
+-    return copy_external_account(options->TargetUserId, out);
++    if (!steam_id_of(options->TargetUserId).empty()) {
++        return copy_external_account(options->TargetUserId,
++                                     EOS_EExternalAccountType::EOS_EAT_STEAM, out);
++    }
++    return copy_external_account(options->TargetUserId,
++                                 EOS_EExternalAccountType::EOS_EAT_EPIC, out);
+ }
+ 
+ EOS_EResult sdk_connect::copy_product_user_external_account_by_type(
+@@ -582,10 +744,11 @@
+                     EOS_CONNECT_COPYPRODUCTUSEREXTERNALACCOUNTBYACCOUNTTYPE_API_LATEST)) {
+         return EOS_EResult::EOS_InvalidParameters;
+     }
+-    if (options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC) {
++    if (options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_EPIC &&
++        options->AccountIdType != EOS_EExternalAccountType::EOS_EAT_STEAM) {
+         return EOS_EResult::EOS_NotFound;
+     }
+-    return copy_external_account(options->TargetUserId, out);
++    return copy_external_account(options->TargetUserId, options->AccountIdType, out);
+ }
+ 
+ EOS_EResult sdk_connect::copy_product_user_external_account_by_id(
+@@ -603,11 +766,19 @@
+     }
+     std::string display_name;
+     std::string account_id;
+-    if (!external_account_for(options->TargetUserId, display_name, account_id) ||
+-        account_id != options->AccountId) {
+-        return EOS_EResult::EOS_NotFound;
+-    }
+-    return copy_external_account(options->TargetUserId, out);
++    if (external_account_for_type(options->TargetUserId, EOS_EExternalAccountType::EOS_EAT_EPIC,
++                                  display_name, account_id) &&
++        account_id == options->AccountId) {
++        return copy_external_account(options->TargetUserId,
++                                     EOS_EExternalAccountType::EOS_EAT_EPIC, out);
++    }
++    if (external_account_for_type(options->TargetUserId, EOS_EExternalAccountType::EOS_EAT_STEAM,
++                                  display_name, account_id) &&
++        account_id == options->AccountId) {
++        return copy_external_account(options->TargetUserId,
++                                     EOS_EExternalAccountType::EOS_EAT_STEAM, out);
++    }
++    return EOS_EResult::EOS_NotFound;
+ }
+ 
+ EOS_EResult sdk_connect::copy_product_user_info(
+@@ -621,7 +792,8 @@
+         !version_ok(options->ApiVersion, EOS_CONNECT_COPYPRODUCTUSERINFO_API_LATEST)) {
+         return EOS_EResult::EOS_InvalidParameters;
+     }
+-    return copy_external_account(options->TargetUserId, out);
++    return copy_external_account(options->TargetUserId,
++                                 EOS_EExternalAccountType::EOS_EAT_EPIC, out);
+ }
+ 
+ EOS_EResult sdk_connect::copy_id_token(const EOS_Connect_CopyIdTokenOptions* options,
+@@ -872,6 +1044,7 @@
+     }
+     if (message.type_tag == static_cast<u16>(message_type::peer_disconnected)) {
+         peers_.erase(message.source_id);
++        peer_steam_ids_.erase(message.source_id);
+         return true;
+     }
+ 
+@@ -894,6 +1067,11 @@
+     if (speaks_for_itself) {
+         peers_[message.source_id] = infos.display_name;
+         names_[message.source_id] = infos.display_name;
++        if (!infos.steam_id.empty() && looks_like_steam_id(infos.steam_id)) {
++            peer_steam_ids_[message.source_id] = infos.steam_id;
++        } else {
++            peer_steam_ids_.erase(message.source_id);
++        }
+     }
+     // A peer asking who we are gets an answer; a peer answering us does not need another.
+     if (message.type_tag == static_cast<u16>(message_type::connect_request) && is_logged_in()) {
+@@ -907,6 +1085,7 @@
+     connect_infos self;
+     self.product_user_id = settings_.product_user_id();
+     self.display_name = settings_.username();
++    self.steam_id = local_steam_id_;
+     byte_writer writer;
+     serialize(writer, self);
+ 
+--- a/src/interfaces/connect.h
++++ b/src/interfaces/connect.h
+@@ -128,13 +128,19 @@
+     EOS_ProductUserId local_user() const;
+     bool external_account_for(EOS_ProductUserId target, std::string& display_name,
+                               std::string& account_id) const;
+-    EOS_EResult copy_external_account(EOS_ProductUserId target,
++    // The same for one external account kind: EOS_EAT_EPIC maps to the product user id,
++    // EOS_EAT_STEAM to the Steam ID the player signed in with (empty when unknown).
++    bool external_account_for_type(EOS_ProductUserId target, EOS_EExternalAccountType type,
++                                   std::string& display_name, std::string& account_id) const;
++    std::string steam_id_of(EOS_ProductUserId target) const;
++    EOS_EResult copy_external_account(EOS_ProductUserId target, EOS_EExternalAccountType type,
+                                       EOS_Connect_ExternalAccountInfo** out) const;
+     EOS_EResult mapping_result(const std::vector<EOS_ProductUserId>& targets) const;
+     template<class Info>
+     void refresh_result(Info& info, const std::vector<EOS_ProductUserId>& targets) const;
+     // The player whose external account has this id, 0 when we know none.
+-    EOS_ProductUserId player_of_account(const std::string& account_id) const;
++    EOS_ProductUserId player_of_account(EOS_EExternalAccountType type,
++                                        const std::string& account_id) const;
+     // Queue a completion whose callback info holds nothing but the result and the client data.
+     bool queue_result(EOS_EResult code, void* client_data, completion_delegate delegate,
+                       std::size_t info_size);
+@@ -152,6 +158,10 @@
+     std::vector<EOS_ProductUserId> local_users_;
+     // ProductUserId to display name, for the connected players.
+     std::map<std::string, std::string> peers_;
++    // ProductUserId to the Steam ID it logged in with, for the connected players.
++    std::map<std::string, std::string> peer_steam_ids_;
++    // Our own Steam ID, from EOSR_STEAM_ID or the game's loaded steam_api64.dll.
++    std::string local_steam_id_;
+     // The last name of every player met; one who left stays a friend.
+     std::map<std::string, std::string> names_;
+     std::vector<status_transition> pending_status_changes_;
+--- a/src/interfaces/lobby/join.cpp
++++ b/src/interfaces/lobby/join.cpp
+@@ -790,11 +790,10 @@
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_NotFound);
+     } else if (!reserve_request_id(message.source_id, request.request_id)) {
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_InvalidParameters);
+-    } else if (request.by_id &&
+-               (!entry->infos.allow_join_by_id ||
+-                entry->infos.permission_level != static_cast<i32>(
+-                    EOS_ELobbyPermissionLevel::EOS_LPL_PUBLICADVERTISED))) {
+-        // Nothing shows yet that this request was meant for this host, so a restricted lobby refuses it.
++    } else if (request.by_id && !entry->infos.allow_join_by_id) {
++        // Join-by-ID is a separate opt-in from the permission level: a lobby created with
++        // EOS_LPL_JOINVIAPRESENCE (or INVITEONLY) still accepts JoinLobbyById when
++        // bEnableJoinById was set. Games with a "join code" use exactly that.
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_Lobby_NotAllowed);
+     } else if (find_member(entry->infos, message.source_id) != 0) {
+         bool admission_pending = false;
+@@ -876,9 +875,7 @@
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_Lobby_NotOwner);
+     } else if (entry == 0 || entry->local_state != lobby::hosting) {
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_NotFound);
+-    } else if (!entry->infos.allow_join_by_id ||
+-               entry->infos.permission_level != static_cast<i32>(
+-                   EOS_ELobbyPermissionLevel::EOS_LPL_PUBLICADVERTISED)) {
++    } else if (!entry->infos.allow_join_by_id) {
+         answer.reason = static_cast<i32>(EOS_EResult::EOS_Lobby_NotAllowed);
+     } else if (entry->infos.members.size() >= entry->infos.max_members &&
+                find_member(entry->infos, message.source_id) == 0) {
+--- a/src/net/messages.h
++++ b/src/net/messages.h
+@@ -94,6 +94,8 @@
+ struct connect_infos {
+     std::string product_user_id;
+     std::string display_name;
++    // The Steam ID the player logged in with, when the game used a Steam session ticket.
++    std::string steam_id;
+ };
+ 
+ // A P2P data packet.
+--- a/src/net/wire.cpp
++++ b/src/net/wire.cpp
+@@ -88,11 +88,18 @@
+ void serialize(byte_writer& writer, const connect_infos& msg) {
+     writer.put_string(msg.product_user_id);
+     writer.put_string(msg.display_name);
++    writer.put_string(msg.steam_id);
+ }
+ 
+ bool deserialize(byte_reader& reader, connect_infos& msg) {
+-    return reader.get_string(msg.product_user_id)
+-        && reader.get_string(msg.display_name);
++    if (!reader.get_string(msg.product_user_id) || !reader.get_string(msg.display_name)) {
++        return false;
++    }
++    // A peer of an older build stops after the name; its Steam ID is simply unknown.
++    if (reader.remaining() > 0 && !reader.get_string(msg.steam_id)) {
++        return false;
++    }
++    return true;
+ }
+ 
+ void serialize(byte_writer& writer, const p2p_data& msg) {

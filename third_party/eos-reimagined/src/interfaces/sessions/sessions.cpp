@@ -1,0 +1,825 @@
+#include "interfaces/sessions.h"
+
+#include <memory>
+#include <utility>
+
+#include "common/ids.h"
+#include "common/log.h"
+#include "core/callback_manager.h"
+#include "core/runtime.h"
+#include "core/settings.h"
+#include "core/tracer.h"
+#include "interfaces/callback_info.h"
+#include "interfaces/sessions/shared.h"
+#include "net/message_router.h"
+#include "net/wire.h"
+
+namespace eosr {
+
+namespace {
+
+// The ids are interned; only the array is freed, in free_callback.
+EOS_ProductUserId* alloc_player_array(const std::vector<std::string>& ids) {
+    if (ids.empty()) {
+        return 0;
+    }
+    EOS_ProductUserId* out = new EOS_ProductUserId[ids.size()];
+    for (std::size_t i = 0; i < ids.size(); i++) {
+        out[i] = id_registry::instance().get_product_user_id(ids[i]);
+    }
+    return out;
+}
+
+const message_type handled_messages[] = {
+    message_type::session_search,
+    message_type::session_search_response,
+    message_type::session_join_request,
+    message_type::session_join_response,
+    message_type::session_infos,
+    message_type::session_destroy,
+    message_type::session_register,
+    message_type::session_unregister,
+    message_type::peer_disconnected
+};
+
+} // namespace
+
+bool values_fit(const session_infos& infos) {
+    for (const session_attribute& attribute : infos.attributes) {
+        if (attribute.as_string.size() > max_attribute_value_length) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool contains(const std::vector<std::string>& list, const std::string& value) {
+    for (std::size_t i = 0; i < list.size(); i++) {
+        if (list[i] == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+void remove_from(std::vector<std::string>& list, const std::string& value) {
+    for (std::size_t i = 0; i < list.size(); i++) {
+        if (list[i] == value) {
+            list.erase(list.begin() + i);
+            return;
+        }
+    }
+}
+
+} // namespace
+
+// By the header: the public capacity less the registered players, not less all who are present.
+u32 open_slots_of(const session_infos& infos) {
+    const std::size_t taken = infos.registered_players.size();
+    return (taken >= infos.max_players) ? 0 : infos.max_players - static_cast<u32>(taken);
+}
+
+// By the header, what the game does not advertise "remains local to the client".
+session_infos advertised(const session_infos& infos) {
+    session_infos result = infos;
+    result.attributes.clear();
+    for (const session_attribute& attribute : infos.attributes) {
+        if (attribute.advertisement ==
+            static_cast<i32>(EOS_ESessionAttributeAdvertisementType::EOS_SAAT_Advertise)) {
+            result.attributes.push_back(attribute);
+        }
+    }
+    return result;
+}
+
+sdk_sessions::sdk_sessions(sdk_settings& settings, callback_manager& callbacks,
+                           message_router& network, sdk_connect& connect,
+                           ui_event_store& ui_events)
+    : settings_(settings),
+      callbacks_(callbacks),
+      network_(network),
+      connect_(connect),
+      ui_events_(ui_events),
+      requests_(ui_events),
+      next_search_id_(1),
+      outbound_messages_(0),
+      registered_(false) {
+}
+
+sdk_sessions::~sdk_sessions() {
+    emu_deinit();
+}
+
+void sdk_sessions::emu_init() {
+    if (registered_) {
+        return;
+    }
+    callbacks_.register_frame(this);
+    callbacks_.register_callbacks(this);
+    for (message_type type : handled_messages) {
+        network_.register_listener(type, this);
+    }
+    registered_ = true;
+}
+
+void sdk_sessions::emu_deinit() {
+    if (!registered_) {
+        return;
+    }
+    for (message_type type : handled_messages) {
+        network_.unregister_listener(type, this);
+    }
+    callbacks_.unregister_callbacks(this);
+    callbacks_.unregister_frame(this);
+
+    sessions_.clear();
+    modifications_.clear();
+    searches_.clear();
+    details_.clear();
+    actives_.clear();
+    pending_finds_.clear();
+    pending_joins_.clear();
+    requests_.clear();
+    registered_ = false;
+}
+
+sdk_sessions::session* sdk_sessions::find_by_name(const std::string& name) {
+    std::map<std::string, session>::iterator it = sessions_.find(name);
+    return (it != sessions_.end()) ? &it->second : 0;
+}
+
+const sdk_sessions::session* sdk_sessions::find_by_name(const std::string& name) const {
+    std::map<std::string, session>::const_iterator it = sessions_.find(name);
+    return (it != sessions_.end()) ? &it->second : 0;
+}
+
+sdk_sessions::session* sdk_sessions::find_by_id(const std::string& session_id) {
+    // The wire only ever carries the session id; the name is ours alone.
+    std::map<std::string, session>::iterator it = sessions_.begin();
+    for (; it != sessions_.end(); ++it) {
+        if (it->second.infos.session_id == session_id) {
+            return &it->second;
+        }
+    }
+    return 0;
+}
+
+const sdk_sessions::session* sdk_sessions::find_by_id(const std::string& session_id) const {
+    std::map<std::string, session>::const_iterator it = sessions_.begin();
+    for (; it != sessions_.end(); ++it) {
+        if (it->second.infos.session_id == session_id) {
+            return &it->second;
+        }
+    }
+    return 0;
+}
+
+void sdk_sessions::send_to(const std::string& peer, message_type type, const byte_writer& payload) {
+    ++outbound_messages_;
+    net_envelope envelope;
+    envelope.type_tag = static_cast<u16>(type);
+    envelope.source_id = settings_.product_user_id();
+    envelope.dest_id = peer;
+    envelope.game_id = settings_.product_id();
+    envelope.payload = payload.data();
+    network_.send(envelope);
+}
+
+void sdk_sessions::send_to_members(const session& entry, message_type type,
+                                   const byte_writer& payload, const std::string& except) {
+    for (std::size_t i = 0; i < entry.infos.registered_players.size(); i++) {
+        const std::string& player = entry.infos.registered_players[i];
+        if (player == settings_.product_user_id() || player == except) {
+            continue;
+        }
+        send_to(player, type, payload);
+    }
+}
+
+void sdk_sessions::broadcast_session(const session& entry) {
+    byte_writer writer;
+    serialize(writer, advertised(entry.infos));
+    send_to_members(entry, message_type::session_infos, writer, std::string());
+}
+
+bool sdk_sessions::deliver(callback_type_id type, std::size_t info_size,
+                           completion_delegate delegate, void* client_data, EOS_EResult code) {
+    if (delegate == 0) {
+        return false;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    void* payload = result->create_callback(type, info_size, delegate);
+    common_completion_prefix* prefix = static_cast<common_completion_prefix*>(payload);
+    prefix->result_code = code;
+    prefix->client_data = client_data;
+    result->set_done(true);
+    return callbacks_.add_callback(this, std::move(result));
+}
+
+void sdk_sessions::queue_stub_result(void* client_data, completion_delegate delegate,
+                                     std::size_t info_size) {
+    deliver(cb_stub, info_size, delegate, client_data, EOS_EResult::EOS_NotImplemented);
+}
+
+EOS_NotificationId sdk_sessions::add_stub_notification(void* client_data,
+                                                       completion_delegate delegate,
+                                                       std::size_t info_size, const char* event) {
+    if (delegate == 0) {
+        return EOS_INVALID_NOTIFICATIONID;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    void* payload = result->create_callback(cb_notification, info_size, delegate);
+    // Every info begins with ClientData; the event fills the rest.
+    void** client = static_cast<void**>(payload);
+    *client = client_data;
+    return callbacks_.add_notification(this, std::move(result), event);
+}
+
+void sdk_sessions::remove_notification(EOS_NotificationId id) {
+    callbacks_.remove_notification(this, id);
+}
+
+bool sdk_sessions::is_local_user(EOS_ProductUserId user) const {
+    return id_registry::instance().owns_product_user_id(user) &&
+           user->id_str == settings_.product_user_id();
+}
+
+// Session lifecycle
+
+void sdk_sessions::update_session(const EOS_Sessions_UpdateSessionOptions* options,
+                                  void* client_data, EOS_Sessions_OnUpdateSessionCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    modification_object* object =
+        (options != 0) ? modifications_.find(options->SessionModificationHandle) : 0;
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_UPDATESESSION_API_LATEST) ||
+        object == 0) {
+        deliver(cb_update, sizeof(EOS_Sessions_UpdateSessionCallbackInfo),
+                reinterpret_cast<completion_delegate>(delegate), client_data,
+                EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+
+    EOS_EResult code = EOS_EResult::EOS_Success;
+    session* entry = find_by_name(object->session_name);
+    session candidate;
+    bool commit = false;
+    bool broadcast = false;
+
+    if (object->creating) {
+        const std::string new_id =
+            object->infos.session_id.empty() ? random_hex_id() : object->infos.session_id;
+        if (entry != 0) {
+            code = EOS_EResult::EOS_Sessions_SessionAlreadyExists;
+        } else if (new_id.empty()) {
+            // Without random bytes: an empty id would match every other session that has none.
+            code = EOS_EResult::EOS_UnexpectedError;
+        } else {
+            candidate.infos = object->infos;
+            candidate.local_user = object->local_user;
+            candidate.local_state = session::hosting;
+            candidate.infos.session_id = new_id;
+            candidate.infos.owner_id = object->local_user;
+            candidate.infos.state = static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_Pending);
+            // The host is registered in its own session, so it can answer joins.
+            candidate.infos.registered_players.push_back(object->local_user);
+            candidate.infos.open_slots = open_slots_of(candidate.infos);
+            commit = true;
+        }
+    } else if (entry == 0) {
+        code = EOS_EResult::EOS_NotFound;
+    } else {
+        // Id, state and roster belong to the live session and are not staged.
+        candidate = *entry;
+        const std::string keep_id = entry->infos.session_id;
+        const i32 keep_state = entry->infos.state;
+        const std::vector<std::string> keep_registered = entry->infos.registered_players;
+        candidate.infos = object->infos;
+        candidate.infos.session_id = keep_id;
+        candidate.infos.state = keep_state;
+        candidate.infos.owner_id = candidate.infos.owner_id.empty()
+                                       ? candidate.local_user
+                                       : candidate.infos.owner_id;
+        candidate.infos.registered_players = keep_registered;
+        candidate.infos.open_slots = open_slots_of(candidate.infos);
+        commit = true;
+        broadcast = true;
+    }
+
+    // The callback carries the name and the id, so both have to outlive the call.
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Sessions_UpdateSessionCallbackInfo* info =
+        static_cast<EOS_Sessions_UpdateSessionCallbackInfo*>(
+            result->create_callback(cb_update, sizeof(EOS_Sessions_UpdateSessionCallbackInfo),
+                                    reinterpret_cast<completion_delegate>(delegate)));
+    info->ResultCode = code;
+    info->ClientData = client_data;
+    const std::string settled_id =
+        commit ? candidate.infos.session_id
+               : (entry != 0 ? entry->infos.session_id : std::string());
+    info->SessionName = duplicate(object->session_name);
+    info->SessionId = duplicate(settled_id);
+    result->set_done(true);
+    if (!callbacks_.add_callback(this, std::move(result))) {
+        return;
+    }
+
+    if (commit) {
+        sessions_[object->session_name] = candidate;
+        if (broadcast) {
+            broadcast_session(sessions_[object->session_name]);
+        }
+    }
+}
+
+void sdk_sessions::destroy_session(const EOS_Sessions_DestroySessionOptions* options,
+                                   void* client_data,
+                                   EOS_Sessions_OnDestroySessionCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_destroy, sizeof(EOS_Sessions_DestroySessionCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_DESTROYSESSION_API_LATEST) ||
+        options->SessionName == 0) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    session* entry = find_by_name(options->SessionName);
+    if (entry == 0) {
+        complete(EOS_EResult::EOS_NotFound);
+        return;
+    }
+    if (!complete(EOS_EResult::EOS_Success)) {
+        return;
+    }
+
+    // In a session we only joined this gives our seat back; otherwise the host would keep it.
+    byte_writer writer;
+    if (entry->local_state == session::hosting) {
+        session_destroy notice;
+        notice.session_id = entry->infos.session_id;
+        serialize(writer, notice);
+        send_to_members(*entry, message_type::session_destroy, writer, std::string());
+    } else {
+        session_members notice;
+        notice.session_id = entry->infos.session_id;
+        notice.player_ids.push_back(settings_.product_user_id());
+        serialize(writer, notice);
+        send_to_members(*entry, message_type::session_unregister, writer, std::string());
+    }
+    sessions_.erase(options->SessionName);
+}
+
+void sdk_sessions::start_session(const EOS_Sessions_StartSessionOptions* options, void* client_data,
+                                 EOS_Sessions_OnStartSessionCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_start, sizeof(EOS_Sessions_StartSessionCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_STARTSESSION_API_LATEST) ||
+        options->SessionName == 0) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    session* entry = find_by_name(options->SessionName);
+    if (entry == 0) {
+        complete(EOS_EResult::EOS_NotFound);
+        return;
+    }
+    // A session can only be started from the lobby before a match or from one that has ended.
+    const i32 state = entry->infos.state;
+    if (state != static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_Pending) &&
+        state != static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_Ended)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    if (!complete(EOS_EResult::EOS_Success)) {
+        return;
+    }
+    entry->infos.state = static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_InProgress);
+    broadcast_session(*entry);
+}
+
+void sdk_sessions::end_session(const EOS_Sessions_EndSessionOptions* options, void* client_data,
+                               EOS_Sessions_OnEndSessionCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_end, sizeof(EOS_Sessions_EndSessionCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_ENDSESSION_API_LATEST) ||
+        options->SessionName == 0) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    session* entry = find_by_name(options->SessionName);
+    if (entry == 0) {
+        complete(EOS_EResult::EOS_NotFound);
+        return;
+    }
+    if (entry->infos.state != static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_InProgress)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    if (!complete(EOS_EResult::EOS_Success)) {
+        return;
+    }
+    entry->infos.state = static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_Ended);
+    // Members have to learn a match ended, just as they learn it started.
+    broadcast_session(*entry);
+}
+
+EOS_EResult sdk_sessions::may_change_players(const char* session_name,
+                                            const EOS_ProductUserId* players, u32 count,
+                                            session*& entry) {
+    for (u32 i = 0; i < count; ++i) {
+        if (players[i] != 0 && !id_registry::instance().owns_product_user_id(players[i])) {
+            return EOS_EResult::EOS_InvalidParameters;
+        }
+    }
+    entry = find_by_name(session_name);
+    if (entry == 0) {
+        return EOS_EResult::EOS_NotFound;
+    }
+    // Only someone the session has registered may register anyone else.
+    if (!contains(entry->infos.registered_players, settings_.product_user_id())) {
+        return EOS_EResult::EOS_Sessions_NotAllowed;
+    }
+    return EOS_EResult::EOS_Success;
+}
+
+void sdk_sessions::announce_players(const session& entry, const std::vector<std::string>& changed,
+                                    message_type type) {
+    session_members notice;
+    notice.session_id = entry.infos.session_id;
+    notice.player_ids = changed;
+    byte_writer writer;
+    serialize(writer, notice);
+    send_to_members(entry, type, writer, std::string());
+}
+
+void sdk_sessions::register_players(const EOS_Sessions_RegisterPlayersOptions* options,
+                                    void* client_data,
+                                    EOS_Sessions_OnRegisterPlayersCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_register, sizeof(EOS_Sessions_RegisterPlayersCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_REGISTERPLAYERS_API_LATEST) ||
+        options->SessionName == 0 ||
+        (options->PlayersToRegisterCount > 0 && options->PlayersToRegister == 0)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    session* entry = 0;
+    const EOS_EResult allowed = may_change_players(options->SessionName, options->PlayersToRegister,
+                                                   options->PlayersToRegisterCount, entry);
+    if (allowed != EOS_EResult::EOS_Success) {
+        complete(allowed);
+        return;
+    }
+
+    session candidate = *entry;
+    std::vector<std::string> changed;
+    for (u32 i = 0; i < options->PlayersToRegisterCount; i++) {
+        EOS_ProductUserId player = options->PlayersToRegister[i];
+        if (player == 0) {
+            continue;
+        }
+        const std::string id = player->id_str;
+        if (contains(candidate.infos.registered_players, id)) {
+            continue;
+        }
+        candidate.infos.registered_players.push_back(id);
+        changed.push_back(id);
+    }
+    candidate.infos.open_slots = open_slots_of(candidate.infos);
+
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Sessions_RegisterPlayersCallbackInfo* info =
+        static_cast<EOS_Sessions_RegisterPlayersCallbackInfo*>(
+            result->create_callback(cb_register, sizeof(EOS_Sessions_RegisterPlayersCallbackInfo),
+                                    reinterpret_cast<completion_delegate>(delegate)));
+    info->ResultCode = changed.empty() ? EOS_EResult::EOS_NoChange : EOS_EResult::EOS_Success;
+    info->ClientData = client_data;
+    info->RegisteredPlayers = alloc_player_array(changed);
+    info->RegisteredPlayersCount = static_cast<u32>(changed.size());
+    result->set_done(true);
+    if (!callbacks_.add_callback(this, std::move(result))) {
+        return;
+    }
+
+    if (!changed.empty()) {
+        *entry = candidate;
+        announce_players(*entry, changed, message_type::session_register);
+    }
+}
+
+void sdk_sessions::unregister_players(const EOS_Sessions_UnregisterPlayersOptions* options,
+                                      void* client_data,
+                                      EOS_Sessions_OnUnregisterPlayersCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_unregister, sizeof(EOS_Sessions_UnregisterPlayersCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options == 0 ||
+        !version_ok(options->ApiVersion, EOS_SESSIONS_UNREGISTERPLAYERS_API_LATEST) ||
+        options->SessionName == 0 ||
+        (options->PlayersToUnregisterCount > 0 && options->PlayersToUnregister == 0)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    session* entry = 0;
+    const EOS_EResult allowed = may_change_players(options->SessionName, options->PlayersToUnregister,
+                                                   options->PlayersToUnregisterCount, entry);
+    if (allowed != EOS_EResult::EOS_Success) {
+        complete(allowed);
+        return;
+    }
+
+    session candidate = *entry;
+    std::vector<std::string> changed;
+    for (u32 i = 0; i < options->PlayersToUnregisterCount; i++) {
+        EOS_ProductUserId player = options->PlayersToUnregister[i];
+        if (player == 0) {
+            continue;
+        }
+        const std::string id = player->id_str;
+        if (!contains(candidate.infos.registered_players, id)) {
+            continue;
+        }
+        remove_from(candidate.infos.registered_players, id);
+        changed.push_back(id);
+    }
+    candidate.infos.open_slots = open_slots_of(candidate.infos);
+
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Sessions_UnregisterPlayersCallbackInfo* info =
+        static_cast<EOS_Sessions_UnregisterPlayersCallbackInfo*>(
+            result->create_callback(cb_unregister,
+                                    sizeof(EOS_Sessions_UnregisterPlayersCallbackInfo),
+                                    reinterpret_cast<completion_delegate>(delegate)));
+    info->ResultCode = changed.empty() ? EOS_EResult::EOS_NoChange : EOS_EResult::EOS_Success;
+    info->ClientData = client_data;
+    info->UnregisteredPlayers = alloc_player_array(changed);
+    info->UnregisteredPlayersCount = static_cast<u32>(changed.size());
+    result->set_done(true);
+    if (!callbacks_.add_callback(this, std::move(result))) {
+        return;
+    }
+
+    if (!changed.empty()) {
+        *entry = candidate;
+        announce_players(*entry, changed, message_type::session_unregister);
+    }
+}
+
+EOS_EResult sdk_sessions::is_user_in_session(
+    const EOS_Sessions_IsUserInSessionOptions* options) const {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONS_ISUSERINSESSION_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    if (options == 0 || options->SessionName == 0 ||
+        !id_registry::instance().owns_product_user_id(options->TargetUserId)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::map<std::string, session>::const_iterator it = sessions_.find(options->SessionName);
+    if (it == sessions_.end()) {
+        return EOS_EResult::EOS_NotFound;
+    }
+    return contains(it->second.infos.registered_players, options->TargetUserId->id_str)
+               ? EOS_EResult::EOS_Success
+               : EOS_EResult::EOS_NotFound;
+}
+
+EOS_EResult sdk_sessions::dump_session_state(
+    const EOS_Sessions_DumpSessionStateOptions* options) const {
+    if (options == 0 || !version_ok(options->ApiVersion, EOS_SESSIONS_DUMPSESSIONSTATE_API_LATEST) ||
+        options->SessionName == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::map<std::string, session>::const_iterator it = sessions_.find(options->SessionName);
+    if (it == sessions_.end()) {
+        return EOS_EResult::EOS_NotFound;
+    }
+    log_info("sessions: '" + it->first + "' id=" + it->second.infos.session_id);
+    return EOS_EResult::EOS_Success;
+}
+
+// The engine hooks
+
+bool sdk_sessions::run_callbacks(frame_result& result) {
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+
+    std::map<frame_result*, void*>::iterator find_it = pending_finds_.find(&result);
+    if (find_it != pending_finds_.end()) {
+        search_object* object = searches_.find(find_it->second);
+        if (object == 0) {
+            global_tracer().record_search("sessions_cancelled", std::string(), 0);
+            // Release is cancellation: retire the result without crossing the game's delegate.
+            result.create_callback(cb_find, sizeof(EOS_SessionSearch_FindCallbackInfo), 0);
+            result.set_done(true);
+            return true;
+        }
+        // Every peer answers, so an empty waiting list means the answer is complete.
+        if (object->awaiting.empty() || now > object->deadline) {
+            const bool timed_out = !object->awaiting.empty();
+            object->searching = false;
+            global_tracer().record_search(
+                timed_out ? "sessions_timeout" : "sessions_complete", std::string(),
+                object->results.size(), timed_out);
+            return true;
+        }
+        return false;
+    }
+
+    std::map<frame_result*, pending_join>::iterator join_it = pending_joins_.find(&result);
+    if (join_it != pending_joins_.end()) {
+        if (now > join_it->second.deadline) {
+            // The host never answered. The session we optimistically recorded is not ours.
+            std::map<std::string, session>::iterator it = sessions_.begin();
+            for (; it != sessions_.end(); ++it) {
+                if (it->second.infos.session_id == join_it->second.session_id) {
+                    if (it->second.local_state == session::joining) {
+                        sessions_.erase(it);
+                    }
+                    break;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+void sdk_sessions::free_callback(frame_result& result) {
+    pending_finds_.erase(&result);
+    pending_joins_.erase(&result);
+
+    // These callbacks carry memory of their own; a null pointer is fine here.
+    if (result.type_id() == cb_update) {
+        EOS_Sessions_UpdateSessionCallbackInfo* info =
+            result.get_callback<EOS_Sessions_UpdateSessionCallbackInfo>();
+        delete[] info->SessionName;
+        delete[] info->SessionId;
+        info->SessionName = 0;
+        info->SessionId = 0;
+    } else if (result.type_id() == cb_register) {
+        EOS_Sessions_RegisterPlayersCallbackInfo* info =
+            result.get_callback<EOS_Sessions_RegisterPlayersCallbackInfo>();
+        delete[] info->RegisteredPlayers;
+        info->RegisteredPlayers = 0;
+    } else if (result.type_id() == cb_unregister) {
+        EOS_Sessions_UnregisterPlayersCallbackInfo* info =
+            result.get_callback<EOS_Sessions_UnregisterPlayersCallbackInfo>();
+        delete[] info->UnregisteredPlayers;
+        info->UnregisteredPlayers = 0;
+    }
+}
+
+std::size_t sdk_sessions::pending_operation_count() const {
+    return pending_finds_.size() + pending_joins_.size();
+}
+
+bool sdk_sessions::cb_run_frame() {
+    search_steps_ = search_steps_per_tick;
+    requests_.run_frame([this](EOS_ProductUserId local_user, EOS_UI_EventId ui_event) {
+        return fire_join_session_accepted(local_user, ui_event);
+    });
+    return false;
+}
+
+// The network
+
+bool sdk_sessions::on_network_message(const net_envelope& message) {
+    if (message.source_id.empty() || message.source_id == settings_.product_user_id()) {
+        return true;
+    }
+
+    struct message_handler {
+        message_type type;
+        bool (sdk_sessions::*handle)(const net_envelope& message);
+    };
+    static const message_handler handlers[] = {
+        {message_type::peer_disconnected, &sdk_sessions::on_peer_disconnected},
+        {message_type::session_search, &sdk_sessions::on_session_search},
+        {message_type::session_search_response, &sdk_sessions::on_session_search_response},
+        {message_type::session_join_request, &sdk_sessions::on_session_join_request},
+        {message_type::session_join_response, &sdk_sessions::on_session_join_response},
+        {message_type::session_infos, &sdk_sessions::on_session_infos},
+        {message_type::session_destroy, &sdk_sessions::on_session_destroy},
+        {message_type::session_register, &sdk_sessions::on_session_members},
+        {message_type::session_unregister, &sdk_sessions::on_session_members}
+    };
+    const message_type type = static_cast<message_type>(message.type_tag);
+    for (const message_handler& handler : handlers) {
+        if (handler.type == type) {
+            return (this->*handler.handle)(message);
+        }
+    }
+    return false;
+}
+
+// A peer that leaves takes its seat with it, in every session we know about.
+bool sdk_sessions::on_peer_disconnected(const net_envelope& message) {
+    std::map<std::string, session>::iterator it = sessions_.begin();
+    for (; it != sessions_.end(); ++it) {
+        remove_from(it->second.infos.registered_players, message.source_id);
+        it->second.infos.open_slots = open_slots_of(it->second.infos);
+    }
+    requests_.peer_gone(message.source_id);
+    return true;
+}
+
+bool sdk_sessions::on_session_infos(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    session_infos infos;
+    if (!deserialize(reader, infos) || !reader.at_end() || !values_fit(infos)) {
+        return true;
+    }
+    session* entry = find_by_id(infos.session_id);
+    // Only the host it belongs to may rewrite a session, and never one we host ourselves.
+    if (entry != 0 && entry->local_state != session::hosting &&
+        entry->infos.owner_id == message.source_id && infos.owner_id == message.source_id) {
+        entry->infos = infos;
+    }
+    return true;
+}
+
+bool sdk_sessions::on_session_destroy(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    session_destroy notice;
+    if (!deserialize(reader, notice) || !reader.at_end()) {
+        return true;
+    }
+    std::map<std::string, session>::iterator it = sessions_.begin();
+    for (; it != sessions_.end(); ++it) {
+        if (it->second.infos.session_id == notice.session_id &&
+            it->second.local_state != session::hosting &&
+            it->second.infos.owner_id == message.source_id) {
+            sessions_.erase(it);
+            break;
+        }
+    }
+    return true;
+}
+
+bool sdk_sessions::on_session_members(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    session_members notice;
+    if (!deserialize(reader, notice) || !reader.at_end()) {
+        return true;
+    }
+    session* entry = find_by_id(notice.session_id);
+    if (entry == 0) {
+        return true;
+    }
+    const bool adding = message.type_tag == static_cast<u16>(message_type::session_register);
+    const bool from_owner = message.source_id == entry->infos.owner_id;
+    // Only the host manages the roster; anyone else may only take itself out.
+    if (!from_owner) {
+        if (adding) {
+            return true;
+        }
+        for (std::size_t i = 0; i < notice.player_ids.size(); i++) {
+            if (notice.player_ids[i] != message.source_id) {
+                return true;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < notice.player_ids.size(); i++) {
+        const std::string& player = notice.player_ids[i];
+        if (adding) {
+            if (!contains(entry->infos.registered_players, player) &&
+                entry->infos.registered_players.size() < entry->infos.max_players) {
+                entry->infos.registered_players.push_back(player);
+            }
+        } else if (player != entry->infos.owner_id) {
+            // The host keeps its seat; it leaves by destroying the session, not unregistering.
+            remove_from(entry->infos.registered_players, player);
+        }
+    }
+    entry->infos.open_slots = open_slots_of(entry->infos);
+    return true;
+}
+
+} // namespace eosr

@@ -1,0 +1,43 @@
+#ifndef EOSR_NET_MESSAGE_ROUTER_SHARED_H
+#define EOSR_NET_MESSAGE_ROUTER_SHARED_H
+
+#include <cstddef>
+#include <string>
+
+#include "common/types.h"
+#include "net/wire.h"
+
+namespace eosr {
+
+const std::size_t stream_chunk = 4096;
+
+// The first byte of a datagram: discovery is in the clear, P2P data is sealed.
+const u8 datagram_discovery = 0x01;
+const u8 datagram_p2p = 0x02;
+
+// No silent peer, flood of handshakes or busy producer may use up a tick or the memory.
+const std::size_t max_outbox_bytes = 4 * 1024 * 1024;
+const std::size_t max_handshake_outbox_bytes = 64 * 1024;
+const std::size_t max_aggregate_outbox_bytes = 16 * 1024 * 1024;
+const std::size_t max_self_outbox_bytes = static_cast<std::size_t>(max_message_size) +
+                                          frame_prefix_len;
+const std::size_t max_live_peers = 64;
+const std::size_t max_handshaking_peers = 32;
+const std::size_t max_dialing_peers = 64;
+const std::size_t max_stream_bytes_per_tick = 256 * 1024;
+const std::size_t max_stream_frames_per_tick = 1024;
+const std::size_t max_stream_reads_per_tick = 256;
+const std::size_t max_output_bytes_per_flush = 256 * 1024;
+const std::size_t max_output_sends_per_flush = 64;
+const std::size_t max_datagrams_per_tick = 256;
+const std::size_t max_accepts_per_tick = 64;
+const std::size_t max_peer_id_length = 128;
+const std::size_t max_discovery_ports = 64;
+const std::size_t max_discovery_targets = 64;
+
+bool peer_id_is_valid(const std::string& id);
+bool is_wire_transport_control(u16 type_tag);
+
+} // namespace eosr
+
+#endif

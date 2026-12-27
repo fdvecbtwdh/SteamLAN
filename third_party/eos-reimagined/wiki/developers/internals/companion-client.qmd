@@ -1,0 +1,72 @@
+---
+title: "Companion"
+description: "How the companion reaches a running game, the messages between them, and the limits."
+---
+
+How to use it is in [Per-game setup](../../users/games.qmd#companion). The code is in `src/control/`,
+`src/core/join_requests.*`, `src/core/ui_event_store.*` and `src/companion/`.
+
+Some games can be joined only through Epic's overlay: the player clicks there, and the SDK tells the game with
+one of three notifications. The companion takes the place of that click. It draws nothing and touches nothing
+inside the game.
+
+| Route | Notification | What the game does then |
+|---|---|---|
+| 1 Lobby | `EOS_Lobby_AddNotifyJoinLobbyAccepted` | `EOS_Lobby_CopyLobbyDetailsHandleByUiEventId`, then `EOS_Lobby_JoinLobby` |
+| 2 Session | `EOS_Sessions_AddNotifyJoinSessionAccepted` | `EOS_Sessions_CopySessionHandleByUiEventId`, then `EOS_Sessions_JoinSession` |
+| 3 Presence | `EOS_Presence_AddNotifyJoinGameAccepted` | Reads the join string in the notification |
+
+## Connection
+
+The library listens on the first free TCP port from 55830 to 55839, on `127.0.0.1` only. A Linux companion
+therefore reaches a Windows game under Proton, and another machine reaches nothing. There is no thread for it:
+the port is read in `EOS_Platform_Tick`, and the notification fires there. Every program of the same user may
+use the port. The profile key is never sent.
+
+This control protocol has version 1. A frame has a header of 20 bytes: `EORC`, version (2 bytes), command (2), nonce (8)
+and body length (4). The body has at most 65,536 bytes. A frame with another start, such as a browser's
+request, ends the connection.
+
+| Command | Request | Reply |
+|---|---|---|
+| 0 error | | reason; the connection then closes |
+| 1 hello | empty | product, product user id, Epic account id, name, nonce, routes |
+| 2 list | empty | for each connected player: candidate id, both ids, name, route |
+| 3 join | candidate id or room id | flag, message |
+| 4 rooms | empty | players that stayed silent, total, count, then the rooms |
+| 5 add peer | `address:port`, or the id of a removed player | flag, message |
+| 6 remove peer | `address:port`, candidate id or product user id | flag, message |
+
+## Join
+
+A join is answered when its outcome is known. The library asks the player's Lobby first, then for a Session,
+then for the join string. It goes on only if nothing was raised in the game, so one join raises at most one
+event. It stops if the player did not answer within 5 seconds. A companion that hangs up takes its join with it.
+
+- A lobby that is open by presence can be joined this way, an invite-only one cannot.
+- A join string comes from `EOS_PresenceModification_SetJoinInfo` of a player who is not offline. It is not
+  sent to the companion.
+- A join by room id takes that room only. A room that closed since is refused.
+- `Copy...ByUiEventId` can be called more than once. At most 16 events are kept, and the oldest goes first. For
+  a presence event it answers `EOS_NotFound`.
+
+## Rooms
+
+`rooms` asks every connected player and answers when all have replied, or after 5 seconds. A room has its id,
+route, the host's candidate id and name, bucket, players, seats and access (0 public, 1 by presence). A player
+with a join string is a room of route 3 without a bucket and with zeros. A player lists at most 200 lobbies and
+200 sessions, and a reply holds at most 256 rooms; `total` counts all that were found. Names and buckets are cut
+at 64 bytes.
+
+## Add and remove
+
+`add-peer` connects to an address as an entry of `peer_seeds` with a port does. An address without a port, or a
+17th address, is refused. `remove-peer` closes the connection and keeps the player out until it is added
+again. Both last until the game ends, and the configuration file is not changed.
+
+## Limits
+
+- The game must call `EOS_Platform_Tick` and have registered one of the three notifications.
+- Invitations that a player sends or receives inside the game are not covered.
+- The route of a session that is open by presence cannot be told from a public one, because every search sees it.
+- On Windows, looking for games takes about 2 seconds for each port on which nothing listens, 20 in all.

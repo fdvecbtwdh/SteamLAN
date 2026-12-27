@@ -1,0 +1,506 @@
+#include "interfaces/lobby.h"
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+
+#include "common/ids.h"
+#include "core/callback_manager.h"
+#include "core/runtime.h"
+#include "core/tracer.h"
+#include "interfaces/attribute_compare.h"
+#include "interfaces/lobby/shared.h"
+#include "net/wire.h"
+
+namespace eosr {
+
+namespace {
+
+constexpr std::chrono::milliseconds search_timeout(5000);
+
+const char* const key_bucket = EOS_LOBBY_SEARCH_BUCKET_ID;
+const char* const key_min_members = EOS_LOBBY_SEARCH_MINCURRENTMEMBERS;
+const char* const key_min_slots = EOS_LOBBY_SEARCH_MINSLOTSAVAILABLE;
+
+// A search with such a number is refused before it gets here.
+const bool unknown_op_matches = false;
+
+// Epic's header has the two collection operators for a session search only.
+bool is_lobby_operator(i32 op) {
+    return op >= static_cast<i32>(EOS_EComparisonOp::EOS_CO_EQUAL) &&
+           op <= static_cast<i32>(EOS_EComparisonOp::EOS_CO_SIZE) &&
+           op != static_cast<i32>(EOS_EComparisonOp::EOS_CO_ONEOF) &&
+           op != static_cast<i32>(EOS_EComparisonOp::EOS_CO_NOTONEOF);
+}
+
+bool has_one_search_mode(const lobby_search& query) {
+    const int modes = !query.lobby_id.empty() + !query.target_user_id.empty() +
+                      !query.parameters.empty();
+    return modes == 1;
+}
+
+} // namespace
+
+bool valid_wire_search(const lobby_search& query) {
+    if (!bounded_nonempty_string(query.search_id, 64) || query.max_results == 0 ||
+        query.max_results > EOS_LOBBY_MAX_SEARCH_RESULTS ||
+        (!query.lobby_id.empty() &&
+         !bounded_nonempty_string(query.lobby_id, max_wire_lobby_id_length)) ||
+        (!query.target_user_id.empty() &&
+         !bounded_nonempty_string(query.target_user_id, max_wire_user_id_length)) ||
+        query.parameters.size() > EOS_LOBBYMODIFICATION_MAX_ATTRIBUTES ||
+        !has_one_search_mode(query) ||
+        (query.by_accept && query.target_user_id.empty())) {
+        return false;
+    }
+    std::set<std::string> keys;
+    for (std::size_t i = 0; i < query.parameters.size(); ++i) {
+        if (!valid_wire_attribute(query.parameters[i].attribute) ||
+            !is_lobby_operator(query.parameters[i].comparison_op) ||
+            !keys.insert(query.parameters[i].attribute.key).second) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sdk_lobby::lobby_matches(const lobby_infos& infos, const lobby_search& query,
+                              u64& search_steps) const {
+    // Invites cannot be checked yet, so no game's search shows a restricted lobby.
+    if (!open_without_invite(infos, query.by_accept)) {
+        return false;
+    }
+    if ((!query.lobby_id.empty() && infos.lobby_id != query.lobby_id) ||
+        (!query.target_user_id.empty() &&
+         find_member_const(infos.members, query.target_user_id) == 0)) {
+        return false;
+    }
+
+    for (const search_parameter& parameter : query.parameters) {
+        const std::string& key = parameter.attribute.key;
+        const i32 op = parameter.comparison_op;
+
+        if (key == key_bucket) {
+            if (parameter.attribute.value_type != attribute_string ||
+                !compare_ordered<std::string>(infos.bucket_id, parameter.attribute.as_string, op,
+                                              unknown_op_matches, search_steps)) {
+                return false;
+            }
+            continue;
+        }
+        if (key == key_min_members || key == key_min_slots) {
+            const u32 count = key == key_min_slots ? infos.available_slots :
+                infos.max_members - std::min(infos.max_members, infos.available_slots);
+            if (parameter.attribute.value_type != attribute_int64 ||
+                !compare_ordered<i64>(count, parameter.attribute.as_int64, minimum_op(op),
+                                      unknown_op_matches, search_steps)) {
+                return false;
+            }
+            continue;
+        }
+
+        const session_attribute* attribute = find_attribute(infos.attributes, key);
+        if (attribute == 0 ||
+            !compare_attribute(*attribute, parameter.attribute, op, unknown_op_matches, search_steps)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<lobby_infos> sdk_lobby::hosted_search_results(const lobby_search& query,
+                                                          u64& search_steps) const {
+    std::vector<lobby_infos> results;
+    if (!query.lobby_id.empty()) {
+        const lobby* entry = find_lobby(query.lobby_id);
+        if (entry && entry->local_state == lobby::hosting &&
+            lobby_matches(entry->infos, query, search_steps)) {
+            results.push_back(public_search_summary(entry->infos));
+        }
+        return results;
+    }
+    const bool by_distance = prefers_distance(query.parameters);
+    for (const auto& item : lobbies_) {
+        const lobby& entry = item.second;
+        if (entry.local_state == lobby::hosting && lobby_matches(entry.infos, query, search_steps)) {
+            results.push_back(public_search_summary(entry.infos));
+            if (!by_distance && results.size() == query.max_results) {
+                break;
+            }
+        }
+    }
+    if (by_distance) {
+        keep_nearest(results, query.parameters, query.max_results);
+    }
+    return results;
+}
+
+EOS_EResult sdk_lobby::create_lobby_search(const EOS_Lobby_CreateLobbySearchOptions* options,
+                                           EOS_HLobbySearch* out) {
+    if (out == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    *out = 0;
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBY_CREATELOBBYSEARCH_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    if (options->MaxResults == 0 || options->MaxResults > EOS_LOBBY_MAX_SEARCH_RESULTS) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::unique_ptr<search_object> object(new search_object());
+    object->query.max_results = options->MaxResults;
+    *out = reinterpret_cast<EOS_HLobbySearch>(searches_.add(std::move(object)));
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_lobby::search_set_lobby_id(void* handle,
+                                           const EOS_LobbySearch_SetLobbyIdOptions* options) {
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBYSEARCH_SETLOBBYID_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options->LobbyId == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!bounded_nonempty_string(options->LobbyId, max_wire_lobby_id_length)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->query.lobby_id = options->LobbyId;
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_lobby::search_set_target_user(void* handle,
+                                              const EOS_LobbySearch_SetTargetUserIdOptions* options) {
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBYSEARCH_SETTARGETUSERID_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 ||
+        !id_registry::instance().owns_product_user_id(options->TargetUserId)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!bounded_nonempty_string(options->TargetUserId->id_str, max_wire_user_id_length)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->query.target_user_id = options->TargetUserId->id_str;
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_lobby::search_set_parameter(void* handle,
+                                            const EOS_LobbySearch_SetParameterOptions* options) {
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBYSEARCH_SETPARAMETER_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    if (options->Parameter != 0 &&
+        !version_ok(options->Parameter->ApiVersion, EOS_LOBBY_ATTRIBUTEDATA_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options->Parameter == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    search_parameter parameter;
+    if (!read_attribute(options->Parameter, parameter.attribute)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    parameter.comparison_op = static_cast<i32>(options->ComparisonOp);
+    if (!is_lobby_operator(parameter.comparison_op)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    for (std::size_t i = 0; i < object->query.parameters.size(); i++) {
+        if (object->query.parameters[i].attribute.key == parameter.attribute.key) {
+            object->query.parameters[i] = parameter;
+            warn_of_refused_pattern(parameter);
+            return EOS_EResult::EOS_Success;
+        }
+    }
+    if (object->query.parameters.size() >= EOS_LOBBYMODIFICATION_MAX_ATTRIBUTES) {
+        return EOS_EResult::EOS_LimitExceeded;
+    }
+    object->query.parameters.push_back(parameter);
+    warn_of_refused_pattern(parameter);
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_lobby::search_remove_parameter(void* handle,
+                                               const EOS_LobbySearch_RemoveParameterOptions* options) {
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBYSEARCH_REMOVEPARAMETER_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options->Key == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    const i32 op = static_cast<i32>(options->ComparisonOp);
+    for (std::size_t i = 0; i < object->query.parameters.size(); i++) {
+        if (object->query.parameters[i].attribute.key == options->Key &&
+            object->query.parameters[i].comparison_op == op) {
+            object->query.parameters.erase(object->query.parameters.begin() + i);
+            return EOS_EResult::EOS_Success;
+        }
+    }
+    return EOS_EResult::EOS_NotFound;
+}
+
+EOS_EResult sdk_lobby::search_set_max_results(void* handle,
+                                              const EOS_LobbySearch_SetMaxResultsOptions* options) {
+    if (options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (!version_ok(options->ApiVersion, EOS_LOBBYSEARCH_SETMAXRESULTS_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (options->MaxResults == 0 || options->MaxResults > EOS_LOBBY_MAX_SEARCH_RESULTS) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->query.max_results = options->MaxResults;
+    return EOS_EResult::EOS_Success;
+}
+
+void sdk_lobby::search_find(void* handle, const EOS_LobbySearch_FindOptions* options,
+                            void* client_data, EOS_LobbySearch_OnFindCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        deliver_result(cb_find, sizeof(EOS_LobbySearch_FindCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_LOBBYSEARCH_FIND_API_LATEST)) {
+        complete(EOS_EResult::EOS_IncompatibleVersion);
+        return;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0 || !is_local_user(options->LocalUserId)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    if (!has_one_search_mode(object->query)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    if (object->searching) {
+        complete(EOS_EResult::EOS_AlreadyPending);
+        return;
+    }
+
+    // Built aside, so a refused callback leaves the last results as they are.
+    lobby_search query = object->query;
+    query.search_id = std::to_string(next_search_id_);
+    u64 search_steps = search_steps_per_tick;
+    std::vector<lobby_infos> results = hosted_search_results(query, search_steps);
+    // The target may be a plain member, so every host is asked and looks into its own roster.
+    std::set<std::string> awaiting = connected_peers_;
+    byte_writer request_payload;
+    if (!awaiting.empty()) {
+        serialize(request_payload, query);
+    }
+
+    std::unique_ptr<frame_result> result(new frame_result());
+    void* payload = result->create_callback(cb_find, sizeof(EOS_LobbySearch_FindCallbackInfo),
+                                            reinterpret_cast<completion_delegate>(delegate));
+    common_completion_prefix* prefix = static_cast<common_completion_prefix*>(payload);
+    prefix->result_code = EOS_EResult::EOS_Success;
+    prefix->client_data = client_data;
+    frame_result* const pending_result = result.get();
+    pending_finds_[pending_result] = handle;
+    if (!callbacks_.add_callback(this, std::move(result)) ||
+        pending_finds_.find(pending_result) == pending_finds_.end()) {
+        return;
+    }
+
+    // Only once the completion is accepted.
+    ++next_search_id_;
+    object->active_query = std::move(query);
+    object->request_payload = std::move(request_payload);
+    object->results.swap(results);
+    object->awaiting.swap(awaiting);
+    object->searching = true;
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    object->next_retry = now + retry_interval;
+    object->deadline = now + search_timeout;
+    send_search_to_awaited_peers(*object);
+    global_tracer().record_search("lobby_started", std::string(), object->awaiting.size());
+}
+
+void sdk_lobby::send_search_to_awaited_peers(const search_object& search) {
+    for (const std::string& peer : search.awaiting) {
+        send_to(peer, message_type::lobby_search, search.request_payload);
+    }
+}
+
+u32 sdk_lobby::search_result_count(
+    void* handle, const EOS_LobbySearch_GetSearchResultCountOptions* options) const {
+    if (options == 0 ||
+        !version_ok(options->ApiVersion, EOS_LOBBYSEARCH_GETSEARCHRESULTCOUNT_API_LATEST)) {
+        return 0;
+    }
+    const search_object* object = searches_.find(handle);
+    return (object != 0 && !object->searching) ? static_cast<u32>(object->results.size()) : 0;
+}
+
+EOS_EResult sdk_lobby::search_copy_result(
+    void* handle, const EOS_LobbySearch_CopySearchResultByIndexOptions* options,
+    EOS_HLobbyDetails* out) {
+    if (out == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    *out = 0;
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_LOBBYSEARCH_COPYSEARCHRESULTBYINDEX_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    if (object->searching || options->LobbyIndex >= object->results.size()) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::unique_ptr<details_object> copy(new details_object());
+    copy->infos = object->results[options->LobbyIndex];
+    const lobby* local = find_lobby(copy->infos.lobby_id);
+    if (local != 0 && is_game_visible(*local) &&
+        local->infos.owner_id == copy->infos.owner_id &&
+        local->infos.incarnation == copy->infos.incarnation) {
+        copy->private_lobby_attributes = local->private_lobby_attributes;
+        copy->private_member_attributes = local->private_member_attributes;
+        copy->local_user = local->local_user;
+    }
+    *out = reinterpret_cast<EOS_HLobbyDetails>(details_.add(std::move(copy)));
+    return EOS_EResult::EOS_Success;
+}
+
+void sdk_lobby::search_release(void* handle) {
+    searches_.release(handle);
+}
+
+bool sdk_lobby::on_lobby_search(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    lobby_search query;
+    if (!deserialize(reader, query) || !reader.at_end() || !valid_wire_search(query)) {
+        return true;
+    }
+    lobby_search_response answer;
+    answer.search_id = query.search_id;
+    answer.lobbies = hosted_search_results(query, search_steps_);
+    // The router refuses a frame that is too large, and the searcher would get no row at all.
+    std::size_t answer_bytes = 0;
+    for (std::size_t i = 0; i < answer.lobbies.size(); ++i) {
+        byte_writer row;
+        serialize(row, answer.lobbies[i]);
+        answer_bytes += row.data().size();
+        if (answer_bytes > max_search_answer_bytes) {
+            answer.lobbies.resize(i);
+            break;
+        }
+    }
+    global_tracer().record_search("lobby_request", message.source_id,
+                                  answer.lobbies.size());
+    byte_writer writer;
+    serialize(writer, answer);
+    send_to(message.source_id, message_type::lobby_search_response, writer);
+    return true;
+}
+
+bool sdk_lobby::on_lobby_search_response(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    lobby_search_response answer;
+    if (!deserialize(reader, answer) || !reader.at_end()) {
+        return true;
+    }
+    std::map<frame_result*, void*>::iterator it = pending_finds_.begin();
+    for (; it != pending_finds_.end(); ++it) {
+        search_object* object = searches_.find(it->second);
+        if (object == 0 || !object->searching ||
+            object->active_query.search_id != answer.search_id) {
+            continue;
+        }
+        const auto peer = object->awaiting.find(message.source_id);
+        if (peer == object->awaiting.end()) {
+            global_tracer().record_search("lobby_unexpected_response", message.source_id,
+                                          answer.lobbies.size(), true);
+            continue;
+        }
+        // Its host tested these rows with no more steps than this.
+        u64 search_steps = search_steps_per_tick;
+        bool valid = true;
+        for (std::size_t l = 0; l < answer.lobbies.size(); ++l) {
+            if (!validate_network_lobby(answer.lobbies[l], true) ||
+                answer.lobbies[l].owner_id != message.source_id ||
+                (object->active_query.target_user_id.empty() &&
+                 !lobby_matches(answer.lobbies[l], object->active_query, search_steps))) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            global_tracer().record_search("lobby_malformed_response", message.source_id,
+                                          answer.lobbies.size(), true);
+            continue;
+        }
+        global_tracer().record_search("lobby_response", message.source_id,
+                                      answer.lobbies.size());
+        object->awaiting.erase(peer);
+        // In order of arrival unless a distance orders them; CopySearchResultByIndex counts this way.
+        const bool by_distance = prefers_distance(object->active_query.parameters);
+        std::map<std::string, std::size_t> positions;
+        for (lobby_infos& row : answer.lobbies) {
+            if (!by_distance && object->results.size() >= object->active_query.max_results) {
+                break;
+            }
+            const auto position = positions.emplace(row.lobby_id, object->results.size());
+            if (position.second) {
+                object->results.push_back(std::move(row));
+            } else {
+                lobby_infos& existing = object->results[position.first->second];
+                if (existing.revision < row.revision) {
+                    existing = std::move(row);
+                }
+            }
+        }
+        if (by_distance) {
+            keep_nearest(object->results, object->active_query.parameters,
+                         object->active_query.max_results);
+        }
+        break;
+    }
+    // For a companion's join only a lobby the responder hosts is a real target.
+    requests_.answer(answer.search_id, message.source_id, answer.lobbies,
+                     [&](const lobby_infos& infos, room_summary& room) {
+        if (infos.owner_id != message.source_id || !validate_network_lobby(infos, true) ||
+            !open_without_invite(infos, true)) {
+            return false;
+        }
+        room.room_id = infos.lobby_id;
+        room.owner_id = infos.owner_id;
+        room.bucket_id = infos.bucket_id;
+        room.permission_level = infos.permission_level;
+        room.players = infos.max_members - infos.available_slots;
+        room.max_players = infos.max_members;
+        return true;
+    });
+    return true;
+}
+
+} // namespace eosr

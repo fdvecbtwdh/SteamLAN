@@ -1,0 +1,81 @@
+---
+title: "The emulator that was studied"
+description: "Background: how an older EOS emulator works, as read from its library file. It does not describe this library."
+aliases:
+  - /developers/internals/architecture.html
+  - /developers/internals/client.html
+  - /developers/internals/auth.html
+---
+
+This library was written from a study of an older EOS emulator: a Windows DLL for about version 1.17.1 of the
+SDK, and the open source of its version of 2020. This page keeps what is useful from that study. **It does
+not describe this library**, whose own protocol is in
+[docs/protocol.md](https://github.com/anishgoyal1108/EOS-Reimagined/blob/main/docs/protocol.md). The two
+cannot talk to each other.
+
+The study also had one page for each interface, with the addresses of the functions in that DLL. They are in the
+repository's history:
+
+```sh
+git log --diff-filter=D --name-only -- wiki/developers/internals
+```
+
+## How it runs
+
+- A handle is the address of the object. This library uses numbers that are never used again.
+- An asynchronous call makes a result with the callback's data and puts it into a queue. The tick first runs
+  every interface's frame function, then hands out the received messages, then fires the results that are ready.
+- Notifications fire where the event happens, not from the queue.
+- One lock for the whole process guards nearly every function.
+- `EOS_Initialize` and `EOS_Platform_Create` read the options by their `ApiVersion`, from the newest layout
+  down to the oldest.
+- For an old `ApiVersion` it patches its own exports of `EOS_Auth_CopyUserAuthToken` and
+  `EOS_Auth_AddNotifyLoginStatusChanged` to a form with one argument less.
+- Its settings are in `eos_reimagined.json` beside the game's program. This library does not read that file.
+
+## Its network
+
+- IPv4. UDP on the first free port from 55789 to 55798, and TCP on a random port from 30000 to 60000.
+- Every 2 seconds it broadcasts its TCP port to every port of the range. Whoever hears an unknown player
+  connects by TCP, so that all are connected with all.
+- TCP carries state, with a length of 4 bytes, most significant first, before each message. UDP carries P2P
+  data, one message in each datagram.
+- The messages are protobuf. A player is named by the product user id that the message claims. There is no
+  encryption and no proof.
+- In the version of 2020 one envelope, `Network_Message_pb`, holds the source, the destination, the game, a
+  time and one of these: advertise (field 5), presence (7), userinfo (8), session (9), p2p (10), connect (11),
+  sessions search (12), lobby (13), lobbies search (14).
+- The newer version has one envelope for each interface, with the product ids of both ends:
+
+| Envelope | Messages and fields |
+|---|---|
+| `EpicEmu_pb` | Info request and response: emulator, appid, country, language, username |
+| `EpicAuth_pb` | Request, response, infos: id, name |
+| `EpicConnect_pb` | Request, response, infos: id; mapping infos: id, name |
+| `EpicPresence_pb` | Info request; info: product id, version, platform, rich text, records, product name, integrated platform |
+| `EpicP2P_pb` | Connect request and response, data, acknowledge, close, each with the socket name |
+| `EpicSessions_pb` | Infos and their request, destroy, join request and response, invite, register, unregister. Infos: session id, bucket id, host address, owner user id, owner server id |
+| `EpicSessionsSearch_pb` | Search: app id, session id, target id; response |
+| `EpicLobby_pb` | Update, member update, join request and response, invite, destroy, member join, leave and promote. Infos: lobby id, owner id, bucket id, voice room name |
+| `EpicLobbySearch_pb` | Search and response |
+| `EpicCustomInvites_pb` | Invite: id, payload |
+| `EpicOverlay_pb` | Not read |
+
+## Its interfaces
+
+| Interface | What it does |
+|---|---|
+| Auth | Reads Steam and GOG tickets to get an account id. One user at a time. |
+| Connect | Holds the list of players and tells the other interfaces who came and went. |
+| Friends | Every player met is a friend, also after leaving. No messages of its own. |
+| UserInfo | Names come with the emulator info and with presence. |
+| Presence | Sent to all players when it changes, and on request. |
+| Sessions, Lobby | A search is a question to every player, and the host answers. A join waits about 5 seconds. |
+| P2P | Connect, accept and close over TCP, data and acknowledgements over UDP. |
+| Ecom | Reports everything as owned when `unlock_dlcs` is set. |
+| Achievements, Stats, PlayerDataStorage, TitleStorage | Files on the local machine. Stats feed achievements. |
+| Leaderboards | Local, for the most part empty |
+| CustomInvites | Sends an invitation's text to another player. |
+| RTC | Keeps rooms and their members. Carries no sound. |
+| AntiCheat, Sanctions, Reports, Mods, KWS, ProgressionSnapshot, Metrics | Answers without a function behind them |
+| UI | Draws an overlay in the game's window when `enable_overlay` is set. |

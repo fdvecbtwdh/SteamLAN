@@ -2,12 +2,12 @@
 
 把 Steam 联机游戏的「大厅 + 联机服务」改造成**局域网 / 虚拟局域网（Radmin VPN、ZeroTier 等）**联机，做成覆盖安装式的 DLL 外挂（不碰游戏本体），面向 **Steam 家庭库（各人离线模式启动）** 场景：不能同时上线用 Steam 联机服务时，大家靠它互相看见房间、直连开打。
 
-目前主目标：**Defilade**（AppID 5246700）。二期：**Big Walk**（AppID 1478500，联机走 EOS，另做）。
+目前支持：**Defilade**（AppID 5246700）和 **Big Walk**（AppID 1478500，联机走 EOS 的那位）。
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
 | **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化，SteamLAN 管理器 v1.1 安装 |
-| **Big Walk** | 1478500 | Unity IL2CPP（`GameAssembly.dll` + `UnityPlayer.dll`） | 二期（EOS，计划接进管理器 presets） |
+| **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
 ## 下载 · SteamLAN 管理器（Windows，v1.1）
 
@@ -25,6 +25,7 @@
    - `完整汉化 + 字体加粗（Defilade_zh v0.5.2）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）。
 4. 卸载：组件卡片右侧「卸载」（只卸那一个），或「全部卸载」（点两次确认）；lan 会还原原版 `steam_api64.dll`。游戏目录里也会放一份独立的 `SteamLAN_卸载.cmd`。
 5. **玩的时候**：每个人把 Steam 切成**离线模式**后启动游戏 → 多人游戏 → 创建房间 / 在公开房间列表里看到彼此 → 加入 → 开战。**所有人要在同一个局域网里**（异地的用 Radmin VPN / ZeroTier 组虚拟局域网；Windows 防火墙要放行游戏）。
+   - **Big Walk**：管理器里选中 `Big Walk`，装 `EOS 局域网联机补丁` + `Steam 离线身份补丁` 两个组件；主机「建立主机」拿到 **6 位房间代码**，其他人「加入游戏 → 通过代码加入」输代码 + 主机存档密码。详见 [`docs/bigwalk-eos.md`](docs/bigwalk-eos.md)。
 
 > 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）。
 > v1.0 的「懒人包」（单文件 `.cmd`，内嵌 payload 的旧方案）仍在 Releases 里保留，已被管理器取代（记录见 `docs/installer.md`）。
@@ -37,6 +38,7 @@
 - [Defilade 真实 Steam 调用序列（trace）](docs/defilade-api-trace.md)
 - [gbe_fork 实测与崩溃修复](docs/gbe-fork-fix.md)
 - [SteamLAN 管理器 v1.1（薄客户端）：presets schema、组件 manifest、如何加新游戏、验证记录](docs/manager.md) · [使用说明](manager/README.md)
+- [Big Walk 局域网联机（EOS → LAN）：取证、EOS-Reimagined 分叉、安装与验证记录](docs/bigwalk-eos.md)
 - [v1.0 旧版安装器记录（已取代）](docs/installer.md)
 
 ## 目录
@@ -47,8 +49,10 @@ presets/         GitHub 拉取的兼容列表（index.json + <id>.json；加新�
 manager/         管理器源码（ManagerGui.cs / app.manifest / build_manager.py / build_components.py / README.md 使用说明）
 installer/       v1.0 旧版安装器脚本（install.ps1 / uninstall.ps1 / stub.cmd 等；uninstall.ps1 仍随 lan 组件分发）
 src/proxy/       steam_api64 代理源码（trace + hook + 修复；build.cmd = MSVC）
+third_party/eos-reimagined/  EOS-Reimagined 分叉源码（Big Walk 用，GPL-3.0；FORK-NOTES.md 记改动）
+bigwalk/         Big Walk 组件打包脚本（build_components.py）、steam_settings 资产、分叉 patch
 games/defilade/  Defilade 专用笔记
-games/bigwalk/   Big Walk（二期）
+games/bigwalk/   Big Walk 笔记
 dist/            构建产物（.gitignore；脚本生成）
 ```
 
@@ -61,7 +65,7 @@ Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNe
 
 - 只替换/新增游戏目录里的 DLL；不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，卸载可还原。
 - 仅限已购买/家庭库共享的自用游戏、好友间联机使用；不用于绕过 DRM 或商业分发。
-- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）与 [Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）。
+- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）、[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）与 [EOS-Reimagined](https://github.com/anishgoyal1108/EOS-Reimagined)（**GPL-3.0**，Big Walk 用的分叉源码在本仓库 `third_party/eos-reimagined/`）。
 
 ## 许可（License）
 

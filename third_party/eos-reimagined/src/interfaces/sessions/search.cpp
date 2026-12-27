@@ -1,0 +1,464 @@
+#include "interfaces/sessions.h"
+
+#include <memory>
+#include <utility>
+
+#include "common/ids.h"
+#include "core/callback_manager.h"
+#include "core/runtime.h"
+#include "core/settings.h"
+#include "core/tracer.h"
+#include "interfaces/attribute_compare.h"
+#include "interfaces/sessions/shared.h"
+#include "net/message_router.h"
+#include "net/wire.h"
+
+namespace eosr {
+
+namespace {
+
+// These keys ask about the session itself and are no attributes of it.
+const char* const key_bucket = EOS_SESSIONS_SEARCH_BUCKET_ID;
+const char* const key_empty_only = EOS_SESSIONS_SEARCH_EMPTY_SERVERS_ONLY;
+const char* const key_nonempty_only = EOS_SESSIONS_SEARCH_NONEMPTY_SERVERS_ONLY;
+const char* const key_min_slots = EOS_SESSIONS_SEARCH_MINSLOTSAVAILABLE;
+
+// A game that sends a number we do not know gets sessions rather than silence.
+const bool unknown_op_matches = true;
+
+} // namespace
+
+EOS_EResult sdk_sessions::create_session_search(
+    const EOS_Sessions_CreateSessionSearchOptions* options, EOS_HSessionSearch* out) {
+    if (out == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    *out = 0;
+    if (options == 0 ||
+        !version_ok(options->ApiVersion, EOS_SESSIONS_CREATESESSIONSEARCH_API_LATEST) ||
+        options->MaxSearchResults == 0 ||
+        options->MaxSearchResults > EOS_SESSIONS_MAX_SEARCH_RESULTS) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::unique_ptr<search_object> object(new search_object());
+    object->max_results = options->MaxSearchResults;
+    object->searching = false;
+    *out = reinterpret_cast<EOS_HSessionSearch>(searches_.add(std::move(object)));
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_sessions::search_set_session_id(void* handle,
+                                                const EOS_SessionSearch_SetSessionIdOptions* options) {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_SETSESSIONID_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0 || options->SessionId == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->query.session_id = options->SessionId;
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_sessions::search_set_target_user(
+    void* handle, const EOS_SessionSearch_SetTargetUserIdOptions* options) {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_SETTARGETUSERID_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0 ||
+        !id_registry::instance().owns_product_user_id(options->TargetUserId)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->query.target_user_id = options->TargetUserId->id_str;
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_sessions::search_set_parameter(void* handle,
+                                               const EOS_SessionSearch_SetParameterOptions* options) {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_SETPARAMETER_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    search_parameter parameter;
+    if (!read_attribute(options->Parameter, parameter.attribute)) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    parameter.comparison_op = static_cast<i32>(options->ComparisonOp);
+
+    // All comparisons of a key must hold; the same operator replaces, another one adds.
+    for (std::size_t i = 0; i < object->query.parameters.size(); i++) {
+        if (object->query.parameters[i].attribute.key == parameter.attribute.key &&
+            object->query.parameters[i].comparison_op == parameter.comparison_op) {
+            object->query.parameters[i] = parameter;
+            warn_of_refused_pattern(parameter);
+            return EOS_EResult::EOS_Success;
+        }
+    }
+    object->query.parameters.push_back(parameter);
+    warn_of_refused_pattern(parameter);
+    return EOS_EResult::EOS_Success;
+}
+
+EOS_EResult sdk_sessions::search_remove_parameter(
+    void* handle, const EOS_SessionSearch_RemoveParameterOptions* options) {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_REMOVEPARAMETER_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0 || options->Key == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    // Never by [], which would add a key that no session matches.
+    for (std::size_t i = 0; i < object->query.parameters.size(); i++) {
+        if (object->query.parameters[i].attribute.key == options->Key &&
+            object->query.parameters[i].comparison_op == static_cast<i32>(options->ComparisonOp)) {
+            object->query.parameters.erase(object->query.parameters.begin() + i);
+            return EOS_EResult::EOS_Success;
+        }
+    }
+    return EOS_EResult::EOS_NotFound;
+}
+
+EOS_EResult sdk_sessions::search_set_max_results(
+    void* handle, const EOS_SessionSearch_SetMaxResultsOptions* options) {
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_SETMAXSEARCHRESULTS_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0 || options->MaxSearchResults == 0 ||
+        options->MaxSearchResults > EOS_SESSIONS_MAX_SEARCH_RESULTS) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    object->max_results = options->MaxSearchResults;
+    return EOS_EResult::EOS_Success;
+}
+
+void sdk_sessions::search_find(void* handle, const EOS_SessionSearch_FindOptions* options,
+                               void* client_data, EOS_SessionSearch_OnFindCallback delegate) {
+    if (delegate == 0) {
+        return;
+    }
+    const auto complete = [&](EOS_EResult code) {
+        return deliver(cb_find, sizeof(EOS_SessionSearch_FindCallbackInfo),
+                       reinterpret_cast<completion_delegate>(delegate), client_data, code);
+    };
+    search_object* object = searches_.find(handle);
+    const bool has_local_user =
+        options != 0 && options->ApiVersion >= sessionsearch_find_with_local_user;
+    if (
+        object == 0 || options == 0 ||
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_FIND_API_LATEST) ||
+        // A version 1 struct has only ApiVersion, so there is no local user to read.
+        (has_local_user && !is_local_user(options->LocalUserId))
+    ) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    // A search has to ask something, and it cannot ask two contradictory things at once.
+    const bool by_id = !object->query.session_id.empty();
+    const bool by_user = !object->query.target_user_id.empty();
+    if ((!by_id && !by_user && object->query.parameters.empty()) || (by_id && by_user)) {
+        complete(EOS_EResult::EOS_InvalidParameters);
+        return;
+    }
+    if (object->searching) {
+        complete(EOS_EResult::EOS_AlreadyPending);
+        return;
+    }
+
+    // Built aside, so a refused callback leaves the last results as they are.
+    session_search query = object->query;
+    query.search_id = std::to_string(next_search_id_);
+    query.max_results = object->max_results;
+    std::vector<session_infos> results;
+
+    // A session we only joined is its host's to show.
+    const bool by_distance = prefers_distance(query.parameters);
+    u64 search_steps = search_steps_per_tick;
+    std::map<std::string, session>::const_iterator local = sessions_.begin();
+    for (; local != sessions_.end(); ++local) {
+        if (!by_distance && results.size() >= object->max_results) {
+            break;
+        }
+        if (local->second.local_state == session::hosting &&
+            session_matches(local->second.infos, query, search_steps)) {
+            results.push_back(local->second.infos);
+        }
+    }
+    if (by_distance) {
+        keep_nearest(results, query.parameters, object->max_results);
+    }
+
+    // Every peer answers, even with nothing, so the search need not wait for its deadline.
+    byte_writer writer;
+    serialize(writer, query);
+    const std::vector<std::string> peers = network_.peer_ids();
+    std::set<std::string> awaiting;
+    for (std::size_t i = 0; i < peers.size(); i++) {
+        if (by_user && peers[i] != query.target_user_id) {
+            continue; // only that player can answer a search aimed at them
+        }
+        awaiting.insert(peers[i]);
+    }
+
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_SessionSearch_FindCallbackInfo* info = static_cast<EOS_SessionSearch_FindCallbackInfo*>(
+        result->create_callback(cb_find, sizeof(EOS_SessionSearch_FindCallbackInfo),
+                                reinterpret_cast<completion_delegate>(delegate)));
+    // A search that finds nothing still succeeded; it just found nothing.
+    info->ResultCode = EOS_EResult::EOS_Success;
+    info->ClientData = client_data;
+    frame_result* raw = result.get();
+    pending_finds_[raw] = handle;
+    if (!callbacks_.add_callback(this, std::move(result)) ||
+        pending_finds_.find(raw) == pending_finds_.end()) {
+        return;
+    }
+
+    ++next_search_id_;
+    object->query = query;
+    object->results.swap(results);
+    object->awaiting.swap(awaiting);
+    object->searching = true;
+    object->deadline = std::chrono::steady_clock::now() + search_timeout;
+    for (std::size_t i = 0; i < peers.size(); ++i) {
+        if (object->awaiting.count(peers[i]) != 0) {
+            send_to(peers[i], message_type::session_search, writer);
+        }
+    }
+    global_tracer().record_search("sessions_started", std::string(), object->awaiting.size());
+}
+
+u32 sdk_sessions::search_result_count(void* handle) const {
+    const search_object* object = searches_.find(handle);
+    if (object == 0 || object->searching) {
+        return 0; // nothing to read until the search has settled
+    }
+    return static_cast<u32>(object->results.size());
+}
+
+EOS_EResult sdk_sessions::search_copy_result(
+    void* handle, const EOS_SessionSearch_CopySearchResultByIndexOptions* options,
+    EOS_HSessionDetails* out) {
+    if (out == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    *out = 0;
+    if (options != 0 &&
+        !version_ok(options->ApiVersion, EOS_SESSIONSEARCH_COPYSEARCHRESULTBYINDEX_API_LATEST)) {
+        return EOS_EResult::EOS_IncompatibleVersion;
+    }
+    search_object* object = searches_.find(handle);
+    if (object == 0 || options == 0) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    // The header has only InvalidParameters for this call.
+    if (object->searching || options->SessionIndex >= object->results.size()) {
+        return EOS_EResult::EOS_InvalidParameters;
+    }
+    std::unique_ptr<details_object> copy(new details_object());
+    copy->infos = object->results[options->SessionIndex];
+    *out = reinterpret_cast<EOS_HSessionDetails>(details_.add(std::move(copy)));
+    return EOS_EResult::EOS_Success;
+}
+
+void sdk_sessions::search_release(void* handle) {
+    // The link to a running result stays; the next tick finds no handle and ends it without the delegate.
+    searches_.release(handle);
+}
+
+// Does this session answer that question?
+bool sdk_sessions::session_matches(const session_infos& infos, const session_search& query,
+                                   u64& search_steps) const {
+    if (!values_fit(infos)) {
+        return false;
+    }
+    // A session nobody may find is not found.
+    if (infos.permission_level == static_cast<i32>(EOS_EOnlineSessionPermissionLevel::EOS_OSPF_InviteOnly)) {
+        return false;
+    }
+    // A match already running that the host closed is not joinable, so it is not offered.
+    if (infos.state == static_cast<i32>(EOS_EOnlineSessionState::EOS_OSS_InProgress) &&
+        !infos.allow_join_in_progress) {
+        return false;
+    }
+    if (!query.session_id.empty() && infos.session_id != query.session_id) {
+        return false;
+    }
+    if (!query.target_user_id.empty() && !contains(infos.registered_players, query.target_user_id)) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i < query.parameters.size(); i++) {
+        const search_parameter& parameter = query.parameters[i];
+        const std::string& key = parameter.attribute.key;
+        const i32 op = parameter.comparison_op;
+
+        // The well-known keys ask about the session itself rather than about an attribute of it.
+        if (key == key_bucket) {
+            if (parameter.attribute.value_type != attribute_string ||
+                !compare_ordered<std::string>(infos.bucket_id, parameter.attribute.as_string, op,
+                                              unknown_op_matches, search_steps)) {
+                return false;
+            }
+            continue;
+        }
+        if (key == key_empty_only) {
+            if (infos.registered_players.size() > 1) {
+                return false; // the host alone still counts as empty
+            }
+            continue;
+        }
+        if (key == key_nonempty_only) {
+            if (infos.registered_players.size() <= 1) {
+                return false;
+            }
+            continue;
+        }
+        if (key == key_min_slots) {
+            if (!compare_ordered<i64>(static_cast<i64>(open_slots_of(infos)),
+                                      parameter.attribute.as_int64,
+                                      minimum_op(op),
+                                      unknown_op_matches, search_steps)) {
+                return false;
+            }
+            continue;
+        }
+
+        bool matched = false;
+        for (std::size_t a = 0; a < infos.attributes.size(); a++) {
+            if (infos.attributes[a].key != key) {
+                continue;
+            }
+            if (!compare_attribute(infos.attributes[a], parameter.attribute, op,
+                                   unknown_op_matches, search_steps)) {
+                return false;
+            }
+            matched = true;
+            break;
+        }
+        if (!matched) {
+            return false; // the session does not carry the key at all
+        }
+    }
+    return true;
+}
+
+bool sdk_sessions::on_session_search(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    session_search query;
+    if (!deserialize(reader, query) || !reader.at_end()) {
+        return true;
+    }
+    session_search_response answer;
+    answer.search_id = query.search_id;
+
+    // Another game gets an empty answer, so its search can end. Sessions we only joined are not ours to show.
+    if (message.game_id == settings_.product_id()) {
+        std::vector<session_infos> found;
+        std::map<std::string, session>::const_iterator it = sessions_.begin();
+        for (; it != sessions_.end(); ++it) {
+            if (it->second.local_state != session::hosting) {
+                continue;
+            }
+            const session_infos row = advertised(it->second.infos);
+            if (session_matches(row, query, search_steps_)) {
+                found.push_back(row);
+            }
+        }
+        if (prefers_distance(query.parameters)) {
+            keep_nearest(found, query.parameters, found.size());
+        }
+        std::size_t answer_bytes = 0;
+        for (const session_infos& infos : found) {
+            byte_writer row;
+            serialize(row, infos);
+            if (answer_bytes + row.data().size() > max_search_answer_bytes) {
+                continue;
+            }
+            answer_bytes += row.data().size();
+            answer.sessions.push_back(infos);
+            if (answer.sessions.size() == query.max_results) {
+                break;
+            }
+        }
+    }
+    global_tracer().record_search("sessions_request", message.source_id,
+                                  answer.sessions.size());
+    byte_writer writer;
+    serialize(writer, answer);
+    send_to(message.source_id, message_type::session_search_response, writer);
+    return true;
+}
+
+bool sdk_sessions::on_session_search_response(const net_envelope& message) {
+    byte_reader reader(message.payload.data(), message.payload.size());
+    // Not our game's answer, so not ours to read.
+    if (message.game_id != settings_.product_id()) {
+        return true;
+    }
+    session_search_response answer;
+    if (!deserialize(reader, answer) || !reader.at_end()) {
+        return true;
+    }
+    std::map<frame_result*, void*>::iterator it = pending_finds_.begin();
+    for (; it != pending_finds_.end(); ++it) {
+        search_object* object = searches_.find(it->second);
+        if (object == 0 || !object->searching || object->query.search_id != answer.search_id) {
+            continue;
+        }
+        // Only a peer that we asked, and only once.
+        if (object->awaiting.find(message.source_id) == object->awaiting.end()) {
+            global_tracer().record_search("sessions_unexpected_response", message.source_id,
+                                          answer.sessions.size(), true);
+            continue;
+        }
+        global_tracer().record_search("sessions_response", message.source_id,
+                                      answer.sessions.size());
+        object->awaiting.erase(message.source_id);
+        const bool by_distance = prefers_distance(object->query.parameters);
+        // Its host tested these rows with no more steps than this.
+        u64 search_steps = search_steps_per_tick;
+        for (std::size_t s = 0; s < answer.sessions.size(); s++) {
+            if (!by_distance && object->results.size() >= object->max_results) {
+                break;
+            }
+            // Tested again here, because the peer may not have filtered.
+            if (answer.sessions[s].owner_id == message.source_id &&
+                session_matches(answer.sessions[s], object->query, search_steps)) {
+                object->results.push_back(answer.sessions[s]);
+            }
+        }
+        if (by_distance) {
+            keep_nearest(object->results, object->query.parameters, object->max_results);
+        }
+    }
+    u64 no_steps = 0;
+    requests_.answer(answer.search_id, message.source_id, answer.sessions,
+                     [&](const session_infos& infos, room_summary& room) {
+        if (infos.owner_id != message.source_id || infos.session_id.empty() ||
+            infos.session_id.size() > EOS_SESSIONMODIFICATION_MAX_SESSIONIDOVERRIDE_LENGTH ||
+            !session_matches(infos, session_search(), no_steps)) {
+            return false;
+        }
+        room.room_id = infos.session_id;
+        room.owner_id = infos.owner_id;
+        room.bucket_id = infos.bucket_id;
+        room.permission_level = infos.permission_level;
+        room.players = static_cast<u32>(infos.registered_players.size());
+        room.max_players = infos.max_players;
+        return true;
+    });
+    return true;
+}
+
+} // namespace eosr

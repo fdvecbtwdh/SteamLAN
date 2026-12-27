@@ -1,0 +1,70 @@
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "EOS Reimagined"
+  description: "A drop-in replacement for the Epic Online Services SDK library that connects copies of a game over the local network."
+  site-url: https://anishgoyal1108.github.io/EOS-Reimagined/
+  repo-url: https://github.com/anishgoyal1108/EOS-Reimagined
+  repo-subdir: wiki
+  repo-branch: main
+  repo-actions: [edit, issue]
+  favicon: assets/logo.svg
+  image: assets/logo.svg
+  open-graph: true
+
+  navbar:
+    logo: assets/logo.svg
+    logo-alt: "EOS Reimagined logo"
+    title: "EOS Reimagined"
+    right:
+      - icon: github
+        href: https://github.com/anishgoyal1108/EOS-Reimagined
+        aria-label: "GitHub repository"
+
+  search:
+    location: navbar
+    type: overlay
+
+  sidebar:
+    style: docked
+    contents:
+      - text: "What it is"
+        href: index.qmd
+      - users/getting-started.qmd
+      - users/games.qmd
+      - users/configuration.qmd
+      - users/troubleshooting.qmd
+      - users/known-limits.qmd
+      - users/adding-a-game.qmd
+      - section: "For developers"
+        contents:
+          - text: "Source and tests"
+            href: developers/index.qmd
+          - developers/internals/interfaces.qmd
+          - developers/internals/alpha-tracing.qmd
+          - developers/internals/companion-client.qmd
+          - developers/internals/manager.qmd
+          - developers/internals/adr/0001-authenticated-mesh-identity.qmd
+          - developers/internals/adr/0002-bootstrap-descriptor.qmd
+          - developers/internals/adr/0003-managed-session.qmd
+          - developers/internals/protocol.qmd
+
+  page-footer:
+    left: |
+      Free software under the [GPL-3.0](https://github.com/anishgoyal1108/EOS-Reimagined/blob/main/LICENSE).
+    right: |
+      Not affiliated with or endorsed by Epic Games.
+
+format:
+  html:
+    respect-user-color-scheme: true
+    theme:
+      light: [cosmo, styles/theme.scss]
+      dark: [darkly, styles/theme.scss, styles/theme-dark.scss]
+    toc: true
+    toc-depth: 3
+    code-overflow: scroll
+    link-external-newwindow: true
+    lang: en

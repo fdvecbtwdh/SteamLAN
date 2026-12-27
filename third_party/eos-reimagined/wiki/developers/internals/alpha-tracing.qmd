@@ -1,0 +1,90 @@
+---
+title: "Run files and trace format"
+description: "The folder of a run, who writes which file, and the records of trace.jsonl."
+---
+
+How to turn the trace on is in [Troubleshooting](../../users/troubleshooting.qmd#trace), and its keys are in
+[Configuration](../../users/configuration.qmd#trace-and-log).
+
+## The run's folder
+
+The library makes `<trace_dir>/run-<UTC time>-<process id>-<suffix>` in `EOS_Initialize`. If `EOSR_RUN_DIR` is
+set, it uses that folder, which must exist; otherwise the trace stays off. It never writes into a run that is
+there already. With the level `off` it writes nothing at all.
+
+| File | Written by | What it holds |
+|---|---|---|
+| `runtime.json` | the library, once | build, compiler, system and Wine version, run id, settings in use |
+| `trace.jsonl`, `trace.N.jsonl` | the library | the records; 1 is the newest of the older files |
+| `launch.json` | `alpha_runner.py`, once | hashes of our file and the original, exit code, whether the original was put back |
+| `inspection.json` | `inspect_game.py`, once | the EOS functions that the game names |
+| `stdout.log` | `alpha_runner.py` | the game's output |
+
+In `runtime.json`, `config.sources` says for each setting whether it came from the `environment`, the `file` or
+the `default`. An unknown value is `null` and never left out. Addresses of `peer_seeds` are not written, only
+their number.
+
+## Records
+
+Each line is one JSON object with these fields:
+
+| Field | Meaning |
+|---|---|
+| `v` | version of the format, 1 |
+| `seq` | number of the record in this process, from 0 |
+| `t` | time in nanoseconds from an arbitrary start |
+| `pid` | process id |
+| `inst` | `instance_label`, or `null` |
+| `tid` | thread, `t#0`, `t#1` and so on |
+| `kind` | one of the six below |
+
+| `kind` | Fields |
+|---|---|
+| `meta` | `run_start`, `rotate` (with `dropped_files` and `dropped_bytes`), `rotate_delayed` and `stopped` (with `reason`), `lines_dropped` (with `dropped_lines` and `dropped_bytes`), `profile` (own `peer_fp`), `config` (a setting that was not taken: field, source, reason, action), `callback_abandoned` (a callback of the game that never returned; `source` names it), `shutdown` |
+| `call` | `fn`, `api` (the `ApiVersion`), `corr` for an asynchronous call, `args` |
+| `return` | `fn`, `corr`, and one of `result` (`code`, `name`), `value` (`type`, `v`) or `void`; `out` for values written through pointers |
+| `callback` | `fn`, `corr`, `result`, `payload` |
+| `notify` | `event`, `action` (`register`, `remove`, `fire`), `id` |
+| `net` | `event` (`listen`, `mesh_listen`, `discover`, `handshake`, `adopt`, `drop`, `search`, `p2p_open`, `p2p_close` and others), the player's label, sizes, `reason` |
+
+`corr` is the same in a call, its return and its callback, so they can be put together across ticks.
+
+| Level | Records |
+|---|---|
+| `errors` | returns and callbacks without success, `drop`, `config` |
+| `lifecycle` | also `meta`, asynchronous calls and callbacks, `notify`, and the `net` events |
+| `full` | every call and return |
+
+## What is never in it
+
+No keys, tokens, message contents, raw ids, pointers or free text. A value is a number, a flag, a fixed word, a
+label or a fingerprint; there is no other kind. Handles and ids are labels such as `session#3` or `puid#7`,
+which mean something in one file only.
+
+To match players across two machines, `adopt`, `drop` and `profile` carry `peer_fp`. It is the first 8 bytes of
+SHA-256 over the text `eosr-trace-peer-v1` followed directly by the product user id (32 lowercase hex digits), as
+16 lowercase hex digits. For the id `00112233445566778899aabbccddeeff` it is `ebf65ed621ba531b`.
+
+`runtime.json` holds the display name, and `launch.json` a path. The folder that `alpha_runner.py` makes for
+sharing leaves both out, and of `stdout.log` it holds only the size and the hash.
+
+## Files and failures
+
+- A record is written whole or not at all. If the process was killed, the last line may be cut; skip it.
+- Records are flushed at each tick, after an error, at a new file and at the end.
+- When `trace.jsonl` would grow over `trace_max_bytes`, the files move up by one number, the oldest is deleted,
+  and the new file starts with a `rotate` record. The `rotate` record that is numbered N+1 can stand
+  before event N.
+- If a file cannot be renamed or removed, on Windows because another program has it open, `trace.jsonl` gets a
+  `rotate_delayed` record and grows past the limit. The move is tried again after each sixteenth of the limit.
+- All files together stay under `trace_max_bytes` times (`trace_max_rotated_files` + 1), or twice
+  `trace_max_bytes` if no old files are kept. If that is reached and no file can be moved or removed, `stopped` is
+  the last record.
+- If `trace.jsonl` cannot be opened, on Windows because another program has it open and does not share writing,
+  the records wait in memory and are written at the first tick at which it can. At most 4 MiB wait, or
+  `trace_max_bytes` if that is less. After that new records are left out; `lines_dropped` stands where they are
+  missing and counts them. If the file is still held at the end, the waiting records are lost, and the game's log
+  says how many. So close a viewer that locks the file before you leave the game.
+- If a write into the open file fails, for example on a full disk, the trace turns itself off, says so once
+  in the game's log, and the game goes on.
+- A process has one run. A second `EOS_Initialize` does not start another.

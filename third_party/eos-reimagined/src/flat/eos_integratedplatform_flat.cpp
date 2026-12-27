@@ -1,0 +1,127 @@
+// The container is made before any platform exists, so its functions go to a store of the process.
+#include "eos_integratedplatform.h"
+
+#include "common/eos_names.h"
+#include "core/platform.h"
+#include "core/runtime.h"
+#include "core/tracer.h"
+#include "flat/shared.h"
+#include "interfaces/integratedplatform.h"
+
+namespace {
+
+eosr::sdk_integrated_platform* resolve_integrated(eosr::sdk_platform* platform) {
+    return (platform != 0 && platform->is_created())
+        ? &platform->integrated_platform() : 0;
+}
+
+typedef eosr::interface_lease<eosr::sdk_integrated_platform> locked_integrated;
+
+locked_integrated checked_integrated(EOS_HIntegratedPlatform handle) {
+    return locked_integrated(handle, eosr::if_integratedplatform, resolve_integrated);
+}
+
+} // namespace
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_IntegratedPlatform_CreateIntegratedPlatformOptionsContainer(
+    const EOS_IntegratedPlatform_CreateIntegratedPlatformOptionsContainerOptions* Options,
+    EOS_HIntegratedPlatformOptionsContainer* OutIntegratedPlatformOptionsContainerHandle) {
+    eosr::tracer& trace = eosr::global_tracer();
+    eosr::sync_call eosr_trace(
+        "EOS_IntegratedPlatform_CreateIntegratedPlatformOptionsContainer", Options);
+    const EOS_EResult result = eosr::create_integrated_platform_container(
+        Options, OutIntegratedPlatformOptionsContainerHandle);
+    eosr::trace_return value =
+        eosr::return_result(static_cast<i32>(result), eosr::result_name(result));
+    if (result == EOS_EResult::EOS_Success &&
+        OutIntegratedPlatformOptionsContainerHandle != 0 &&
+        *OutIntegratedPlatformOptionsContainerHandle != 0) {
+        value.out.push_back(eosr::make_field(
+            eosr::field_id::handle,
+            eosr::tv_label(trace.label_pointer(
+                eosr::label_kind::handle, *OutIntegratedPlatformOptionsContainerHandle))));
+    }
+    eosr_trace.returns(value);
+    return result;
+}
+
+EOS_DECLARE_FUNC(void) EOS_IntegratedPlatformOptionsContainer_Release(
+    EOS_HIntegratedPlatformOptionsContainer IntegratedPlatformOptionsContainerHandle) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatformOptionsContainer_Release");
+    eosr::release_integrated_platform_container(IntegratedPlatformOptionsContainerHandle);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_IntegratedPlatformOptionsContainer_Add(
+    EOS_HIntegratedPlatformOptionsContainer Handle,
+    const EOS_IntegratedPlatformOptionsContainer_AddOptions* InOptions) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatformOptionsContainer_Add", InOptions);
+    return eosr::traced_result(eosr_trace, eosr::add_container_entry(Handle, InOptions));
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_IntegratedPlatform_SetUserLoginStatus(
+    EOS_HIntegratedPlatform Handle,
+    const EOS_IntegratedPlatform_SetUserLoginStatusOptions* Options) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_SetUserLoginStatus", Options);
+    locked_integrated integrated = checked_integrated(Handle);
+    const EOS_EResult result =
+        (integrated != 0) ? integrated->set_user_login_status(Options)
+                          : EOS_EResult::EOS_InvalidParameters;
+    return eosr::traced_result(eosr_trace, result);
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_IntegratedPlatform_FinalizeDeferredUserLogout(
+    EOS_HIntegratedPlatform Handle,
+    const EOS_IntegratedPlatform_FinalizeDeferredUserLogoutOptions* Options) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_FinalizeDeferredUserLogout", Options);
+    locked_integrated integrated = checked_integrated(Handle);
+    const EOS_EResult result =
+        (integrated != 0) ? integrated->finalize_deferred_user_logout(Options)
+                          : EOS_EResult::EOS_InvalidParameters;
+    return eosr::traced_result(eosr_trace, result);
+}
+
+EOS_DECLARE_FUNC(EOS_NotificationId) EOS_IntegratedPlatform_AddNotifyUserLoginStatusChanged(
+    EOS_HIntegratedPlatform Handle,
+    const EOS_IntegratedPlatform_AddNotifyUserLoginStatusChangedOptions* Options, void* ClientData,
+    const EOS_IntegratedPlatform_OnUserLoginStatusChangedCallback CallbackFunction) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_AddNotifyUserLoginStatusChanged", Options);
+    locked_integrated integrated = checked_integrated(Handle);
+    const EOS_NotificationId result =
+        (integrated != 0)
+            ? integrated->add_notify_user_login_status_changed(
+                  Options, ClientData, CallbackFunction)
+            : EOS_INVALID_NOTIFICATIONID;
+    return eosr::traced_notification(eosr_trace, result);
+}
+
+EOS_DECLARE_FUNC(void) EOS_IntegratedPlatform_RemoveNotifyUserLoginStatusChanged(
+    EOS_HIntegratedPlatform Handle, EOS_NotificationId NotificationId) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_RemoveNotifyUserLoginStatusChanged");
+    locked_integrated integrated = checked_integrated(Handle);
+    if (integrated != 0) {
+        integrated->remove_notify_user_login_status_changed(NotificationId);
+    }
+}
+
+EOS_DECLARE_FUNC(EOS_EResult) EOS_IntegratedPlatform_SetUserPreLogoutCallback(
+    EOS_HIntegratedPlatform Handle,
+    const EOS_IntegratedPlatform_SetUserPreLogoutCallbackOptions* Options, void* ClientData,
+    EOS_IntegratedPlatform_OnUserPreLogoutCallback CallbackFunction) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_SetUserPreLogoutCallback", Options);
+    locked_integrated integrated = checked_integrated(Handle);
+    const EOS_EResult result =
+        (integrated != 0)
+            ? integrated->set_user_pre_logout_callback(Options, ClientData, CallbackFunction)
+            : EOS_EResult::EOS_InvalidParameters;
+    return eosr::traced_result(eosr_trace, result);
+}
+
+EOS_DECLARE_FUNC(void) EOS_IntegratedPlatform_ClearUserPreLogoutCallback(
+    EOS_HIntegratedPlatform Handle,
+    const EOS_IntegratedPlatform_ClearUserPreLogoutCallbackOptions* Options) {
+    eosr::sync_call eosr_trace("EOS_IntegratedPlatform_ClearUserPreLogoutCallback", Options);
+    locked_integrated integrated = checked_integrated(Handle);
+    if (integrated != 0) {
+        integrated->clear_user_pre_logout_callback(Options);
+    }
+}

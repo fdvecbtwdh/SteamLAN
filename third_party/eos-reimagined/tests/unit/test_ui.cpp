@@ -1,0 +1,344 @@
+#include "doctest.h"
+
+#include <string>
+
+#include "eos_ui_types.h"
+
+#include "common/ids.h"
+#include "core/callback_manager.h"
+#include "core/settings.h"
+#include "core/ui_event_store.h"
+#include "interfaces/ui.h"
+
+using namespace eosr;
+
+namespace {
+
+int g_show_count;
+EOS_EResult g_show_result;
+EOS_EpicAccountId g_show_user;
+int g_display_settings_count;
+void* g_display_settings_client_data;
+EOS_Bool g_display_settings_visible;
+EOS_Bool g_display_settings_exclusive;
+int g_memory_monitor_count;
+void* g_memory_monitor_client_data;
+const void* g_memory_monitor_report;
+int g_block_count;
+EOS_EResult g_block_result;
+EOS_EpicAccountId g_block_target;
+
+void reset_captures() {
+    g_show_count = 0;
+    g_show_result = EOS_EResult::EOS_UnexpectedError;
+    g_show_user = 0;
+    g_display_settings_count = 0;
+    g_block_count = 0;
+    g_block_result = EOS_EResult::EOS_UnexpectedError;
+    g_block_target = 0;
+    g_display_settings_client_data = 0;
+    g_display_settings_visible = EOS_TRUE;
+    g_display_settings_exclusive = EOS_TRUE;
+    g_memory_monitor_count = 0;
+    g_memory_monitor_client_data = 0;
+    g_memory_monitor_report = reinterpret_cast<const void*>(1);
+}
+
+void EOS_CALL on_show(const EOS_UI_ShowFriendsCallbackInfo* info) {
+    g_show_count++;
+    g_show_result = info->ResultCode;
+    g_show_user = info->LocalUserId;
+}
+void EOS_CALL on_block(const EOS_UI_OnShowBlockPlayerCallbackInfo* info) {
+    g_block_count++;
+    g_block_result = info->ResultCode;
+    g_block_target = info->TargetUserId;
+}
+
+void EOS_CALL on_display_settings(const EOS_UI_OnDisplaySettingsUpdatedCallbackInfo* info) {
+    g_display_settings_count++;
+    g_display_settings_client_data = info->ClientData;
+    g_display_settings_visible = info->bIsVisible;
+    g_display_settings_exclusive = info->bIsExclusiveInput;
+}
+void EOS_CALL on_memory_monitor(const EOS_UI_MemoryMonitorCallbackInfo* info) {
+    g_memory_monitor_count++;
+    g_memory_monitor_client_data = info->ClientData;
+    g_memory_monitor_report = info->SystemMemoryMonitorReport;
+}
+
+struct ui_fixture {
+    sdk_settings settings;
+    callback_manager callbacks;
+    ui_event_store events;
+    sdk_ui ui;
+
+    ui_fixture() : ui(settings, callbacks, events) {
+        ui.emu_init();
+        reset_captures();
+    }
+    ~ui_fixture() { ui.emu_deinit(); }
+
+    EOS_EpicAccountId me() {
+        return id_registry::instance().get_epic_account_id(settings.epic_account_id());
+    }
+};
+
+const i32 shift_f3 = static_cast<i32>(EOS_UI_EKeyCombination::EOS_UIK_Shift) |
+                     static_cast<i32>(EOS_UI_EKeyCombination::EOS_UIK_F3);
+
+} // namespace
+
+TEST_CASE("showing the overlay is accepted and answered on the next tick") {
+    ui_fixture fx;
+    EOS_UI_ShowFriendsOptions options = {};
+    options.ApiVersion = EOS_UI_SHOWFRIENDS_API_LATEST;
+    options.LocalUserId = fx.me();
+
+    fx.ui.show_friends(&options, 0, on_show);
+    CHECK(g_show_count == 0); // never synchronously
+    fx.callbacks.tick();
+
+    REQUIRE(g_show_count == 1);
+    CHECK(g_show_result == EOS_EResult::EOS_Success);
+    CHECK(g_show_user == fx.me());
+}
+
+// A game would wait for the player to close it.
+TEST_CASE("the overlay is never visible and never takes exclusive input") {
+    ui_fixture fx;
+    EOS_UI_ShowFriendsOptions show = {};
+    show.ApiVersion = EOS_UI_SHOWFRIENDS_API_LATEST;
+    show.LocalUserId = fx.me();
+    fx.ui.show_friends(&show, 0, on_show);
+    fx.callbacks.tick();
+    REQUIRE(g_show_count == 1);
+
+    EOS_UI_GetFriendsVisibleOptions visible = {};
+    visible.ApiVersion = EOS_UI_GETFRIENDSVISIBLE_API_LATEST;
+    visible.LocalUserId = fx.me();
+    CHECK(fx.ui.friends_visible(&visible) == EOS_FALSE);
+
+    EOS_UI_GetFriendsExclusiveInputOptions exclusive = {};
+    exclusive.ApiVersion = EOS_UI_GETFRIENDSEXCLUSIVEINPUT_API_LATEST;
+    exclusive.LocalUserId = fx.me();
+    CHECK(fx.ui.friends_exclusive_input(&exclusive) == EOS_FALSE);
+}
+
+TEST_CASE("the overlay settings a game writes are the settings it reads back") {
+    ui_fixture fx;
+
+    EOS_UI_GetToggleFriendsKeyOptions get_key = {};
+    get_key.ApiVersion = EOS_UI_GETTOGGLEFRIENDSKEY_API_LATEST;
+    // The header's own default: Shift + F3.
+    CHECK(static_cast<i32>(fx.ui.toggle_friends_key(&get_key)) == shift_f3);
+
+    EOS_UI_SetToggleFriendsKeyOptions set_key = {};
+    set_key.ApiVersion = EOS_UI_SETTOGGLEFRIENDSKEY_API_LATEST;
+    set_key.KeyCombination = static_cast<EOS_UI_EKeyCombination>(
+        static_cast<i32>(EOS_UI_EKeyCombination::EOS_UIK_Control) |
+        static_cast<i32>(EOS_UI_EKeyCombination::EOS_UIK_F5));
+    CHECK(fx.ui.set_toggle_friends_key(&set_key) == EOS_EResult::EOS_Success);
+    CHECK(fx.ui.toggle_friends_key(&get_key) == set_key.KeyCombination);
+    // Setting the same key again is not a change, and the header has a code for that.
+    CHECK(fx.ui.set_toggle_friends_key(&set_key) == EOS_EResult::EOS_NoChange);
+
+    // None is special-cased by the header: it reverts to the default rather than being refused.
+    set_key.KeyCombination = EOS_UI_EKeyCombination::EOS_UIK_None;
+    CHECK(fx.ui.set_toggle_friends_key(&set_key) == EOS_EResult::EOS_Success);
+    CHECK(static_cast<i32>(fx.ui.toggle_friends_key(&get_key)) == shift_f3);
+
+    EOS_UI_SetDisplayPreferenceOptions preference = {};
+    preference.ApiVersion = EOS_UI_SETDISPLAYPREFERENCE_API_LATEST;
+    preference.NotificationLocation = EOS_UI_ENotificationLocation::EOS_UNL_TopLeft;
+    CHECK(fx.ui.set_display_preference(&preference) == EOS_EResult::EOS_Success);
+    CHECK(fx.ui.notification_location() == EOS_UI_ENotificationLocation::EOS_UNL_TopLeft);
+    CHECK(fx.ui.set_display_preference(&preference) == EOS_EResult::EOS_NoChange);
+
+    EOS_UI_PauseSocialOverlayOptions pause = {};
+    pause.ApiVersion = EOS_UI_PAUSESOCIALOVERLAY_API_LATEST;
+    pause.bIsPaused = EOS_TRUE;
+    CHECK(fx.ui.pause_social_overlay(&pause) == EOS_EResult::EOS_Success);
+    EOS_UI_IsSocialOverlayPausedOptions paused = {};
+    paused.ApiVersion = EOS_UI_ISSOCIALOVERLAYPAUSED_API_LATEST;
+    CHECK(fx.ui.social_overlay_paused(&paused) == EOS_TRUE);
+}
+
+// The header spells the rule out: one key from a small set, with at least one modifier.
+TEST_CASE("a toggle key needs one real key and a modifier") {
+    typedef EOS_UI_EKeyCombination k;
+    const i32 shift = static_cast<i32>(k::EOS_UIK_Shift);
+    const i32 ctrl = static_cast<i32>(k::EOS_UIK_Control);
+    const i32 meta = static_cast<i32>(k::EOS_UIK_Meta);
+
+    CHECK(sdk_ui::key_combination_valid(static_cast<k>(shift | static_cast<i32>(k::EOS_UIK_F3))));
+    CHECK(sdk_ui::key_combination_valid(static_cast<k>(ctrl | static_cast<i32>(k::EOS_UIK_Tab))));
+    CHECK(sdk_ui::key_combination_valid(
+        static_cast<k>(shift | ctrl | static_cast<i32>(k::EOS_UIK_Escape))));
+
+    // No modifier at all.
+    CHECK_FALSE(sdk_ui::key_combination_valid(k::EOS_UIK_F3));
+    // A modifier with no key.
+    CHECK_FALSE(sdk_ui::key_combination_valid(static_cast<k>(shift)));
+    // A key outside the set the header allows.
+    CHECK_FALSE(sdk_ui::key_combination_valid(static_cast<k>(shift | static_cast<i32>(k::EOS_UIK_Left))));
+    // Meta is in the enum, but the header does not list it as a toggle modifier.
+    CHECK_FALSE(
+        sdk_ui::key_combination_valid(static_cast<k>(meta | static_cast<i32>(k::EOS_UIK_F3))));
+    CHECK_FALSE(sdk_ui::key_combination_valid(k::EOS_UIK_None));
+}
+
+// A shoulder button only together with others; the D-pad and the face buttons never.
+TEST_CASE("a toggle button uses only the subset allowed for opening the overlay") {
+    typedef EOS_UI_EInputStateButtonFlags b;
+    const i32 trigger = static_cast<i32>(b::EOS_UISBF_LeftTrigger);
+    const i32 shoulder = static_cast<i32>(b::EOS_UISBF_RightShoulder);
+
+    CHECK(sdk_ui::button_combination_valid(b::EOS_UISBF_None));
+    CHECK(sdk_ui::button_combination_valid(b::EOS_UISBF_Special_Left));
+    CHECK(sdk_ui::button_combination_valid(static_cast<b>(trigger | shoulder)));
+
+    CHECK_FALSE(sdk_ui::button_combination_valid(b::EOS_UISBF_DPad_Up));
+    CHECK_FALSE(sdk_ui::button_combination_valid(b::EOS_UISBF_FaceButton_Bottom));
+    CHECK_FALSE(sdk_ui::button_combination_valid(static_cast<b>(1 << 16)));
+}
+
+TEST_CASE("a display-settings notification reports the current state on the next tick") {
+    ui_fixture fx;
+    EOS_UI_AddNotifyDisplaySettingsUpdatedOptions options = {};
+    options.ApiVersion = EOS_UI_ADDNOTIFYDISPLAYSETTINGSUPDATED_API_LATEST;
+    int marker = 0;
+
+    const EOS_NotificationId id =
+        fx.ui.add_notify_display_settings_updated(&options, &marker, on_display_settings);
+    REQUIRE(id != EOS_INVALID_NOTIFICATIONID);
+    CHECK(g_display_settings_count == 0); // never synchronously
+
+    fx.callbacks.tick();
+    CHECK(g_display_settings_count == 1);
+    CHECK(g_display_settings_client_data == &marker);
+    CHECK(g_display_settings_visible == EOS_FALSE);
+    CHECK(g_display_settings_exclusive == EOS_FALSE);
+
+    // No state changed, so subsequent ticks do not invent additional notifications.
+    fx.callbacks.tick();
+    CHECK(g_display_settings_count == 1);
+
+    fx.ui.remove_notify(id);
+}
+
+// The game may have freed its client data.
+TEST_CASE("removing a display-settings notification cancels its pending initial callback") {
+    ui_fixture fx;
+    EOS_UI_AddNotifyDisplaySettingsUpdatedOptions options = {};
+    options.ApiVersion = EOS_UI_ADDNOTIFYDISPLAYSETTINGSUPDATED_API_LATEST;
+
+    const EOS_NotificationId id =
+        fx.ui.add_notify_display_settings_updated(&options, 0, on_display_settings);
+    REQUIRE(id != EOS_INVALID_NOTIFICATIONID);
+    fx.ui.remove_notify(id);
+    fx.callbacks.tick();
+    CHECK(g_display_settings_count == 0);
+}
+
+TEST_CASE("a memory-monitor notification reports the current state on the next tick") {
+    ui_fixture fx;
+    EOS_UI_AddNotifyMemoryMonitorOptions options = {};
+    options.ApiVersion = EOS_UI_ADDNOTIFYMEMORYMONITOR_API_LATEST;
+    int marker = 0;
+
+    const EOS_NotificationId id =
+        fx.ui.add_notify_memory_monitor(&options, &marker, on_memory_monitor);
+    REQUIRE(id != EOS_INVALID_NOTIFICATIONID);
+    CHECK(g_memory_monitor_count == 0);
+
+    fx.callbacks.tick();
+    CHECK(g_memory_monitor_count == 1);
+    CHECK(g_memory_monitor_client_data == &marker);
+    CHECK(g_memory_monitor_report == 0);
+
+    fx.callbacks.tick();
+    CHECK(g_memory_monitor_count == 1);
+    fx.ui.remove_notify(id);
+}
+
+// None was accepted here, so every id is unknown.
+TEST_CASE("no ui event exists to acknowledge yet") {
+    ui_fixture fx;
+    EOS_UI_AcknowledgeEventIdOptions options = {};
+    options.ApiVersion = EOS_UI_ACKNOWLEDGEEVENTID_API_LATEST;
+    options.UiEventId = 1234;
+    options.Result = EOS_EResult::EOS_Success;
+    CHECK(fx.ui.acknowledge_event_id(&options) == EOS_EResult::EOS_NotFound);
+
+    CHECK(fx.ui.acknowledge_event_id(0) == EOS_EResult::EOS_InvalidParameters);
+}
+
+// Success would say that we have drawn the frame.
+TEST_CASE("console input and frame hand-offs report not implemented on desktop") {
+    ui_fixture fx;
+    EOS_UI_ReportInputStateOptions input = {};
+    input.ApiVersion = EOS_UI_REPORTINPUTSTATE_API_LATEST;
+    CHECK(fx.ui.report_input_state(&input) == EOS_EResult::EOS_NotImplemented);
+
+    EOS_UI_PrePresentOptions present = {};
+    present.ApiVersion = EOS_UI_PREPRESENT_API_LATEST;
+    CHECK(fx.ui.pre_present(&present) == EOS_EResult::EOS_NotImplemented);
+
+    CHECK(fx.ui.report_input_state(0) == EOS_EResult::EOS_InvalidParameters);
+    CHECK(fx.ui.pre_present(0) == EOS_EResult::EOS_InvalidParameters);
+}
+
+TEST_CASE("ui result APIs distinguish an incompatible version from bad parameters") {
+    ui_fixture fx;
+
+    EOS_UI_SetToggleFriendsKeyOptions key = {};
+    key.ApiVersion = EOS_UI_SETTOGGLEFRIENDSKEY_API_LATEST + 1;
+    key.KeyCombination = static_cast<EOS_UI_EKeyCombination>(shift_f3);
+    CHECK(fx.ui.set_toggle_friends_key(&key) == EOS_EResult::EOS_IncompatibleVersion);
+
+    EOS_UI_SetDisplayPreferenceOptions display = {};
+    display.ApiVersion = EOS_UI_SETDISPLAYPREFERENCE_API_LATEST + 1;
+    display.NotificationLocation = EOS_UI_ENotificationLocation::EOS_UNL_TopLeft;
+    CHECK(fx.ui.set_display_preference(&display) == EOS_EResult::EOS_IncompatibleVersion);
+
+    EOS_UI_PauseSocialOverlayOptions pause = {};
+    pause.ApiVersion = EOS_UI_PAUSESOCIALOVERLAY_API_LATEST + 1;
+    pause.bIsPaused = EOS_TRUE;
+    CHECK(fx.ui.pause_social_overlay(&pause) == EOS_EResult::EOS_IncompatibleVersion);
+
+    EOS_UI_ConfigureOnScreenKeyboardOptions keyboard = {};
+    keyboard.ApiVersion = EOS_UI_CONFIGUREONSCREENKEYBOARD_API_LATEST + 1;
+    keyboard.Behavior = EOS_UI_EOnScreenKeyboardBehavior::EOS_UIOSKB_None;
+    CHECK(fx.ui.configure_on_screen_keyboard(&keyboard) ==
+          EOS_EResult::EOS_IncompatibleVersion);
+}
+
+// The player never sees them, so a game must not think they were finished.
+TEST_CASE("a flow the player would have to complete is not reported as completed") {
+    ui_fixture fx;
+    const EOS_EpicAccountId target =
+        id_registry::instance().get_epic_account_id(std::string(32, 'b'));
+
+    EOS_UI_ShowBlockPlayerOptions block = {};
+    block.ApiVersion = EOS_UI_SHOWBLOCKPLAYER_API_LATEST;
+    block.LocalUserId = fx.me();
+    block.TargetUserId = target;
+
+    fx.ui.show_block_player(&block, 0, on_block);
+    CHECK(g_block_count == 0); // never synchronously
+    fx.callbacks.tick();
+
+    REQUIRE(g_block_count == 1);
+    CHECK(g_block_result == EOS_EResult::EOS_NotConfigured);
+    // The ids still come back, so the game can tell which request this answers.
+    CHECK(g_block_target == target);
+
+    // A malformed call is still a malformed call, not an unconfigured overlay.
+    EOS_UI_ShowBlockPlayerOptions bad = block;
+    bad.TargetUserId = 0;
+    fx.ui.show_block_player(&bad, 0, on_block);
+    fx.callbacks.tick();
+    CHECK(g_block_count == 2);
+    CHECK(g_block_result == EOS_EResult::EOS_InvalidParameters);
+}

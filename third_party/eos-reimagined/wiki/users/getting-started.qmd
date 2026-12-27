@@ -1,0 +1,152 @@
+---
+title: "Install"
+description: "Get the library, put it into the game's folder, open the firewall, and take it out again."
+aliases:
+  - /users/building.html
+---
+
+Every player needs the same game, in the same version, with the same build of EOS Reimagined.
+
+::: {.callout-warning}
+Do not put this library into a game that uses anti-cheat, such as Easy Anti-Cheat. The changed file can
+get your account banned, and this project offers no way around that.
+:::
+
+## Choose the file
+
+| The game | The file |
+|---|---|
+| Windows game, on Windows or under Proton or Wine | `EOSSDK-Win64-Shipping.dll` |
+| Native Linux game | `libEOSSDK-Linux-Shipping.so` |
+
+A Windows game under Proton still loads the Windows file. Take the files from the project's
+[releases](https://github.com/anishgoyal1108/EOS-Reimagined/releases) if there is one, or
+[build them](#build).
+
+## Put it in by hand {#by-hand}
+
+1. Close the game.
+2. Find the file of that name in the game's folder. Unity games keep it in `<Game>_Data/Plugins/x86_64/`,
+   Unreal games mostly beside the program in `<Game>/Binaries/Win64/`.
+3. Rename it, for example to `EOSSDK-Win64-Shipping.dll.orig`. This is Epic's original, and you need it to
+   go back.
+4. Copy ours into the same folder under the original name.
+5. Start the game.
+
+```sh
+cd "/path/to/Game"
+mv libEOSSDK-Linux-Shipping.so libEOSSDK-Linux-Shipping.so.orig
+cp /path/to/EOS-Reimagined/build/libEOSSDK-Linux-Shipping.so .
+```
+
+To take it out, delete our file and give the original its name back. Steam's "Verify integrity of game
+files" also restores it.
+
+Other players see you as `Player` until you set `display_name` in the
+[configuration](configuration.qmd) or start the game with `EOSR_DISPLAY_NAME`:
+
+```sh
+EOSR_DISPLAY_NAME="Alice" ./the-game
+```
+
+In Steam this goes into the game's launch options as `EOSR_DISPLAY_NAME="Alice" %command%` on Linux.
+
+## Put it in with the manager
+
+The manager is a window that does the same for Steam games and keeps a checked copy of the original. It is
+`EOSReimaginedManager.exe` on Windows and `eos-reimagined-manager` on Linux. Keep its `artifacts` folder and
+`MANIFEST.json` beside it. The window has not been tried on a real Windows machine yet.
+
+1. Close the game, start the manager and choose **Discover Steam**, or **Add game folder** for a game it
+   does not find.
+2. Choose the game and the EOS file to replace.
+3. Enter your network display name, read the review and choose **Install**.
+4. Choose **Launch**. The manager waits up to 45 seconds for a sign that the game loaded the library.
+
+**Restore** puts the original back. It changes nothing if the file is no longer the one that the manager
+installed; then use Steam's "Verify integrity of game files".
+
+## Open the firewall {#firewall}
+
+| Direction | Port | For |
+|---|---|---|
+| In and out | UDP 55789 to 55798 | Finding players, and game data |
+| In, from the local network | TCP, a free port that changes with each start | Connections between players |
+
+The simplest rule allows the game itself on private networks. Windows asks for it at the first start. To
+open one fixed TCP port instead, set [`mesh_port`](configuration.qmd#ports).
+
+```sh
+# ufw, for a network 192.168.1.0/24
+sudo ufw allow proto udp from 192.168.1.0/24 to any port 55789:55798
+sudo ufw allow proto tcp from 192.168.1.0/24
+```
+
+## Two copies on one PC {#try-it-on-one-machine}
+
+Start the game twice and host in one copy. Each copy takes its own port and its own player identity, up to
+ten. Some games refuse to start twice. To give each copy its own name and settings, give it its own
+[data folder](configuration.qmd#data-folder).
+
+A native Linux game:
+
+```sh
+EOSR_DATA_DIR=~/eosr/p1 EOSR_DISPLAY_NAME=Alice ./the-game &
+EOSR_DATA_DIR=~/eosr/p2 EOSR_DISPLAY_NAME=Bob   ./the-game &
+```
+
+A Windows game in Steam on Linux: save this as `~/eosr/two.sh`, make it executable with `chmod +x ~/eosr/two.sh`, and
+enter `~/eosr/two.sh %command%` as the game's launch option. Steam then starts both copies in one Proton prefix.
+
+```sh
+#!/bin/bash
+mkdir -p ~/eosr/p1 ~/eosr/p2
+second=("${@/#waitforexitandrun/run}")
+second=("${second[@]/#--verb=waitforexitandrun/--verb=run}")
+EOSR_DATA_DIR="Z:$HOME/eosr/p1" EOSR_DISPLAY_NAME=Alice "$@" &
+sleep 15
+EOSR_DATA_DIR="Z:$HOME/eosr/p2" EOSR_DISPLAY_NAME=Bob "${second[@]}" &
+wait
+```
+
+A Steam game on Windows: start Steam, then the game's program twice from a command prompt in the game's folder.
+`SteamAppId` is the number in the game's address in the Steam store; 632360 is Risk of Rain 2.
+
+```bat
+set SteamAppId=632360
+set EOSR_DATA_DIR=C:\eosr\p1
+start "" "Risk of Rain 2.exe"
+set EOSR_DATA_DIR=C:\eosr\p2
+start "" "Risk of Rain 2.exe"
+```
+
+## Build from source {#build}
+
+You need CMake 3.16 or newer and a C++ compiler. Everything else is in the repository.
+
+```sh
+# Linux file
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target eos_shared --parallel
+# result: build/libEOSSDK-Linux-Shipping.so
+```
+
+```sh
+# Windows file, built on Linux with MinGW-w64
+cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw-w64.cmake
+cmake --build build-win --target eos_shared --parallel
+# result: build-win/EOSSDK-Win64-Shipping.dll
+```
+
+On Windows, use Visual Studio 2022. The library builds with it and passes the tests. No game has
+been run with such a build yet.
+
+```sh
+cmake -S . -B build -A x64
+cmake --build build --config Release --target eos_shared --parallel
+# result: build/Release/EOSSDK-Win64-Shipping.dll
+```
+
+`--target eosr_companion` in place of `eos_shared` builds the [companion](games.qmd#companion).
+`-DBUILD_MANAGER=ON` at the first command and `--target eosr_manager` at the second build the manager, which needs the development packages of X11, Xft and fontconfig on Linux.
