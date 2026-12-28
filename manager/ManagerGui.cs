@@ -1034,9 +1034,32 @@ namespace SteamLAN
                    (string.IsNullOrEmpty(r.Evidence) ? "" : " note=" + r.Evidence);
         }
 
+        // Quote one argument for a Windows command line (Win32 backslash/quote rules:
+        // backslashes before a quote (or before the closing quote) are doubled).
         static string QuoteWinArg(string s)
         {
-            return "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+            s = s ?? "";
+            StringBuilder sb = new StringBuilder();
+            sb.Append('"');
+            int bs = 0;
+            foreach (char c in s)
+            {
+                if (c == '\\') { bs++; }
+                else if (c == '"')
+                {
+                    sb.Append('\\', bs * 2 + 1);
+                    sb.Append('"');
+                    bs = 0;
+                }
+                else
+                {
+                    if (bs > 0) { sb.Append('\\', bs); bs = 0; }
+                    sb.Append(c);
+                }
+            }
+            if (bs > 0) sb.Append('\\', bs * 2);
+            sb.Append('"');
+            return sb.ToString();
         }
 
         // Download the installer (official URL first, then the GitHub Release mirror),
@@ -1242,10 +1265,17 @@ namespace SteamLAN
                 {
                     DeleteDirRetry(tmp); // user cancelled the wizard: drop the 52.8 MB temp copy
                 }
+                else
+                {
+                    // failed: keep the log for diagnosis, drop the 52.8 MB installer copy
+                    try { if (File.Exists(exePath)) File.Delete(exePath); } catch { }
+                }
                 return res;
             }
             catch
             {
+                try { if (File.Exists(exePath)) File.Delete(exePath); } catch { }
+                if (!File.Exists(logPath)) DeleteDirRetry(tmp);
                 throw;
             }
         }
@@ -2509,7 +2539,7 @@ namespace SteamLAN
                 UpdateUi();
                 return;
             }
-            RadminInfo after = res != null && res.After != null ? res.After : Core.DetectRadminRaw();
+            RadminInfo after = res != null ? res.After : null;
             _radmin = after ?? new RadminInfo();
             if (after != null && after.Installed)
             {
