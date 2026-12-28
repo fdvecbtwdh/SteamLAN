@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.5  (thin client)
+// SteamLAN Manager v1.6  (thin client)
 // -----------------------------------------------------------------------------
 // Small standalone C# WinForms exe (no payload embedded).  Every start it:
 //   1. scans the local Steam libraries (registry + libraryfolders.vdf +
@@ -24,14 +24,14 @@
 // lives in presets/tools.json (fetched from the same mirrors as the presets).
 //
 // Command line (scripts / tests):
-//   SteamLAN-Manager-v1.5.exe --scan
-//   SteamLAN-Manager-v1.5.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-//   SteamLAN-Manager-v1.5.exe --uninstall [--dir <gameDir>] [--components a,b]
-//   SteamLAN-Manager-v1.5.exe --radmin-status
-//   SteamLAN-Manager-v1.5.exe --radmin-download [--out <file>]
-//   SteamLAN-Manager-v1.5.exe --radmin-install  [--dir <installDir>]
-//   SteamLAN-Manager-v1.5.exe --version
-//   SteamLAN-Manager-v1.5.exe --check-update
+//   SteamLAN-Manager-v1.6.exe --scan
+//   SteamLAN-Manager-v1.6.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.6.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.6.exe --radmin-status
+//   SteamLAN-Manager-v1.6.exe --radmin-download [--out <file>]
+//   SteamLAN-Manager-v1.6.exe --radmin-install  [--dir <installDir>]
+//   SteamLAN-Manager-v1.6.exe --version
+//   SteamLAN-Manager-v1.6.exe --check-update
 // Environment:
 //   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
 //   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json (and presets/tools.json)
@@ -130,6 +130,8 @@ namespace SteamLAN
                     if (ui == null) throw new Exception(uerr ?? "检查更新失败");
                     bool newer = UpdateClient.IsNewer(ui.Version, Core.Version);
                     Console.WriteLine("[update] source=" + usrc + " current=" + Core.Version + " latest=" + ui.Version + " newer=" + (newer ? "1" : "0"));
+                    string ulbl = PresetClient.SourceLabel(usrc);
+                    if (ulbl != "GitHub 直连" && ulbl != "本地/自定义") Console.WriteLine("[update] mirror=" + ulbl);
                     if (newer)
                         Console.WriteLine("[update] url=" + ui.Url +
                                           (string.IsNullOrEmpty(ui.MirrorUrl) ? "" : " mirror_url=" + ui.MirrorUrl) +
@@ -201,7 +203,12 @@ namespace SteamLAN
                 string src, err;
                 List<Preset> presets = PresetClient.Load(out src, out err);
                 if (err != null) Console.WriteLine("[presets] ERROR: " + err);
-                else Console.WriteLine("[presets] source=" + src + " count=" + presets.Count);
+                else
+                {
+                    Console.WriteLine("[presets] source=" + src + " count=" + presets.Count);
+                    string plbl = PresetClient.SourceLabel(src);
+                    if (plbl != "GitHub 直连" && plbl != "本地/自定义") Console.WriteLine("[presets] mirror=" + plbl);
+                }
                 foreach (Preset p in presets)
                     Console.WriteLine("[preset] " + p.Id + " appid=" + p.AppId + " status=" + p.Status + " components=" + p.ComponentIds());
                 List<GameItem> items = Core.ScanGames(presets);
@@ -328,11 +335,8 @@ namespace SteamLAN
         {
             sourceUsed = null;
             error = null;
-            List<string> bases = new List<string>();
-            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
-            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
-            else foreach (string m in PresetClient.Mirrors) bases.Add(m);
-            string lastErr = null;
+            List<string> bases = PresetClient.RepoBases();
+            List<string> tried = new List<string>();
             foreach (string b in bases)
             {
                 try
@@ -344,10 +348,11 @@ namespace SteamLAN
                 }
                 catch (Exception ex)
                 {
-                    lastErr = ex.Message;
+                    tried.Add(PresetClient.SourceLabel(b) + "：" + GitHubMirror.ShortErr(ex.Message, 60));
                 }
             }
-            error = lastErr == null ? "没有可用的工具列表来源" : lastErr;
+            error = tried.Count == 0 ? "没有可用的工具列表来源" : "没有可用的工具列表来源（" + string.Join("；", tried.ToArray()) + "）";
+            if (error.Length > 260) error = error.Substring(0, 260) + "…";
             return new List<ToolDef>();
         }
 
@@ -435,7 +440,7 @@ namespace SteamLAN
         }
         public static string SettingsFile() { return Path.Combine(SettingsDir(), "settings.json"); }
 
-        static Dictionary<string, object> ReadSettings()
+        public static Dictionary<string, object> ReadSettings()
         {
             try
             {
@@ -448,7 +453,7 @@ namespace SteamLAN
             catch { return new Dictionary<string, object>(); }
         }
 
-        static void WriteSettings(Dictionary<string, object> d)
+        public static void WriteSettings(Dictionary<string, object> d)
         {
             Directory.CreateDirectory(SettingsDir());
             File.WriteAllText(SettingsFile(), new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
@@ -788,11 +793,14 @@ namespace SteamLAN
         {
             sourceUsed = null;
             error = null;
-            List<string> bases = new List<string>();
-            string env = Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_BASE");
-            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
-            else foreach (string m in PresetClient.Mirrors) bases.Add(m);
-            string lastErr = null;
+            List<string> bases = PresetClient.RepoBases();
+            string envUpd = Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_BASE");
+            if (!string.IsNullOrEmpty(envUpd))
+            {
+                bases = new List<string>();
+                bases.Add(envUpd.Trim());
+            }
+            List<string> tried = new List<string>();
             foreach (string b in bases)
             {
                 try
@@ -814,14 +822,16 @@ namespace SteamLAN
                     if (u.Size <= 0) throw new Exception("manager/latest.json 缺少有效的 size");
                     if (!IsSha256Hex(u.Sha256)) throw new Exception("manager/latest.json 缺少有效的 sha256（64 位十六进制）");
                     sourceUsed = b;
+                    PresetClient.SetLastGoodBase(b);
                     return u;
                 }
                 catch (Exception ex)
                 {
-                    lastErr = ex.Message;
+                    tried.Add(PresetClient.SourceLabel(b) + "：" + GitHubMirror.ShortErr(ex.Message, 60));
                 }
             }
-            error = lastErr == null ? "没有可用的更新源" : lastErr;
+            error = tried.Count == 0 ? "没有可用的更新源" : "没有可用的更新源（" + string.Join("；", tried.ToArray()) + "）";
+            if (error.Length > 260) error = error.Substring(0, 260) + "…";
             return null;
         }
 
@@ -853,14 +863,14 @@ namespace SteamLAN
                 string url = urls[i];
                 try
                 {
-                    PresetClient.DownloadToFile(url, destPath, u.Size, progress);
+                    PresetClient.DownloadToFile(url, destPath, u.Size, u.Sha256, progress);
                     long actual = new FileInfo(destPath).Length;
                     if (actual != u.Size) throw new Exception("大小不符（期望 " + u.Size + "，实际 " + actual + "）");
                     string sha = Core.Sha256Hex(destPath);
                     if (!string.Equals(sha, u.Sha256, StringComparison.OrdinalIgnoreCase))
                         throw new Exception("sha256 不一致（期望 " + u.Sha256 + "，实际 " + sha + "）");
                     usedUrl = url;
-                    usedMirror = i > 0;
+                    usedMirror = i > 0 || (PresetClient.LastDownloadSource != "直连" && PresetClient.LastDownloadSource != "本地");
                     return;
                 }
                 catch (Exception ex)
@@ -954,14 +964,344 @@ namespace SteamLAN
     }
 
     // ------------------------------------------------ presets from GitHub/disk
-    static class PresetClient
+    // ------------------------------------------- GitHub mirror fallback (v1.6)
+    // Data-driven mirror list: manager/mirrors.json in the repo (fetched at runtime
+    // from whichever source is reachable); the built-in default below is identical
+    // and used when the list cannot be fetched.  Settings (%APPDATA%\SteamLAN\
+    // settings.json): github_mirror = auto (default) | off | custom,
+    // github_mirror_custom = prefix (e.g. https://gh-proxy.com/).
+    // Env overrides (tests): STEAMLAN_MIRROR_MODE / STEAMLAN_MIRROR_CUSTOM /
+    // STEAMLAN_GH_DIRECT_BLOCK=1 (simulate GitHub being unreachable) /
+    // STEAMLAN_MIRROR_PREFIXES (comma separated prefix list override).
+    static class GitHubMirror
     {
-        public static readonly string[] Mirrors = new string[] {
-            "https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main",
-            "https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main",
-            "https://github.com/fdvecbtwdh/SteamLAN/raw/main",
+        public const string RepoRootUrl = "https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main";
+        public static readonly string[] DefaultPrefixes = new string[] {
+            "https://gh-proxy.com/",
+            "https://gh-proxy.org/",
+            "https://fastgit.cc/",
+            "https://ghproxy.imciel.com/",
+            "https://github.ednovas.xyz/",
+            "https://tvv.tw/",
+            "https://xsadwsd.kdns.fr/",
+            "https://gh.gh-proxy.cn/github/",
+        };
+        public static readonly string[] DefaultRawCdns = new string[] {
+            "https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+            "https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+            "https://gcore.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
         };
 
+        public class Candidate
+        {
+            public string Label = "";   // e.g. "直连", "gh-proxy.com 镜像"
+            public string Url = "";
+            public bool Direct;
+            public string Source = "";  // "" for direct, else the prefix/template
+        }
+
+        static readonly object _sync = new object();
+        static bool _listTried;
+        static string[] _prefixes = DefaultPrefixes;
+        static string[] _rawCdns = DefaultRawCdns;
+        static string _lastGood = "";      // Source of the last mirror that worked this session
+        public static string ListInfo = "内置默认";
+
+        public static string Mode()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_MODE");
+            string m;
+            if (!string.IsNullOrEmpty(e)) m = e;
+            else
+            {
+                object v;
+                m = NexusClient.ReadSettings().TryGetValue("github_mirror", out v) && v != null ? v.ToString() : "";
+            }
+            m = (m ?? "").Trim().ToLowerInvariant();
+            if (m == "off" || m == "custom") return m;
+            return "auto";
+        }
+
+        public static string CustomPrefix()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_CUSTOM");
+            string c = e;
+            if (string.IsNullOrEmpty(c))
+            {
+                object v;
+                c = NexusClient.ReadSettings().TryGetValue("github_mirror_custom", out v) && v != null ? v.ToString() : "";
+            }
+            c = (c ?? "").Trim();
+            if (c.Length == 0) return "";
+            if (c.IndexOf("://", StringComparison.Ordinal) < 0) c = "https://" + c;
+            if (!c.EndsWith("/")) c += "/";
+            return c;
+        }
+
+        public static void SaveSettings(string mode, string custom)
+        {
+            mode = (mode ?? "auto").Trim().ToLowerInvariant();
+            if (mode != "off" && mode != "custom") mode = "auto";
+            custom = (custom ?? "").Trim();
+            if (custom.Length > 0)
+            {
+                if (custom.IndexOf("://", StringComparison.Ordinal) < 0) custom = "https://" + custom;
+                if (!custom.EndsWith("/")) custom += "/";
+            }
+            Dictionary<string, object> d = NexusClient.ReadSettings();
+            if (mode == "auto") { if (d.ContainsKey("github_mirror")) d.Remove("github_mirror"); }
+            else d["github_mirror"] = mode;
+            if (mode == "custom" && custom.Length > 0) d["github_mirror_custom"] = custom;
+            else if (d.ContainsKey("github_mirror_custom")) d.Remove("github_mirror_custom");
+            NexusClient.WriteSettings(d);
+        }
+
+        public static bool DirectBlocked()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_GH_DIRECT_BLOCK");
+            return e == "1" || string.Equals(e, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsHttp(string u)
+        {
+            return !string.IsNullOrEmpty(u) &&
+                (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static string HostLabel(string url)
+        {
+            try { return new Uri(url).Host; } catch { return url; }
+        }
+
+        static bool IsGitHubUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+            int i = url.IndexOf("://", StringComparison.Ordinal);
+            if (i < 0) return false;
+            string rest = url.Substring(i + 3);
+            int slash = rest.IndexOf('/');
+            string host = (slash >= 0 ? rest.Substring(0, slash) : rest).ToLowerInvariant();
+            int colon = host.IndexOf(':');
+            if (colon >= 0) host = host.Substring(0, colon);
+            return host == "github.com" || host.EndsWith(".github.com", StringComparison.Ordinal) ||
+                   host == "githubusercontent.com" || host.EndsWith(".githubusercontent.com", StringComparison.Ordinal);
+        }
+
+        // null unless url is a raw repo file of fdvecbtwdh/SteamLAN (then: the path
+        // inside the repo, possibly "" for the repo root)
+        static string RepoRawPath(string url)
+        {
+            try
+            {
+                Uri u = new Uri(url);
+                string h = u.Host.ToLowerInvariant();
+                string p = u.AbsolutePath.TrimStart('/');
+                if (h == "raw.githubusercontent.com")
+                {
+                    string[] seg = p.Split(new char[] { '/' }, 4);
+                    if (seg.Length >= 2 && string.Equals(seg[0], "fdvecbtwdh", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(seg[1], "SteamLAN", StringComparison.OrdinalIgnoreCase))
+                        return seg.Length >= 4 ? seg[3] : "";
+                }
+                if (h == "github.com")
+                {
+                    string[] parts = p.Split(new char[] { '/' }, 5);
+                    if (parts.Length >= 5 && string.Equals(parts[0], "fdvecbtwdh", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(parts[1], "SteamLAN", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(parts[2], "raw", StringComparison.OrdinalIgnoreCase))
+                        return parts[4];
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static void ParseList(string txt)
+        {
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            ser.MaxJsonLength = 4 * 1024 * 1024;
+            Dictionary<string, object> d = ser.DeserializeObject(txt) as Dictionary<string, object>;
+            if (d == null) throw new Exception("mirrors.json 格式错误");
+            List<string> p = JsonHelp.StrListAt(d, "prefix_mirrors");
+            List<string> c = JsonHelp.StrListAt(d, "raw_cdns");
+            List<string> p2 = new List<string>(), c2 = new List<string>();
+            foreach (string s in p) { string u = (s ?? "").Trim(); if (IsHttp(u)) p2.Add(u); }
+            foreach (string s in c) { string u = (s ?? "").Trim(); if (IsHttp(u)) c2.Add(u); }
+            if (p2.Count == 0 && c2.Count == 0) throw new Exception("mirrors.json 没有可用镜像");
+            if (p2.Count > 0) _prefixes = p2.ToArray();
+            if (c2.Count > 0) _rawCdns = c2.ToArray();
+        }
+
+        // Try to read the latest mirror list from manager/mirrors.json (any reachable
+        // source); on failure keep the built-in defaults.  Runs once per session.
+        public static void EnsureLoaded()
+        {
+            lock (_sync)
+            {
+                if (_listTried) return;
+                _listTried = true;
+                string rel = "manager/mirrors.json";
+                List<KeyValuePair<string, string>> urls = new List<KeyValuePair<string, string>>();
+                string mode = Mode();
+                string cp = CustomPrefix();
+                if (!DirectBlocked() && mode != "custom")
+                {
+                    urls.Add(new KeyValuePair<string, string>("GitHub 直连", RepoRootUrl + "/" + rel));
+                    urls.Add(new KeyValuePair<string, string>("GitHub 直连", "https://github.com/fdvecbtwdh/SteamLAN/raw/main/" + rel));
+                }
+                if (mode == "custom")
+                {
+                    if (cp.Length > 0) urls.Add(new KeyValuePair<string, string>(HostLabel(cp) + " 镜像", cp + RepoRootUrl + "/" + rel));
+                }
+                else if (mode != "off")
+                {
+                    foreach (string p in DefaultPrefixes) urls.Add(new KeyValuePair<string, string>(HostLabel(p) + " 镜像", p + RepoRootUrl + "/" + rel));
+                    foreach (string t in DefaultRawCdns) urls.Add(new KeyValuePair<string, string>(HostLabel(t) + " 镜像", t + rel));
+                }
+                foreach (KeyValuePair<string, string> kv in urls)
+                {
+                    try
+                    {
+                        string txt = PresetClient.HttpGetText(kv.Value, 5000);
+                        ParseList(txt);
+                        ListInfo = "mirrors.json（" + kv.Key + "）";
+                        return;
+                    }
+                    catch { }
+                }
+                ListInfo = "内置默认";
+            }
+        }
+
+        static string[] Prefixes()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_PREFIXES");
+            if (!string.IsNullOrEmpty(e))
+            {
+                List<string> l = new List<string>();
+                foreach (string s in e.Split(',')) { string u = (s ?? "").Trim(); if (IsHttp(u)) { if (!u.EndsWith("/")) u += "/"; l.Add(u); } }
+                if (l.Count > 0) return l.ToArray();
+            }
+            return _prefixes;
+        }
+
+        // Expand a URL into ordered candidates: direct -> (last good mirror) ->
+        // prefix mirrors -> raw CDN templates (repo raw files only).
+        public static List<Candidate> Expand(string url)
+        {
+            List<Candidate> r = new List<Candidate>();
+            if (string.IsNullOrEmpty(url)) return r;
+            if (PresetClient.IsLocal(url))
+            {
+                Candidate lc = new Candidate(); lc.Label = "本地"; lc.Url = url; lc.Direct = true; r.Add(lc);
+                return r;
+            }
+            string mode = Mode();
+            Candidate direct = new Candidate();
+            direct.Label = "直连"; direct.Url = url; direct.Direct = true;
+            if (mode == "off" || !IsGitHubUrl(url))
+            {
+                r.Add(direct);
+                return r;
+            }
+            EnsureLoaded();
+            string path = RepoRawPath(url);
+            List<Candidate> mirrors = new List<Candidate>();
+            if (mode == "custom")
+            {
+                string cp = CustomPrefix();
+                if (cp.Length > 0)
+                {
+                    Candidate c = new Candidate();
+                    c.Label = HostLabel(cp) + " 镜像"; c.Url = cp + url; c.Source = cp;
+                    mirrors.Add(c);
+                }
+            }
+            else
+            {
+                foreach (string p in Prefixes())
+                {
+                    Candidate c = new Candidate();
+                    c.Label = HostLabel(p) + " 镜像"; c.Url = p + url; c.Source = p;
+                    mirrors.Add(c);
+                }
+                if (path != null)
+                {
+                    foreach (string t in _rawCdns)
+                    {
+                        Candidate c = new Candidate();
+                        c.Label = HostLabel(t) + " 镜像"; c.Url = t + path; c.Source = t;
+                        mirrors.Add(c);
+                    }
+                }
+            }
+            List<Candidate> all = new List<Candidate>();
+            if (mode == "custom")
+            {
+                all.AddRange(mirrors);
+                if (!DirectBlocked()) all.Add(direct);
+            }
+            else
+            {
+                if (!DirectBlocked()) all.Add(direct);
+                all.AddRange(mirrors);
+            }
+            if (all.Count == 0) all.Add(direct);
+            if (!string.IsNullOrEmpty(_lastGood))
+            {
+                for (int i = 1; i < all.Count; i++)
+                {
+                    if (all[i].Source == _lastGood)
+                    {
+                        Candidate c = all[i];
+                        all.RemoveAt(i);
+                        all.Insert(0, c);
+                        break;
+                    }
+                }
+            }
+            return all;
+        }
+
+        public static void MarkGood(Candidate c)
+        {
+            if (c != null && !c.Direct && c.Source.Length > 0) _lastGood = c.Source;
+        }
+
+        public static bool IsMirrorBase(string baseStr)
+        {
+            if (string.IsNullOrEmpty(baseStr) || PresetClient.IsLocal(baseStr)) return false;
+            try
+            {
+                string h = new Uri(baseStr).Host.ToLowerInvariant();
+                return !(h == "raw.githubusercontent.com" || h == "github.com");
+            }
+            catch { return false; }
+        }
+
+        public static string ShortErr(string msg, int max)
+        {
+            msg = (msg ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            if (msg.Length > max) msg = msg.Substring(0, max) + "…";
+            return msg;
+        }
+
+        // One-line summary for the settings dialog.
+        public static string Describe()
+        {
+            string m = Mode();
+            if (m == "off") return "关闭：只直连 GitHub（不自动走镜像）";
+            if (m == "custom")
+            {
+                string cp = CustomPrefix();
+                return cp.Length > 0 ? "自定义前缀：" + cp : "自定义前缀（未填写，等同自动）";
+            }
+            return "自动：直连优先，失败/超时自动走镜像（gh-proxy.com 等；" + ListInfo + "）";
+        }
+    }
+
+    static class PresetClient
+    {
         public static string UserAgent() { return "SteamLAN-Manager/" + Core.Version + " (+https://github.com/fdvecbtwdh/SteamLAN)"; }
 
         public static bool IsLocal(string baseStr)
@@ -991,6 +1331,51 @@ namespace SteamLAN
                 return sr.ReadToEnd();
         }
 
+        static string _lastGoodBase = "";
+
+        // v1.6: repo base URLs in try order: env override -> GitHubMirror.Expand
+        // (direct -> last good -> prefix mirrors -> raw CDNs) -> last good first.
+        public static List<string> RepoBases()
+        {
+            List<string> bases = new List<string>();
+            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
+            if (!string.IsNullOrEmpty(env))
+            {
+                bases.Add(env.Trim());
+                return bases;
+            }
+            foreach (GitHubMirror.Candidate c in GitHubMirror.Expand(GitHubMirror.RepoRootUrl))
+                if (!bases.Contains(c.Url)) bases.Add(c.Url);
+            if (!GitHubMirror.DirectBlocked())
+            {
+                string gh = "https://github.com/fdvecbtwdh/SteamLAN/raw/main";
+                if (!bases.Contains(gh)) bases.Add(gh);
+            }
+            return bases;
+        }
+
+        public static void SetLastGoodBase(string b)
+        {
+            if (!string.IsNullOrEmpty(b) && !IsLocal(b)) _lastGoodBase = b;
+        }
+
+        // Short label for the source shown in logs / UI header.
+        public static string SourceLabel(string baseStr)
+        {
+            if (string.IsNullOrEmpty(baseStr)) return "";
+            if (IsLocal(baseStr)) return "本地/自定义";
+            try
+            {
+                string h = new Uri(baseStr).Host.ToLowerInvariant();
+                if (h == "raw.githubusercontent.com" || h == "github.com") return "GitHub 直连";
+                if (baseStr.IndexOf("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    baseStr.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return h + " 镜像";
+                return h;
+            }
+            catch { return baseStr; }
+        }
+
         public static string FetchText(string baseStr, string rel)
         {
             // baseStr may point at the repo root (…/SteamLAN/main) or directly at its
@@ -1007,14 +1392,15 @@ namespace SteamLAN
                 }
                 throw new Exception("本地找不到文件：" + p);
             }
+            int tmo = GitHubMirror.IsMirrorBase(baseStr) ? 6000 : 12000;
             try
             {
-                return HttpGetText(baseStr.TrimEnd('/') + "/" + rel, 12000);
+                return HttpGetText(baseStr.TrimEnd('/') + "/" + rel, tmo);
             }
             catch (Exception ex)
             {
                 if (rel2 == null) throw;
-                try { return HttpGetText(baseStr.TrimEnd('/') + "/" + rel2, 12000); }
+                try { return HttpGetText(baseStr.TrimEnd('/') + "/" + rel2, tmo); }
                 catch { throw ex; }
             }
         }
@@ -1072,26 +1458,32 @@ namespace SteamLAN
         {
             sourceUsed = null;
             error = null;
-            List<string> bases = new List<string>();
-            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
-            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
-            else foreach (string m in Mirrors) bases.Add(m);
+            List<string> bases = RepoBases();
+            // same-session preference: try the base that worked last time first
+            if (!string.IsNullOrEmpty(_lastGoodBase))
+            {
+                int k = bases.FindIndex(delegate(string x) { return string.Equals(x, _lastGoodBase, StringComparison.OrdinalIgnoreCase); });
+                if (k > 0) { string t = bases[k]; bases.RemoveAt(k); bases.Insert(0, t); }
+            }
 
-            string lastErr = null;
+            List<string> tried = new List<string>();
             foreach (string b in bases)
             {
                 try
                 {
                     List<Preset> list = LoadFromBase(b);
                     sourceUsed = b;
+                    SetLastGoodBase(b);
                     return list;
                 }
                 catch (Exception ex)
                 {
-                    lastErr = ex.Message;
+                    tried.Add(SourceLabel(b) + "：" + GitHubMirror.ShortErr(ex.Message, 60));
                 }
             }
-            error = lastErr == null ? "没有可用的兼容列表来源" : lastErr;
+            error = tried.Count == 0 ? "没有可用的兼容列表来源"
+                : "没有可用的兼容列表来源（" + string.Join("；", tried.ToArray()) + "）";
+            if (error.Length > 260) error = error.Substring(0, 260) + "…";
             return new List<Preset>();
         }
 
@@ -1195,20 +1587,13 @@ namespace SteamLAN
             return u;
         }
 
-        // download to file with progress callback (done, total; total may be 0 if unknown)
-        public static void DownloadToFile(string url, string destPath, long expectedSize, Action<long, long> progress)
+        public static string LastDownloadSource = "";
+
+        static void DownloadOne(string url, string destPath, long expectedSize, int timeoutMs, Action<long, long> progress)
         {
-            if (IsLocal(url))
-            {
-                if (!File.Exists(url)) throw new Exception("本地找不到组件文件：" + url);
-                long len = new FileInfo(url).Length;
-                File.Copy(url, destPath, true);
-                if (progress != null) progress(len, len);
-                return;
-            }
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = UserAgent();
-            req.Timeout = 30000;
+            req.Timeout = timeoutMs;
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
             req.AutomaticDecompression = DecompressionMethods.None;
@@ -1238,6 +1623,60 @@ namespace SteamLAN
                     if (progress != null) progress(done, total > 0 ? total : done);
                 }
             }
+        }
+
+        // download to file with progress callback (done, total; total may be 0 if unknown).
+        // v1.6: GitHub URLs go through GitHubMirror (direct -> mirrors); size (and the
+        // optional sha256) are verified per candidate so a bad/error-page mirror response
+        // falls through to the next source.
+        public static void DownloadToFile(string url, string destPath, long expectedSize, Action<long, long> progress)
+        {
+            DownloadToFile(url, destPath, expectedSize, null, progress);
+        }
+
+        public static void DownloadToFile(string url, string destPath, long expectedSize, string expectedSha256, Action<long, long> progress)
+        {
+            if (IsLocal(url))
+            {
+                if (!File.Exists(url)) throw new Exception("本地找不到组件文件：" + url);
+                long len = new FileInfo(url).Length;
+                File.Copy(url, destPath, true);
+                LastDownloadSource = "本地";
+                if (progress != null) progress(len, len);
+                return;
+            }
+            List<GitHubMirror.Candidate> cands = GitHubMirror.Expand(url);
+            List<string> tried = new List<string>();
+            for (int i = 0; i < cands.Count; i++)
+            {
+                GitHubMirror.Candidate c = cands[i];
+                try
+                {
+                    DownloadOne(c.Url, destPath, expectedSize, c.Direct ? 30000 : 8000, progress);
+                    if (expectedSize > 0)
+                    {
+                        long actual = new FileInfo(destPath).Length;
+                        if (actual != expectedSize)
+                            throw new Exception("大小不符（期望 " + expectedSize + "，实际 " + actual + "）");
+                    }
+                    if (!string.IsNullOrEmpty(expectedSha256))
+                    {
+                        string sha = Core.Sha256Hex(destPath);
+                        if (!string.Equals(sha, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("sha256 不一致");
+                    }
+                    GitHubMirror.MarkGood(c);
+                    LastDownloadSource = c.Label;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    tried.Add(c.Label + "：" + GitHubMirror.ShortErr(ex.Message, 50));
+                    try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                }
+            }
+            if (tried.Count == 0) tried.Add("直连：无可用下载源");
+            throw new Exception("下载失败（" + string.Join("；", tried.ToArray()) + "）");
         }
     }
 
@@ -1438,7 +1877,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.5";
+        public const string Version = "1.6";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -1795,7 +2234,7 @@ namespace SteamLAN
                     string from = "从" + (isMirror ? " " : "") + label;
                     Report(report, p0, "正在" + from + "下载 Radmin VPN" + (tool.Size > 0 ? "（" + SizeText(tool.Size) + "）" : "") + "…");
                     int lastP = -1;
-                    PresetClient.DownloadToFile(url, destPath, tool.Size, delegate(long done, long total)
+                    PresetClient.DownloadToFile(url, destPath, tool.Size, tool.Sha256, delegate(long done, long total)
                     {
                         if (total <= 0) total = tool.Size;
                         int pct = total > 0 ? (int)(done * 100 / total) : 0;
@@ -2742,13 +3181,16 @@ namespace SteamLAN
                     if (string.IsNullOrEmpty(url)) throw new Exception("preset 缺少组件下载地址：" + c.Id);
                     Report(report, p0, "下载：" + c.Name + (c.Size > 0 ? "（" + SizeText(c.Size) + "）" : "") + "…");
                     int lastP = -1;
-                    PresetClient.DownloadToFile(url, zip, c.Size, delegate(long done, long total)
+                    PresetClient.DownloadToFile(url, zip, c.Size, c.Sha256, delegate(long done, long total)
                     {
                         if (total <= 0) total = c.Size;
                         int pct = total > 0 ? (int)(done * 100 / total) : 0;
                         int pp = p0 + (int)(pct * (span * 0.55) / 100.0);
                         if (pp != lastP) { lastP = pp; Report(report, pp, "下载：" + c.Name + " " + pct + "%"); }
                     });
+                    string dlSrc = PresetClient.LastDownloadSource;
+                    if (!string.IsNullOrEmpty(dlSrc) && dlSrc != "直连" && dlSrc != "本地")
+                        Report(report, p0, "来源：" + dlSrc + "（下载：" + c.Name + "）");
                     if (c.Size > 0)
                     {
                         long actualSize = new FileInfo(zip).Length;
@@ -4139,10 +4581,9 @@ namespace SteamLAN
         {
             string s = _presetsSource ?? "";
             if (s.Length == 0) return "";
-            if (s.IndexOf("jsdelivr", StringComparison.OrdinalIgnoreCase) >= 0) return "jsDelivr";
-            if (s.IndexOf("githubusercontent", StringComparison.OrdinalIgnoreCase) >= 0) return "GitHub";
-            if (s.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0) return "GitHub";
-            return "本地/自定义";
+            string lbl = PresetClient.SourceLabel(s);
+            if (lbl == "GitHub 直连") return "GitHub";
+            return lbl;
         }
 
         GameItem Selected { get { return (_sel >= 0 && _sel < _items.Count) ? _items[_sel] : null; } }
@@ -5623,7 +6064,7 @@ namespace SteamLAN
     class SettingsDialog : Form
     {
         const int LOGIC_W = 560;
-        const int LOGIC_H = 330;
+        const int LOGIC_H = 470;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -5631,11 +6072,13 @@ namespace SteamLAN
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
         float _s = 1f;
-        TextBox _txtKey;
+        TextBox _txtKey, _txtMirror;
         FlatButton _btnSave, _btnClear, _btnCancel;
+        FlatButton _btnMirAuto, _btnMirOff, _btnMirCustom;
         Font _fTitle, _fBody, _fSmall, _fTiny, _fButton;
         string _statusText = "";
         string _msg = "";
+        string _mirMode = "auto";
         Color _msgColor = P.Sub;
 
         public string Message = "";
@@ -5687,10 +6130,50 @@ namespace SteamLAN
             _btnClear.Click += delegate(object s, EventArgs e) { OnClear(); };
             _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
 
+            // v1.6: GitHub mirror option (auto / off / custom prefix)
+            _mirMode = GitHubMirror.Mode();
+            _btnMirAuto = Make("自动（推荐）", false);
+            _btnMirOff = Make("关闭（只直连）", false);
+            _btnMirCustom = Make("自定义前缀", false);
+            Controls.Add(_btnMirAuto);
+            Controls.Add(_btnMirOff);
+            Controls.Add(_btnMirCustom);
+            _btnMirAuto.Click += delegate(object s, EventArgs e) { SetMirrorMode("auto"); };
+            _btnMirOff.Click += delegate(object s, EventArgs e) { SetMirrorMode("off"); };
+            _btnMirCustom.Click += delegate(object s, EventArgs e) { SetMirrorMode("custom"); };
+
+            _txtMirror = new TextBox();
+            _txtMirror.BorderStyle = BorderStyle.None;
+            _txtMirror.BackColor = P.Field;
+            _txtMirror.ForeColor = P.Text;
+            _txtMirror.Font = new Font("Microsoft YaHei UI", 9.5f);
+            _txtMirror.AutoSize = false;
+            string cp = GitHubMirror.CustomPrefix();
+            _txtMirror.Text = cp.Length > 0 ? cp : "https://gh-proxy.com/";
+            Controls.Add(_txtMirror);
+            SetMirrorMode(_mirMode);
+
             this.Shown += delegate(object s, EventArgs e)
             {
                 try { _txtKey.SelectionLength = 0; _txtKey.Focus(); } catch { }
             };
+        }
+
+        void SetMirrorMode(string m)
+        {
+            _mirMode = m == "off" || m == "custom" ? m : "auto";
+            _btnMirAuto.Accent = _mirMode == "auto";
+            _btnMirOff.Accent = _mirMode == "off";
+            _btnMirCustom.Accent = _mirMode == "custom";
+            _txtMirror.Visible = _mirMode == "custom";
+            Invalidate();
+        }
+
+        string MirrorDesc()
+        {
+            if (_mirMode == "off") return "关闭：只直连 GitHub（不自动走镜像）";
+            if (_mirMode == "custom") return "自定义前缀：只走你填的前缀（不行再试直连）";
+            return "自动：直连优先，失败/超时自动走镜像（gh-proxy.com、jsDelivr 等；列表 " + GitHubMirror.ListInfo + "）";
         }
 
         FlatButton Make(string caption, bool accent)
@@ -5718,35 +6201,35 @@ namespace SteamLAN
         void OnSave()
         {
             string k = (_txtKey.Text ?? "").Trim();
-            if (k.Length > 0)
+            string custom = (_txtMirror.Text ?? "").Trim();
+            if (_mirMode == "custom")
             {
-                try
+                if (custom.Length == 0)
                 {
-                    NexusClient.SaveApiKey(k);
-                    Message = "Nexus API Key 已保存（" + NexusClient.SettingsFile() + "）。";
-                    MessageIsError = false;
-                    DialogResult = DialogResult.OK;
-                    Close();
-                }
-                catch (Exception ex)
-                {
-                    _msg = "保存失败：" + ex.Message;
+                    _msg = "自定义镜像需要填前缀（如 https://gh-proxy.com/）。";
                     _msgColor = P.Err;
                     Invalidate();
+                    return;
                 }
-                return;
+                if (custom.IndexOf("://", StringComparison.Ordinal) < 0 && !custom.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    custom = "https://" + custom;
             }
-            if (NexusClient.GetSavedApiKey().Length > 0)
+            try
             {
-                Message = "未修改 Nexus API Key。";
+                bool keyChanged = false;
+                if (k.Length > 0) { NexusClient.SaveApiKey(k); keyChanged = true; }
+                GitHubMirror.SaveSettings(_mirMode, _mirMode == "custom" ? custom : "");
+                Message = keyChanged ? "设置已保存（Nexus API Key + GitHub 加速镜像）。" : "设置已保存（GitHub 加速镜像；Nexus API Key 未修改）。";
                 MessageIsError = false;
                 DialogResult = DialogResult.OK;
                 Close();
-                return;
             }
-            _msg = "请输入 Nexus API Key，或点「取消」。";
-            _msgColor = P.Err;
-            Invalidate();
+            catch (Exception ex)
+            {
+                _msg = "保存失败：" + ex.Message;
+                _msgColor = P.Err;
+                Invalidate();
+            }
         }
 
         void OnClear()
@@ -5783,9 +6266,13 @@ namespace SteamLAN
             }
             catch { }
             _txtKey.Bounds = new Rectangle(S(34), S(186), S(492), S(24));
-            _btnSave.Bounds = new Rectangle(S(24), S(266), S(96), S(38));
-            _btnClear.Bounds = new Rectangle(S(130), S(266), S(156), S(38));
-            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(266), S(90), S(38));
+            _btnMirAuto.Bounds = new Rectangle(S(24), S(282), S(136), S(30));
+            _btnMirOff.Bounds = new Rectangle(S(168), S(282), S(140), S(30));
+            _btnMirCustom.Bounds = new Rectangle(S(316), S(282), S(112), S(30));
+            _txtMirror.Bounds = new Rectangle(S(34), S(344), S(492), S(24));
+            _btnSave.Bounds = new Rectangle(S(24), S(410), S(96), S(38));
+            _btnClear.Bounds = new Rectangle(S(130), S(410), S(156), S(38));
+            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(410), S(90), S(38));
             ResumeLayout(false);
             Invalidate();
         }
@@ -5839,7 +6326,7 @@ namespace SteamLAN
             using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
             using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
 
-            DrawOne(g, "设置 · Nexus Mods API Key", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
+            DrawOne(g, "设置 · Nexus API Key / GitHub 加速镜像", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
             string info =
@@ -5859,8 +6346,29 @@ namespace SteamLAN
                 using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
             }
             if (_msg.Length > 0)
-                DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(228), S(512), S(20)), _msgColor,
+                DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(224), S(512), S(20)), _msgColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+            DrawOne(g, "GitHub 加速镜像（国内直连 GitHub 不畅时；列表 manager/mirrors.json 可更新）：", _fSmall, new Rectangle(S(24), S(252), S(512), S(18)), P.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            DrawOne(g, MirrorDesc(), _fTiny, new Rectangle(S(24), S(316), S(512), S(30)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+            if (_mirMode == "custom")
+            {
+                using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(334f), SF(512f), SF(34f)), SF(8f)))
+                {
+                    using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                    using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+                }
+                if (_txtMirror.Text.Trim().Length == 0)
+                    DrawOne(g, "https://gh-proxy.com/", _fSmall, new Rectangle(S(34), S(338), S(480), S(24)), P.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+            else
+            {
+                DrawOne(g, "（当前 " + GitHubMirror.Describe() + "）", _fTiny, new Rectangle(S(24), S(348), S(512), S(18)), P.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
         }
     }
 }

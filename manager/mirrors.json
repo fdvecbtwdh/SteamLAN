@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "updated": "2026-12-28",
+  "note": "GitHub mirror fallback list for SteamLAN Manager (built-in defaults in ManagerGui.cs match this file). prefix_mirrors: prefix + original GitHub URL (raw / release download / github.com raw). raw_cdns: repo-root templates for raw files (path appended; GitHub repo files only, NOT release assets). Update this file on main to rotate mirrors without shipping a new exe.",
+  "prefix_mirrors": [
+    "https://gh-proxy.com/",
+    "https://gh-proxy.org/",
+    "https://fastgit.cc/",
+    "https://ghproxy.imciel.com/",
+    "https://github.ednovas.xyz/",
+    "https://tvv.tw/",
+    "https://xsadwsd.kdns.fr/",
+    "https://gh.gh-proxy.cn/github/"
+  ],
+  "raw_cdns": [
+    "https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+    "https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+    "https://gcore.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/"
+  ]
+}

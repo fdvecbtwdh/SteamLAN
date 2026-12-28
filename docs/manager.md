@@ -1,11 +1,12 @@
-# SteamLAN 管理器（v1.5，薄客户端）
+# SteamLAN 管理器（v1.6，薄客户端）
 
-> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.5.exe`（159,744 字节，sha256 `25dd78aa…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 159,744 B）。
+> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 170,496 B）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
 > v1.2 → v1.3：Defilade 新增 **DefiladeSE**（前置）与 **Cheat & Sandbox Menu**（依赖 DefiladeSE）两个 mod：组件卡片下方新增**可折叠 MOD 区块**（`MOD（2）▾`）、组件 **详情** 弹窗（作者/版本/大小/依赖/来源页/完整说明）、`requires` 依赖（自动勾选/先装/卸载拦截、全部卸载按依赖逆序）。详见 §9。Radmin VPN 状态区分 **运行中 / 未运行**，已装未运行时多一个「运行」按钮。详见 §8。
 > v1.4 → v1.5：标题栏在关闭 × 左边新增 **最小化「—」** 与 **最大化/还原「□/▣」** 两个按钮（FlatButton，hover/点击样式与其它按钮一致）；最小化 = WindowState = Minimized，点任务栏还原（ShowInTaskbar = true）；最大化 = **等比放大到工作区能放下的最大尺寸**（保持 800:690，布局与字体按 _s 同步重建 RebuildFonts()，窗口在工作区居中，再点按钮或双击标题栏还原；因为自绘布局是固定比例，不做拉伸变形）；双击标题栏（y < 74 逻辑像素、非按钮区域）切换最大化/还原（OnMouseDown e.Clicks>=2 + WM_NCLBUTTONDBLCLK/HTCAPTION）；Esc 关闭 / 拖动 / F5 / Enter 等原有行为不变。截图 docs/ui-manager-v1.5.png。
+> v1.5 → v1.6：**GitHub 加速镜像兜底**。国内直连 GitHub 不通时，拉 presets / tools / latest.json、下载组件 zip、下载管理器更新 exe、Radmin 镜像都自动改走镜像：manager/mirrors.json（仓库里可随时更新，内置默认与文件一致）给出 **前缀式镜像**（https://gh-proxy.com/ 等：把原始 GitHub URL 整个接在前缀后，raw / release 下载都行）和 **raw CDN 模板**（jsDelivr / fastly / gcore，只用于仓库 raw 文件）；顺序 直连 → 上次成功的源 → 前缀镜像 → raw CDN，每个源短超时（文本 6s / 镜像连接 8s），失败/超时/明显错误页（大小或 sha256 不符）自动换下一个；同一会话优先用上次成功的源。设置里新增「GitHub 加速镜像：自动（默认）/ 关闭（只直连）/ 自定义前缀」，界面「来自 …」和安装日志 来源：gh-proxy.com 镜像 显示实际用的源。详见 §12。截图 docs/ui-manager-v1.6-settings.png。
 > v1.3 → v1.4：**组件下载 Nexus 优先、失败/超时回退 GitHub 仓库**（可复用的 Nexus 客户端 + 标题栏「设置」里填 Nexus API Key，见 §10）；**管理器 EXE 自动更新**（启动时异步检查 `manager/latest.json`，标题栏右上角提示 `发现新版本 vX.Y · 立即更新`，下载校验后替换自身并重启，见 §11）。`--version` / `--check-update` CLI。
 > 面向玩家的使用说明：[`manager/README.md`](../manager/README.md)。
 
@@ -385,8 +386,8 @@ python manager\build_manager.py
 ```
 
 - 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；参数 `/target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:manager\app.manifest /win32icon:manager\assets\steamlan.ico`，引用 `System`、`System.Core`、`System.Drawing`、`System.Windows.Forms`、`System.IO.Compression`、`System.IO.Compression.FileSystem`、`System.Web.Extensions`。
-- 输出 `dist\SteamLAN-Manager-v1.5.exe`（159,744 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（v1.5 记录 `25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
-- 源码：`manager/ManagerGui.cs`（约 5,510 行，C# 5）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
+- 输出 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（v1.6 记录 `7c331e2b0f637017b1bb1b74ba054cea32e3bf532ba5fb3ecc532011ab66ac76`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
+- 源码：`manager/ManagerGui.cs`（约 6,000 行，C# 5）、`manager/mirrors.json`（v1.6 镜像列表）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
 
 ### 7.2 组件 zip（Defilade）
 
@@ -813,12 +814,12 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 ```json
 {
   "schema": 1,
-  "version": "1.5",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.5/SteamLAN-Manager-v1.5.exe",
+  "version": "1.6",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.6/SteamLAN-Manager-v1.6.exe",
   "mirror_url": "",
-  "size": 159744,
-  "sha256": "25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1",
-  "notes": "v1.5：窗口基本功能（最小化/最大化/还原、双击标题栏、任务栏还原）",
+  "size": 170496,
+  "sha256": "7c331e2b0f637017b1bb1b74ba054cea32e3bf532ba5fb3ecc532011ab66ac76",
+  "notes": "v1.6：GitHub 镜像站兜底（国内直连不了也能拉 presets/组件/更新；镜像列表 manager/mirrors.json 可更新；设置里可切换 自动/关闭/自定义前缀）",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }
 ```
@@ -831,7 +832,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 | `size` / `sha256` | **必填**：新 EXE 的字节数（>0）/ sha256（64 位十六进制）。`Load()` 里校验格式（缺失/非法 → `[update] ERROR: manager/latest.json 缺少有效的 size` 或 `…sha256…`，rc=1，GUI 静默不提示）；下载后必须与实际文件完全一致，不符删掉临时文件并试下一个地址/报错，**绝不替换** |
 | `notes` / `page` | 备注 / 发布页（CLI `--check-update` 打印 notes；GUI 暂只显示版本号） |
 
-检查时机与行为：GUI 启动后 `Shown` 里异步拉取（不卡界面；失败静默）；有新版 → 标题栏右上角出现金色按钮 `发现新版本 vX.Y · 立即更新`（`_btnUpdate`，位置 566,49,210,23 逻辑像素）。`--check-update` CLI 打印结果；`--version` 打印 `SteamLAN Manager v1.5`。`STEAMLAN_UPDATE_DISABLE=1` 可关闭启动检查。`old exe` 清理：每次启动 `Core.CleanupOldExe()` 在命名互斥量（`SteamLAN_Manager_SelfUpdate`）保护下删除同目录 `<exe>.old` / `<exe>.old-*` / `<exe>.new`（上次自更新留下的）；如果另一个实例正在更新中（拿不到锁）就跳过清理；如果当前 EXE 缺失但 `.old` 在（替换中途崩溃），把 `.old` 改回原名。
+检查时机与行为：GUI 启动后 `Shown` 里异步拉取（不卡界面；失败静默）；有新版 → 标题栏右上角出现金色按钮 `发现新版本 vX.Y · 立即更新`（`_btnUpdate`，位置 566,49,210,23 逻辑像素）。`--check-update` CLI 打印结果；`--version` 打印 `SteamLAN Manager v1.6`。`STEAMLAN_UPDATE_DISABLE=1` 可关闭启动检查。`old exe` 清理：每次启动 `Core.CleanupOldExe()` 在命名互斥量（`SteamLAN_Manager_SelfUpdate`）保护下删除同目录 `<exe>.old` / `<exe>.old-*` / `<exe>.new`（上次自更新留下的）；如果另一个实例正在更新中（拿不到锁）就跳过清理；如果当前 EXE 缺失但 `.old` 在（替换中途崩溃），把 `.old` 改回原名。
 
 ### 11.2 更新流程（下载 → 校验 → 替换自身 → 重启）
 
@@ -858,7 +859,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 
 构建：`python manager\build_manager.py` → `[done] …\dist\SteamLAN-Manager-v1.5.exe` / `total = 159744 bytes  sha256=25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1`（v1.5 窗口按钮改动）。
 
-- `--version` → `SteamLAN Manager v1.5`。
+- `--version` → `SteamLAN Manager v1.6`。
 - 真实 GitHub：`--check-update` → `[update] source=https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main current=1.4 latest=1.4 newer=0` / `[update] OK` rc=0（`manager/latest.json` 已 push main；最终构建 hash 的提交）。
 - 本地假源：`STEAMLAN_UPDATE_BASE=<dir with manager/latest.json version=9.9 url=<fake exe> size sha256>` → `--check-update`：`[update] source=… current=1.4 latest=9.9 newer=1` + `url=… size=157696 sha256=84826a92… notes=本地测试用假版本 v9.9（自更新验证）` rc=0；不存在目录 → `[update] ERROR: 本地找不到文件：C:\no_such_dir_update\manager\latest.json` rc=1。
 - 假源缺 `size`/`sha256`：`latest.json` 写 `"size": 0, "sha256": ""` → `[update] ERROR: manager/latest.json 缺少有效的 size` rc=1（`Load()` 拒绝不合规的更新信息）。
@@ -873,11 +874,74 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 
 **没验证 / 说明**：真实 v1.4 GitHub Release 资产还没发（Release 由协调者发布；`latest.json` 里的 `url` 是约定地址，发布后即可用；当前 `--check-update` 因版本相同不会下载）。写入 Program Files 等只读目录的权限失败路径只看过代码（本机在临时可写目录测试）；`Process.Start` 失败的回滚分支与多实例互斥只做了代码审查，没有在真机上分别制造这两种失败；更新过程中关闭窗口没测。
 
-## 12. 验证记录（v1.1，2026-12-28）
+## 12. GitHub 加速镜像（v1.6）
+
+### 12.1 机制
+
+国内直连不了 GitHub 时，所有走 GitHub 的访问（拉 `presets/index.json` + `presets/<id>.json` + `presets/tools.json`、拉 `manager/latest.json`、下载组件 zip（预设 `url` / `mirror_url`）、下载管理器更新 exe、Radmin VPN 的 GitHub 镜像）都自动按顺序尝试：
+
+1. **直连**（`raw.githubusercontent.com` / `github.com` / `githubusercontent` 等）；
+2. 上次成功的镜像（同一会话记住上次成功的源，下次优先）；
+3. **前缀式镜像**（`prefix_mirrors`）：把原始 GitHub URL 整个接在前缀后面，例如 `https://gh-proxy.com/https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip`；raw 与 release 附件都适用；
+4. **raw CDN 模板**（`raw_cdns`，只用于仓库 raw 文件，不能下 release 附件）：模板 + 仓库内路径，例如 `https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/presets/defilade.json`（另有 fastly / gcore）。
+
+每个源带短超时（文本 6 秒、下载连接 8 秒、直连 12/30 秒）；失败、超时、返回错误页都换下一个源。**校验不变**：下载组件/安装包/更新 exe 时每个候选下载完都过 `size` + `sha256`，不符就删文件换下一个源；都失败时报错里列出每个源的结果（简短，如 `直连：…；gh-proxy.com 镜像：…`）。文本请求失败时 `presets`/`tools`/`latest` 的错误也会列每条源的结果；成功时界面/日志显示实际来源（GUI 顶部 `· 来自 gh-proxy.com 镜像`；安装日志 `来源：gh-proxy.com 镜像（下载：…）`；CLI `[presets] mirror=gh-proxy.com 镜像` / `[update] mirror=…`）。
+
+### 12.2 `manager/mirrors.json`（可随时在仓库里更新，不用重发 EXE）
+
+```json
+{
+  "schema": 1,
+  "updated": "2026-12-28",
+  "prefix_mirrors": [
+    "https://gh-proxy.com/", "https://gh-proxy.org/", "https://fastgit.cc/",
+    "https://ghproxy.imciel.com/", "https://github.ednovas.xyz/",
+    "https://tvv.tw/", "https://xsadwsd.kdns.fr/", "https://gh.gh-proxy.cn/github/"
+  ],
+  "raw_cdns": [
+    "https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+    "https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
+    "https://gcore.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/"
+  ]
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `prefix_mirrors` | 前缀式镜像（`前缀 + 原始 GitHub URL`）；列表顺序 = 尝试顺序。只接受 http(s) |
+| `raw_cdns` | 仓库 raw 文件的 CDN 模板（`模板 + 仓库内相对路径`，如 `presets/defilade.json`、`manager/latest.json`）；只用于仓库 raw 文件，不用于 release 附件 |
+| `schema` / `updated` | 记录用 |
+
+管理器内置一份与文件相同的默认列表（`GitHubMirror.DefaultPrefixes` / `DefaultRawCdns`）。首次需要走镜像的会话会尝试从各源拉 `manager/mirrors.json`（直连 → 前缀镜像 → raw CDN，5 秒/个），拿到就用最新列表，拿不到就用内置默认（不会因列表拉不到而失败）。已知失效的旧镜像（ghproxy.net、ghfast.top、ghproxy.cc、mirror.ghproxy.com、gitclone.com、moeyy.xyz、hub.gitmirror.com 等）不放进列表。
+
+### 12.3 设置：GitHub 加速镜像
+
+标题栏「设置」里新增三项（与 Nexus API Key 同对话框，`%APPDATA%\SteamLAN\settings.json`）：
+
+| 选项 | settings.json | 行为 |
+| --- | --- | --- |
+| 自动（默认） | （不写 key） | 直连优先，失败自动走镜像 |
+| 关闭（只直连） | `"github_mirror":"off"` | 只直连 GitHub，不走镜像 |
+| 自定义前缀 | `"github_mirror":"custom"` + `"github_mirror_custom":"https://.../"` | 只走这个前缀（失败再试直连） |
+
+设置对话框里还显示当前生效方式与镜像列表来源（内置默认 / mirrors.json）。测试钩子（环境变量）：`STEAMLAN_MIRROR_MODE`（auto/off/custom，覆盖设置）、`STEAMLAN_MIRROR_CUSTOM`、`STEAMLAN_GH_DIRECT_BLOCK=1`（模拟直连被墙，跳过所有直连候选）、`STEAMLAN_MIRROR_PREFIXES`（逗号分隔的前缀列表覆盖）。
+
+### 12.4 验证记录（2026-12-28，v1.6，最终构建 `7c331e2b…`，本机走系统代理）
+
+| 场景 | 命令 / 环境 | 结果 |
+| --- | --- | --- |
+| 直连不可达 · presets | `STEAMLAN_GH_DIRECT_BLOCK=1 --scan`（不设 `STEAMLAN_PRESETS_BASE`） | rc=0；`[presets] source=https://gh-proxy.com/https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main count=2`、`[presets] mirror=gh-proxy.com 镜像`；2 个预设 + 51 个游戏正常列出（真实走 gh-proxy.com） |
+| 直连不可达 · latest.json | `STEAMLAN_GH_DIRECT_BLOCK=1 --check-update` | rc=0；`[update] source=https://gh-proxy.com/…/main current=1.6 latest=1.5 newer=0`、`[update] mirror=gh-proxy.com 镜像` |
+| 直连不可达 · 组件 zip | `STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_PRESETS_BASE=<repo>\presets --install --dir D:\SteamLANTest\defilade_mods --components lan`（lan zip 是 `github.com/…/releases/download/components-v1/…`） | rc=0，33s；日志 `来源：gh-proxy.com 镜像（下载：联机补丁（SteamLAN））`、`已安装…`；8→15 项；`--uninstall` rc=0 → 8 项；cheatmenu/defiladese 同样 `来源：gh-proxy.com 镜像`（两组件各出现一次） |
+| 直连不可达 · 更新 exe（完整 GUI 自更新） | 本地假 `latest.json`：version=9.9、url=`https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.4/SteamLAN-Manager-v1.4.exe`（真实 release 资产，size 157696 / sha256 `a2beaba5…`），`STEAMLAN_UPDATE_BASE=<本地>` + `STEAMLAN_GH_DIRECT_BLOCK=1`，v1.6 复制到临时目录启动，点 `发现新版本 v9.9 · 立即更新` | 标题栏出现更新提示；点后经 gh-proxy.com 镜像下载并校验 size+sha256 → 替换并重启：旧 PID 33012 退出、新 PID 32248，目录只剩 `SteamLAN-Manager-v1.6.exe`（157,696 B，即下载到的 v1.4），`--version` → `SteamLAN Manager v1.4` |
+| GUI 设置 | 「设置」对话框（`docs/ui-manager-v1.6-settings.png`） | 显示「GitHub 加速镜像」3 个选项（自动/关闭/自定义前缀）+ 说明 + 当前方式；点「自定义前缀」出现前缀输入框（默认 `https://gh-proxy.com/`）；取消后 `settings.json` 仍 `{}` |
+
+**没验证 / 说明**：只在「直连被模拟禁用（`STEAMLAN_GH_DIRECT_BLOCK=1`）+ 真实 gh-proxy.com（本机经系统代理）」下验证了镜像路径；没有在真正被墙的网络上测，也**没有逐一测其它前缀镜像（gh-proxy.org / fastgit.cc / tvv.tw 等）是否仍可用**（它们来自 2026-12 的公开列表，失效的在 `manager/mirrors.json` 里删掉即可，不用重发 EXE）；raw CDN（jsDelivr）路径在直连可用时不会触发（`mirrors.json` 的读取顺序里它是前缀镜像之后的候选）；`presets/tools.json`（Radmin）与前缀镜像组合同理走 `RepoBases`/`DownloadToFile`，未单独跑 `--radmin-download`。
+## 13. 验证记录（v1.1，2026-12-28）
 
 测试副本 `D:\SteamLANTest\defilade_inst` = 原版目录 hardlink 拷贝（`Defilade.exe` / `.pck` 硬链，其余拷贝；`steam_api64.dll` = Valve 原版 319,128 B，sha256 `8de54d32508e216c…`）。**全程没碰正版目录** `D:\SteamLibrary\steamapps\common\Defilade`（验证后仍是 8 项、原版 sha `8de54d32…`）。
 
-### 12.1 构建
+### 13.1 构建
 
 ```
 [done] C:\Users\gusiy\orca\workspaces\SteamLAN\cowfish\dist\SteamLAN-Manager-v1.1.exe
@@ -888,14 +952,14 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 [presets] updated …\presets\defilade.json
 ```
 
-### 12.2 GitHub 侧
+### 13.2 GitHub 侧
 
 - `gh release create components-v1 dist\defilade-lan-v1.zip dist\defilade-zh-v0.5.2.zip --latest=false` → `https://github.com/fdvecbtwdh/SteamLAN/releases/tag/components-v1`；`gh release list`：`components-v1`（非 Latest）、`v1.0`（Latest，保留）。
 - `gh release view components-v1`：`defilade-lan-v1.zip 3730702`、`defilade-zh-v0.5.2.zip 23933236`。
 - `curl -L …/components-v1/defilade-lan-v1.zip` → `200 3730702`，落盘 sha256 = `9fa31b8b…`（与预设一致）；zh → `HTTP/1.1 200 OK`、`Content-Length: 23933236`。
 - `curl https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main/presets/index.json` / `presets/defilade.json` → 200，内容与仓库一致。
 
-### 12.3 CLI（真实 GitHub，不设任何 env）
+### 13.3 CLI（真实 GitHub，不设任何 env）
 
 ```
 > SteamLAN-Manager-v1.1.exe --scan
@@ -913,7 +977,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 
 装完：18 项 = 8 个原文件（`steam_api64.dll` 换成 proxy）+ lan 新增 7 个（`steam_api64_orig.dll`、`steam_api64_valve_backup.dll`、`steam_settings\`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`、`SteamLAN_lan.json`、`SteamLAN_安装信息.txt`）+ zh 新增 3 个（`hid.dll`、`defilade_zh\`、`SteamLAN_zh.json`）；`steam_settings\configs.user.ini` = `account_name=gusiy` / `account_steamid=76561198327211618` / `language=schinese`；`steam_api64.dll` sha `ca0cb9de…`（proxy）、`steam_api64_valve_backup.dll` = 原版 `8de54d32…`。
 
-### 12.4 CLI（本地 base：`STEAMLAN_PRESETS_BASE=<repo>\presets` + `STEAMLAN_ASSETS_BASE=<repo>\dist`）
+### 13.4 CLI（本地 base：`STEAMLAN_PRESETS_BASE=<repo>\presets` + `STEAMLAN_ASSETS_BASE=<repo>\dist`）
 
 | 操作 | 结果 |
 | --- | --- |
@@ -930,14 +994,14 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 | 同上 + `--install` | rc=1；`[install] ERROR: 读取兼容列表失败：本地找不到文件：C:\no_such_dir\presets\index.json` |
 | 全部卸载后 | 8 项，`steam_api64.dll` `8de54d32…`，无 `SteamLAN_*.json` / `SteamLAN_安装信息.txt` |
 
-### 12.5 GUI（真实 GitHub，150% DPI，1200×810 截图）
+### 13.5 GUI（真实 GitHub，150% DPI，1200×810 截图）
 
 1. 不设 env 启动（本机 51 个游戏）：Defilade 置顶「已支持」，右栏两张组件卡片默认勾选（`v1 · 3.6 MB`、`v0.5.2 · 22.8 MB`），右上 `预设 1 个 · 来自 GitHub`；`docs/ui-manager.png`。
 2. `STEAMLAN_GAME_DIR=D:\SteamLANTest\defilade_inst` 启动 → 列表首项 `defilade_inst`（自定义目录）+ 原 `Defilade` 行（52 个游戏，其中已支持 2 个）→ 点「安装所选（2）」→ 约 20 s 后绿字 `✓ 安装完成：联机补丁（SteamLAN）、完整汉化 + 字体加粗（Defilade_zh v0.5.2）· Steam 切离线模式 → 启动游戏 → 多人游戏。`，两卡片显示「已安装」+「卸载」；目录 18 项、`SteamLAN_lan.json` + `SteamLAN_zh.json`、`steam_api64.dll` `ca0cb9de…`；`docs/ui-manager-installed.png`。
 3. 点「全部卸载」→ 按钮变红「确认全部卸载」+ 黄字 `再点一次「确认全部卸载」：将卸载全部组件并还原原版文件。`（`docs/ui-manager-confirm.png`）→ 再点一次 → 目录回到 8 项、`steam_api64.dll` `8de54d32…`。
 4. `STEAMLAN_PRESETS_BASE=C:\no_such_dir` 启动：右栏黄字提示 + 状态行红字 + 「安装所选」禁用（`docs/ui-manager-nopresets.png`）。
 
-### 12.6 装好的测试副本启动游戏（真实 GitHub 装的 lan+zh）
+### 13.6 装好的测试副本启动游戏（真实 GitHub 装的 lan+zh）
 
 带 `STEAMLAN_TRACE_FILE` 启动 `D:\SteamLANTest\defilade_inst\Defilade.exe`：
 
@@ -957,7 +1021,7 @@ nu  ConvertPingLocationToString(…, buf=…, size=1024) -> "fra=10+2" (len=8, �
 mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 ```
 
-## 13. 注意 / 没验证
+## 14. 注意 / 没验证
 
 - 所有安装/卸载测试都用 hardlink 测试副本 `D:\SteamLANTest\defilade_mods`（v1.3/v1.4 的测试命令从未把正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 当 `--dir` 或 `STEAMLAN_GAME_DIR`）。注意：v1.4 截图时观察到正版 Defilade 目录里已有一套 v1.3 装的 4 个组件（`SteamLAN_安装信息.txt` `version=1.3 installed=2026-12-28 20:41:23 components=lan,zh,defiladese,cheatmenu`，不是本 worker 的测试命令写的——可能是协调者/主人验收时点的）；如不想保留，用管理器「全部卸载」即可还原 8 项原版文件。
 - 「选择目录…」（FolderBrowserDialog）没有自动化点击；它和 `STEAMLAN_GAME_DIR` 走同一段「自定义目录」逻辑，后者已验证。

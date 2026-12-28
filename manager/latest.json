@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.5",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.5/SteamLAN-Manager-v1.5.exe",
+  "version": "1.6",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.6/SteamLAN-Manager-v1.6.exe",
   "mirror_url": "",
-  "size": 159744,
-  "sha256": "25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1",
-  "notes": "v1.5：窗口基本功能（最小化/最大化/还原、双击标题栏、任务栏还原）",
+  "size": 170496,
+  "sha256": "7c331e2b0f637017b1bb1b74ba054cea32e3bf532ba5fb3ecc532011ab66ac76",
+  "notes": "v1.6：GitHub 镜像站兜底（国内直连不了也能拉 presets/组件/更新；镜像列表 manager/mirrors.json 可更新；设置里可切换 自动/关闭/自定义前缀）",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }
