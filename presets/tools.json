@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "updated": "2026-12-28",
+  "tools": [
+    {
+      "id": "radmin-vpn",
+      "name": "Radmin VPN",
+      "version": "2.1.2",
+      "build": "2.1.4952.2",
+      "homepage": "https://www.radmin-vpn.com/",
+      "download_page": "https://www.radmin-vpn.com/",
+      "url": "https://download.radmin-vpn.com/download/files/Radmin_VPN_2.1.4952.2.exe",
+      "mirror_url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/radmin-vpn/Radmin_VPN_2.1.4952.2.exe",
+      "size": 55371080,
+      "sha256": "717a87141fd703bb58bb730d3282e31055bf4ea9c319177ade9b793974a7d5a4",
+      "installer": "inno"
+    }
+  ]
+}
