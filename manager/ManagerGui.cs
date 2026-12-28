@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.3  (thin client)
+// SteamLAN Manager v1.4  (thin client)
 // -----------------------------------------------------------------------------
 // Small standalone C# WinForms exe (no payload embedded).  Every start it:
 //   1. scans the local Steam libraries (registry + libraryfolders.vdf +
@@ -24,12 +24,14 @@
 // lives in presets/tools.json (fetched from the same mirrors as the presets).
 //
 // Command line (scripts / tests):
-//   SteamLAN-Manager-v1.3.exe --scan
-//   SteamLAN-Manager-v1.3.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-//   SteamLAN-Manager-v1.3.exe --uninstall [--dir <gameDir>] [--components a,b]
-//   SteamLAN-Manager-v1.3.exe --radmin-status
-//   SteamLAN-Manager-v1.3.exe --radmin-download [--out <file>]
-//   SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
+//   SteamLAN-Manager-v1.4.exe --scan
+//   SteamLAN-Manager-v1.4.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.4.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.4.exe --radmin-status
+//   SteamLAN-Manager-v1.4.exe --radmin-download [--out <file>]
+//   SteamLAN-Manager-v1.4.exe --radmin-install  [--dir <installDir>]
+//   SteamLAN-Manager-v1.4.exe --version
+//   SteamLAN-Manager-v1.4.exe --check-update
 // Environment:
 //   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
 //   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json (and presets/tools.json)
@@ -37,6 +39,11 @@
 //                          part of component asset URLs (uses the file name)
 //   STEAMLAN_NICK          nickname written into generated config (default %USERNAME%)
 //   STEAMLAN_PROXY         HTTP proxy for downloads, e.g. http://127.0.0.1:7890
+//   NEXUS_API_KEY          Nexus Mods API key (overrides %APPDATA%\SteamLAN\settings.json)
+//   STEAMLAN_NEXUS_API_BASE / STEAMLAN_NEXUS_TIMEOUT_MS
+//                          test hooks: override the Nexus API base URL / timeout (default 10000 ms)
+//   STEAMLAN_UPDATE_BASE   base URL or local directory with manager/latest.json (or latest.json)
+//   STEAMLAN_UPDATE_DISABLE=1  do not check for a manager update at startup
 //   STEAMLAN_RADMIN_STATE  test hook: "notinstalled" hides an existing install from detection
 //   STEAMLAN_RADMIN_OFFICIAL_URL / STEAMLAN_RADMIN_MIRROR_URL
 //                          test hooks: override the Radmin VPN download URLs (local path or URL)
@@ -84,8 +91,11 @@ namespace SteamLAN
                 Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
             }
             catch { }
+            // v1.4 auto-update: delete the leftover "<exe>.old" from a previous update
+            Core.CleanupOldExe();
             bool scan = false, install = false, uninstall = false;
             bool radminStatus = false, radminInstall = false, radminDownload = false;
+            bool showVersion = false, checkUpdate = false;
             string dir = null, nick = null, game = null, comps = null, outPath = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -97,11 +107,42 @@ namespace SteamLAN
                 else if (al == "--radmin-status") radminStatus = true;
                 else if (al == "--radmin-install") radminInstall = true;
                 else if (al == "--radmin-download") radminDownload = true;
+                else if (al == "--version") showVersion = true;
+                else if (al == "--check-update") checkUpdate = true;
                 else if (al == "--dir" && i + 1 < args.Length) dir = args[++i];
                 else if (al == "--nick" && i + 1 < args.Length) nick = args[++i];
                 else if (al == "--game" && i + 1 < args.Length) game = args[++i];
                 else if (al == "--components" && i + 1 < args.Length) comps = args[++i];
                 else if (al == "--out" && i + 1 < args.Length) outPath = args[++i];
+            }
+
+            if (showVersion)
+            {
+                Console.WriteLine("SteamLAN Manager v" + Core.Version);
+                return 0;
+            }
+            if (checkUpdate)
+            {
+                try
+                {
+                    string usrc, uerr;
+                    UpdateInfo ui = UpdateClient.Load(out usrc, out uerr);
+                    if (ui == null) throw new Exception(uerr ?? "检查更新失败");
+                    bool newer = UpdateClient.IsNewer(ui.Version, Core.Version);
+                    Console.WriteLine("[update] source=" + usrc + " current=" + Core.Version + " latest=" + ui.Version + " newer=" + (newer ? "1" : "0"));
+                    if (newer)
+                        Console.WriteLine("[update] url=" + ui.Url +
+                                          (string.IsNullOrEmpty(ui.MirrorUrl) ? "" : " mirror_url=" + ui.MirrorUrl) +
+                                          " size=" + ui.Size + " sha256=" + ui.Sha256 +
+                                          (string.IsNullOrEmpty(ui.Notes) ? "" : " notes=" + ui.Notes));
+                    Console.WriteLine("[update] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[update] ERROR: " + ex.Message);
+                    return 1;
+                }
             }
 
             if (radminStatus)
@@ -224,6 +265,22 @@ namespace SteamLAN
     }
 
     // ------------------------------------------------------------- presets
+    // v1.4: optional Nexus-first download config (preset component `nexus`).
+    // The Nexus zip is the upstream archive (no manifest.json): `expect` validates
+    // it, `remap` moves files, `backup`/`uninstall` describe how to replace/restore
+    // game files (same shape as the manifest fields; saved into SteamLAN_<id>.json).
+    class NexusConfig
+    {
+        public string Game = "";          // Nexus game domain, e.g. "defilade"
+        public int ModId;                 // Nexus mod id
+        public int FileId;                // 0 = pick latest MAIN file from files.json
+        public List<string> Expect = new List<string>();
+        public List<FileMap> Remap = new List<FileMap>();
+        public List<BackupRule> Backup = new List<BackupRule>();
+        public List<RestoreRule> Restore = new List<RestoreRule>();
+        public List<string> Remove = new List<string>();
+    }
+
     class ComponentDef
     {
         public string Id = "";
@@ -240,6 +297,8 @@ namespace SteamLAN
         public string Details = "";
         public string Kind = "";   // "" / "component" = core component card; "mod" = third-party mod (collapsible MOD section)
         public List<string> Requires = new List<string>();
+        // v1.4: Nexus-first download (null = GitHub repo zip only)
+        public NexusConfig Nexus;
     }
 
     // ------------------------------------------------------------- tools
@@ -347,6 +406,422 @@ namespace SteamLAN
         }
     }
 
+    // ------------------------------------------------------- Nexus Mods API v1
+    // Reusable Nexus-first download client for preset components with a `nexus`
+    // block.  API key: env NEXUS_API_KEY wins, else
+    // %APPDATA%\SteamLAN\settings.json ("nexus_api_key"; never echoed in UI).
+    // v1 API notes (see docs/manager.md §10):
+    //   GET /games/{game}/mods/{mod_id}/files.json            (metadata; free key OK)
+    //   GET /games/{game}/mods/{mod_id}/files/{id}/download_link.json
+    //       -> array of { name, short_name, URI }; Premium-only: free accounts
+    //          get HTTP 403 ("...for premium users only"), so we fall back.
+    class NexusResult
+    {
+        public int FileId;
+        public string Version = "";
+        public string Name = "";
+        public string FileName = "";
+        public string DownloadUrl = "";
+    }
+
+    static class NexusClient
+    {
+        public const string DefaultApiBase = "https://api.nexusmods.com/v1";
+        public const int DefaultTimeoutMs = 10000;
+
+        public static string SettingsDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SteamLAN");
+        }
+        public static string SettingsFile() { return Path.Combine(SettingsDir(), "settings.json"); }
+
+        static Dictionary<string, object> ReadSettings()
+        {
+            try
+            {
+                string p = SettingsFile();
+                if (!File.Exists(p)) return new Dictionary<string, object>();
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = ser.DeserializeObject(File.ReadAllText(p, Encoding.UTF8)) as Dictionary<string, object>;
+                return d ?? new Dictionary<string, object>();
+            }
+            catch { return new Dictionary<string, object>(); }
+        }
+
+        static void WriteSettings(Dictionary<string, object> d)
+        {
+            Directory.CreateDirectory(SettingsDir());
+            File.WriteAllText(SettingsFile(), new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+        }
+
+        public static string GetSavedApiKey()
+        {
+            object v;
+            if (ReadSettings().TryGetValue("nexus_api_key", out v) && v != null) return v.ToString().Trim();
+            return "";
+        }
+
+        public static bool HasEnvApiKey()
+        {
+            string e = Environment.GetEnvironmentVariable("NEXUS_API_KEY");
+            return !string.IsNullOrEmpty(e) && e.Trim().Length > 0;
+        }
+
+        public static string GetApiKey()
+        {
+            string env = Environment.GetEnvironmentVariable("NEXUS_API_KEY");
+            if (!string.IsNullOrEmpty(env) && env.Trim().Length > 0) return env.Trim();
+            return GetSavedApiKey();
+        }
+
+        public static void SaveApiKey(string key)
+        {
+            Dictionary<string, object> d = ReadSettings();
+            d["nexus_api_key"] = (key ?? "").Trim();
+            WriteSettings(d);
+        }
+
+        public static void ClearApiKey()
+        {
+            Dictionary<string, object> d = ReadSettings();
+            if (d.ContainsKey("nexus_api_key")) { d.Remove("nexus_api_key"); WriteSettings(d); }
+        }
+
+        public static string ApiBase()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_NEXUS_API_BASE");
+            if (!string.IsNullOrEmpty(e)) return e.Trim().TrimEnd('/');
+            return DefaultApiBase;
+        }
+
+        public static int TimeoutMs()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_NEXUS_TIMEOUT_MS");
+            int n;
+            if (!string.IsNullOrEmpty(e) && int.TryParse(e.Trim(), out n) && n >= 200) return n;
+            return DefaultTimeoutMs;
+        }
+
+        static string HttpGet(string url, string apiKey, int timeoutMs)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = PresetClient.UserAgent();
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.Accept = "application/json";
+            req.Headers["apikey"] = apiKey;
+            req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            PresetClient.ApplyProxy(req);
+            try
+            {
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream s = resp.GetResponseStream())
+                using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse hr = ex.Response as HttpWebResponse;
+                if (hr != null)
+                {
+                    int code = (int)hr.StatusCode;
+                    string body = "";
+                    try { using (Stream s = hr.GetResponseStream()) using (StreamReader sr = new StreamReader(s, Encoding.UTF8)) body = sr.ReadToEnd(); } catch { }
+                    string msg = body ?? "";
+                    try
+                    {
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        Dictionary<string, object> d = ser.DeserializeObject(body) as Dictionary<string, object>;
+                        if (d != null && d.ContainsKey("message") && d["message"] != null) msg = d["message"].ToString();
+                    }
+                    catch { }
+                    msg = Regex.Replace(msg, @"\s+", " ").Trim();
+                    if (msg.Length > 140) msg = msg.Substring(0, 140) + "…";
+                    if (code == 401) throw new Exception("Nexus API 401：API Key 无效或未生效" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                    if (code == 403) throw new Exception("Nexus API 403：没有下载权限" + (msg.Length > 0 ? "（" + msg + "）" : "") + "；免费账号不能用 API 取下载链接，需要 Nexus Premium");
+                    if (code == 404) throw new Exception("Nexus API 404：找不到 mod / 文件" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                    if (code == 429) throw new Exception("Nexus API 429：请求过于频繁" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                    throw new Exception("Nexus API HTTP " + code + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                }
+                if (ex.Status == WebExceptionStatus.Timeout) throw new Exception("Nexus 请求超时（" + timeoutMs + " ms）");
+                throw new Exception("Nexus 连接失败：" + ex.Message);
+            }
+        }
+
+        // Pick the requested file_id, or the latest MAIN file from files.json, then
+        // ask download_link.json for a short-lived mirror URL.
+        public static NexusResult ResolveDownload(ComponentDef c, int timeoutMs)
+        {
+            if (c == null || c.Nexus == null) throw new Exception("组件没有 Nexus 配置");
+            string key = GetApiKey();
+            if (string.IsNullOrEmpty(key)) throw new Exception("未配置 Nexus API Key");
+            string api = ApiBase();
+            string game = Uri.EscapeDataString(c.Nexus.Game);
+            int modId = c.Nexus.ModId;
+            int fileId = c.Nexus.FileId;
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string fileVersion = "", fileName = "", displayName = "";
+            if (fileId <= 0)
+            {
+                string txt = HttpGet(api + "/games/" + game + "/mods/" + modId + "/files.json", key, timeoutMs);
+                Dictionary<string, object> d = ser.DeserializeObject(txt) as Dictionary<string, object>;
+                if (d == null) throw new Exception("Nexus files.json 返回格式错误");
+                Dictionary<string, object> best = null;
+                long bestTs = -1, bestId = -1;
+                bool bestMain = false;
+                foreach (object o in JsonHelp.ListAt(d, "files"))
+                {
+                    Dictionary<string, object> f = o as Dictionary<string, object>;
+                    if (f == null) continue;
+                    long fid = JsonHelp.Long(f, "file_id");
+                    if (fid <= 0) continue;
+                    string cat = (JsonHelp.Str(f, "category_name") ?? "").Trim().ToUpperInvariant();
+                    bool isMain = cat == "MAIN" || JsonHelp.Long(f, "category_id") == 1;
+                    bool archived = cat == "OLD_VERSION" || cat == "ARCHIVED";
+                    if (!isMain && archived) continue;
+                    long ts = JsonHelp.Long(f, "uploaded_timestamp");
+                    bool better;
+                    if (best == null) better = true;
+                    else if (isMain != bestMain) better = isMain;
+                    else if (ts != bestTs) better = ts > bestTs;
+                    else better = fid > bestId;
+                    if (better) { best = f; bestTs = ts; bestId = fid; bestMain = isMain; }
+                }
+                if (best == null) throw new Exception("Nexus mod " + modId + " 没有可用文件");
+                fileId = (int)bestId;
+                fileVersion = (JsonHelp.Str(best, "version") ?? "").Trim();
+                if (fileVersion.Length == 0) fileVersion = (JsonHelp.Str(best, "mod_version") ?? "").Trim();
+                fileName = (JsonHelp.Str(best, "file_name") ?? "").Trim();
+                displayName = (JsonHelp.Str(best, "name") ?? "").Trim();
+            }
+            else
+            {
+                try
+                {
+                    string ftxt = HttpGet(api + "/games/" + game + "/mods/" + modId + "/files/" + fileId + ".json", key, timeoutMs);
+                    Dictionary<string, object> f = ser.DeserializeObject(ftxt) as Dictionary<string, object>;
+                    if (f != null)
+                    {
+                        fileVersion = (JsonHelp.Str(f, "version") ?? "").Trim();
+                        if (fileVersion.Length == 0) fileVersion = (JsonHelp.Str(f, "mod_version") ?? "").Trim();
+                        fileName = (JsonHelp.Str(f, "file_name") ?? "").Trim();
+                        displayName = (JsonHelp.Str(f, "name") ?? "").Trim();
+                    }
+                }
+                catch { }
+            }
+            string ltxt = HttpGet(api + "/games/" + game + "/mods/" + modId + "/files/" + fileId + "/download_link.json", key, timeoutMs);
+            List<object> links = JsonHelp.ListOf(ser.DeserializeObject(ltxt));
+            string url = null;
+            foreach (object o in links)
+            {
+                Dictionary<string, object> ld = o as Dictionary<string, object>;
+                if (ld == null) continue;
+                string u = JsonHelp.Str(ld, "URI") ?? JsonHelp.Str(ld, "uri") ?? JsonHelp.Str(ld, "URL") ?? JsonHelp.Str(ld, "url");
+                if (!string.IsNullOrEmpty(u) &&
+                    (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                { url = u; break; }
+            }
+            if (string.IsNullOrEmpty(url)) throw new Exception("Nexus 未返回下载链接（可能不是 Premium 账号，或该文件不可下载）");
+            NexusResult r = new NexusResult();
+            r.DownloadUrl = url;
+            r.FileId = fileId;
+            r.Version = fileVersion;
+            r.FileName = fileName;
+            r.Name = displayName;
+            return r;
+        }
+
+        public static void DownloadZip(string url, string destPath, int timeoutMs, Action<long, long> progress)
+        {
+            if (PresetClient.IsLocal(url))
+            {
+                if (!File.Exists(url)) throw new Exception("本地找不到 Nexus 包：" + url);
+                long len = new FileInfo(url).Length;
+                File.Copy(url, destPath, true);
+                if (progress != null) progress(len, len);
+                return;
+            }
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = PresetClient.UserAgent();
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = Math.Max(timeoutMs, 20000);
+            req.AllowAutoRedirect = true;
+            req.AutomaticDecompression = DecompressionMethods.None;
+            PresetClient.ApplyProxy(req);
+            try
+            {
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    long total = resp.ContentLength;
+                    using (Stream s = resp.GetResponseStream())
+                    using (FileStream fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        byte[] buf = new byte[65536];
+                        long done = 0;
+                        int lastPct = -1;
+                        while (true)
+                        {
+                            int n = s.Read(buf, 0, buf.Length);
+                            if (n <= 0) break;
+                            fs.Write(buf, 0, n);
+                            done += n;
+                            if (progress != null)
+                            {
+                                int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                                if (pct != lastPct) { lastPct = pct; progress(done, total); }
+                            }
+                        }
+                        if (progress != null) progress(done, total > 0 ? total : done);
+                    }
+                }
+            }
+            catch (WebException ex)
+            {
+                if (ex.Status == WebExceptionStatus.Timeout) throw new Exception("Nexus 下载超时（" + timeoutMs + " ms）");
+                throw new Exception("Nexus 下载失败：" + ex.Message);
+            }
+        }
+    }
+
+    // ------------------------------------------------------- EXE auto-update
+    // manager/latest.json in the repo (same raw -> jsDelivr -> github.com mirrors
+    // as the presets; env STEAMLAN_UPDATE_BASE overrides for tests/offline).
+    class UpdateInfo
+    {
+        public string Version = "";
+        public string Url = "";
+        public string MirrorUrl = "";
+        public long Size;
+        public string Sha256 = "";
+        public string Notes = "";
+        public string Page = "";
+    }
+
+    static class UpdateClient
+    {
+        static List<int> ParseVer(string v)
+        {
+            List<int> r = new List<int>();
+            if (string.IsNullOrEmpty(v)) return r;
+            v = v.Trim().TrimStart('v', 'V');
+            foreach (string part in v.Split('.'))
+            {
+                int n = 0; int digits = 0;
+                foreach (char ch in part)
+                {
+                    if (ch >= '0' && ch <= '9') { n = n * 10 + (ch - '0'); digits++; }
+                    else break;
+                }
+                r.Add(digits > 0 ? n : 0);
+            }
+            return r;
+        }
+
+        public static bool IsNewer(string latest, string current)
+        {
+            List<int> a = ParseVer(latest), b = ParseVer(current);
+            int n = Math.Max(a.Count, b.Count);
+            for (int i = 0; i < n; i++)
+            {
+                int x = i < a.Count ? a[i] : 0;
+                int y = i < b.Count ? b[i] : 0;
+                if (x != y) return x > y;
+            }
+            return false;
+        }
+
+        static string FetchLatestText(string baseStr)
+        {
+            try { return PresetClient.FetchText(baseStr, "manager/latest.json"); }
+            catch (Exception ex1)
+            {
+                try { return PresetClient.FetchText(baseStr, "latest.json"); }
+                catch { throw ex1; }
+            }
+        }
+
+        public static UpdateInfo Load(out string sourceUsed, out string error)
+        {
+            sourceUsed = null;
+            error = null;
+            List<string> bases = new List<string>();
+            string env = Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_BASE");
+            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
+            else foreach (string m in PresetClient.Mirrors) bases.Add(m);
+            string lastErr = null;
+            foreach (string b in bases)
+            {
+                try
+                {
+                    string txt = FetchLatestText(b);
+                    JavaScriptSerializer ser = new JavaScriptSerializer();
+                    Dictionary<string, object> d = ser.DeserializeObject(txt) as Dictionary<string, object>;
+                    if (d == null) throw new Exception("manager/latest.json 格式错误");
+                    UpdateInfo u = new UpdateInfo();
+                    u.Version = (JsonHelp.Str(d, "version") ?? "").Trim();
+                    u.Url = (JsonHelp.Str(d, "url") ?? "").Trim();
+                    u.MirrorUrl = (JsonHelp.Str(d, "mirror_url") ?? "").Trim();
+                    u.Size = JsonHelp.Long(d, "size");
+                    u.Sha256 = (JsonHelp.Str(d, "sha256") ?? "").Trim();
+                    u.Notes = JsonHelp.Str(d, "notes") ?? "";
+                    u.Page = JsonHelp.Str(d, "page") ?? "";
+                    if (u.Version.Length == 0) throw new Exception("manager/latest.json 缺少 version");
+                    if (u.Url.Length == 0) throw new Exception("manager/latest.json 缺少 url");
+                    sourceUsed = b;
+                    return u;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
+            }
+            error = lastErr == null ? "没有可用的更新源" : lastErr;
+            return null;
+        }
+
+        public static void DownloadVerified(UpdateInfo u, string destPath, Action<long, long> progress, out string usedUrl, out bool usedMirror)
+        {
+            usedUrl = null;
+            usedMirror = false;
+            if (u == null) throw new Exception("缺少更新信息");
+            List<string> urls = new List<string>();
+            if (!string.IsNullOrEmpty(u.Url)) urls.Add(u.Url);
+            if (!string.IsNullOrEmpty(u.MirrorUrl) && !string.Equals(u.MirrorUrl, u.Url, StringComparison.OrdinalIgnoreCase)) urls.Add(u.MirrorUrl);
+            if (urls.Count == 0) throw new Exception("更新信息缺少下载地址");
+            string lastErr = null;
+            for (int i = 0; i < urls.Count; i++)
+            {
+                string url = urls[i];
+                try
+                {
+                    PresetClient.DownloadToFile(url, destPath, u.Size, progress);
+                    if (u.Size > 0)
+                    {
+                        long actual = new FileInfo(destPath).Length;
+                        if (actual != u.Size) throw new Exception("大小不符（期望 " + u.Size + "，实际 " + actual + "）");
+                    }
+                    if (!string.IsNullOrEmpty(u.Sha256))
+                    {
+                        string sha = Core.Sha256Hex(destPath);
+                        if (!string.Equals(sha, u.Sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("sha256 不一致（期望 " + u.Sha256 + "，实际 " + sha + "）");
+                    }
+                    usedUrl = url;
+                    usedMirror = i > 0;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = (i == 0 ? "主地址：" : "镜像：") + ex.Message;
+                    try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                }
+            }
+            throw new Exception("下载更新失败：" + lastErr);
+        }
+    }
+
     class Preset
     {
         public string Id = "";
@@ -444,7 +919,7 @@ namespace SteamLAN
             return baseStr.IndexOf("://", StringComparison.Ordinal) < 0;
         }
 
-        static void ApplyProxy(HttpWebRequest req)
+        public static void ApplyProxy(HttpWebRequest req)
         {
             string p = Environment.GetEnvironmentVariable("STEAMLAN_PROXY");
             if (!string.IsNullOrEmpty(p)) req.Proxy = new WebProxy(p.Trim());
@@ -598,6 +1073,48 @@ namespace SteamLAN
                 c.Details = JsonHelp.Str(cd, "details") ?? "";
                 c.Kind = JsonHelp.Str(cd, "kind") ?? "";
                 c.Requires = JsonHelp.StrListAt(cd, "requires");
+                Dictionary<string, object> nx = JsonHelp.DictAt(cd, "nexus");
+                if (nx != null)
+                {
+                    NexusConfig nc = new NexusConfig();
+                    nc.Game = (JsonHelp.Str(nx, "game") ?? "").Trim();
+                    nc.ModId = (int)JsonHelp.Long(nx, "mod_id");
+                    nc.FileId = (int)JsonHelp.Long(nx, "file_id");
+                    nc.Expect = JsonHelp.StrListAt(nx, "expect");
+                    foreach (object o in JsonHelp.ListAt(nx, "remap"))
+                    {
+                        Dictionary<string, object> r = o as Dictionary<string, object>;
+                        if (r == null) continue;
+                        FileMap fm = new FileMap();
+                        fm.From = JsonHelp.Str(r, "from") ?? "";
+                        fm.To = JsonHelp.Str(r, "to") ?? "";
+                        if (fm.From.Length > 0 && fm.To.Length > 0) nc.Remap.Add(fm);
+                    }
+                    foreach (object o in JsonHelp.ListAt(nx, "backup"))
+                    {
+                        Dictionary<string, object> b = o as Dictionary<string, object>;
+                        if (b == null) continue;
+                        BackupRule br = new BackupRule();
+                        br.File = JsonHelp.Str(b, "file") ?? "";
+                        br.To = JsonHelp.Str(b, "to") ?? "";
+                        if (br.File.Length > 0 && br.To.Length > 0) nc.Backup.Add(br);
+                    }
+                    Dictionary<string, object> nu = JsonHelp.DictAt(nx, "uninstall");
+                    if (nu != null)
+                    {
+                        foreach (object o in JsonHelp.ListAt(nu, "restore"))
+                        {
+                            Dictionary<string, object> r = o as Dictionary<string, object>;
+                            if (r == null) continue;
+                            RestoreRule rr = new RestoreRule();
+                            rr.From = JsonHelp.Str(r, "from") ?? "";
+                            rr.To = JsonHelp.Str(r, "to") ?? "";
+                            if (rr.From.Length > 0 && rr.To.Length > 0) nc.Restore.Add(rr);
+                        }
+                        nc.Remove = JsonHelp.StrListAt(nu, "remove");
+                    }
+                    if (nc.Game.Length > 0 && nc.ModId > 0) c.Nexus = nc;
+                }
                 if (c.Id.Length > 0) p.Components.Add(c);
             }
             return p;
@@ -704,6 +1221,7 @@ namespace SteamLAN
         public string Name = "";
         public string Version = "";
         public string Game = "";
+        public string Source = "";        // v1.4: "github" (our zip + manifest) or "nexus" (upstream zip)
         public List<string> Requires = new List<string>();
         public List<FileMap> Files = new List<FileMap>();
         public List<GenFile> Generate = new List<GenFile>();
@@ -722,6 +1240,7 @@ namespace SteamLAN
             m.Name = JsonHelp.Str(d, "name") ?? m.Id;
             m.Version = JsonHelp.Str(d, "version") ?? "";
             m.Game = JsonHelp.Str(d, "game") ?? "";
+            m.Source = JsonHelp.Str(d, "source") ?? "";
             m.Requires = JsonHelp.StrListAt(d, "requires");
             foreach (object o in JsonHelp.ListAt(d, "files"))
             {
@@ -779,6 +1298,7 @@ namespace SteamLAN
             d["name"] = Name;
             d["version"] = Version;
             d["game"] = Game;
+            if (!string.IsNullOrEmpty(Source)) d["source"] = Source;
             d["requires"] = Requires.ToArray();
             List<object> files = new List<object>();
             foreach (FileMap f in Files)
@@ -867,13 +1387,36 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.3";
+        public const string Version = "1.4";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
         public static string ExePath()
         {
             return Process.GetCurrentProcess().MainModule.FileName;
+        }
+
+        // v1.4 auto-update: the old exe is renamed to "<exe>.old" while the new
+        // one takes its place; the new process deletes the leftover on startup.
+        public static void CleanupOldExe()
+        {
+            try
+            {
+                string p = ExePath();
+                string old = p + ".old";
+                if (File.Exists(old)) File.Delete(old);
+                string fresh = p + ".new";
+                if (File.Exists(fresh)) File.Delete(fresh);
+                string dir = Path.GetDirectoryName(p);
+                if (!string.IsNullOrEmpty(dir) && File.Exists(p))
+                {
+                    foreach (string f in Directory.GetFiles(dir, Path.GetFileName(p) + ".old-*"))
+                    {
+                        try { File.Delete(f); } catch { }
+                    }
+                }
+            }
+            catch { }
         }
 
         public static string DefaultNick()
@@ -1910,6 +2453,84 @@ namespace SteamLAN
             return order;
         }
 
+        // ---- v1.4 Nexus raw zip (upstream archive without our manifest.json) ----
+        static bool ExpectPresent(string root, List<string> expect)
+        {
+            if (expect == null) return true;
+            foreach (string e in expect)
+            {
+                try
+                {
+                    string p = Path.Combine(root, NormalizeRel(e));
+                    if (!File.Exists(p) && !Directory.Exists(p)) return false;
+                }
+                catch { return false; }
+            }
+            return true;
+        }
+
+        static string ResolveNexusRoot(string xdir, NexusConfig nx)
+        {
+            if (ExpectPresent(xdir, nx.Expect) && Directory.GetFiles(xdir, "*", SearchOption.AllDirectories).Length > 0)
+                return xdir;
+            // tolerate a single wrapper folder inside the upstream zip
+            string[] dirs = Directory.GetDirectories(xdir);
+            string[] files = Directory.GetFiles(xdir);
+            if (dirs.Length == 1 && files.Length == 0 && ExpectPresent(dirs[0], nx.Expect) &&
+                Directory.GetFiles(dirs[0], "*", SearchOption.AllDirectories).Length > 0)
+                return dirs[0];
+            string miss = "";
+            if (nx.Expect != null)
+            {
+                foreach (string e in nx.Expect)
+                {
+                    string p = Path.Combine(xdir, NormalizeRel(e));
+                    if (!File.Exists(p) && !Directory.Exists(p)) { miss = e; break; }
+                }
+            }
+            throw new Exception("Nexus 包缺少预期文件（校验不过）" + (miss.Length > 0 ? "：" + miss : "（空压缩包？）"));
+        }
+
+        static ComponentManifest BuildNexusManifest(Preset preset, ComponentDef c, string rootDir, NexusResult nr)
+        {
+            NexusConfig nx = c.Nexus;
+            ComponentManifest m = new ComponentManifest();
+            m.Id = c.Id;
+            m.Name = c.Name;
+            m.Version = nr != null && !string.IsNullOrEmpty(nr.Version) ? nr.Version : c.Version;
+            m.Game = preset != null ? preset.Id : "";
+            m.Source = "nexus";
+            m.Requires = new List<string>(c.Requires);
+            if (nx.Backup != null) foreach (BackupRule b in nx.Backup) { BackupRule x = new BackupRule(); x.File = b.File; x.To = b.To; m.Backup.Add(x); }
+            if (nx.Restore != null) foreach (RestoreRule r in nx.Restore) { RestoreRule x = new RestoreRule(); x.From = r.From; x.To = r.To; m.Restore.Add(x); }
+            if (nx.Remove != null) foreach (string s in nx.Remove) m.Remove.Add(s);
+            Dictionary<string, string> remap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (nx.Remap != null)
+            {
+                foreach (FileMap rm in nx.Remap)
+                {
+                    string f = (rm.From ?? "").Replace('\\', '/').TrimStart('/');
+                    string t = (rm.To ?? "").Replace('\\', '/').TrimStart('/');
+                    if (f.Length > 0 && t.Length > 0) remap[f] = t;
+                }
+            }
+            string rootFull = Path.GetFullPath(rootDir).TrimEnd('\\');
+            foreach (string f in Directory.GetFiles(rootFull, "*", SearchOption.AllDirectories))
+            {
+                string rel = f.Substring(rootFull.Length).TrimStart('\\').Replace('\\', '/');
+                if (string.Equals(rel, "manifest.json", StringComparison.OrdinalIgnoreCase)) continue;
+                string to = rel;
+                string mapped;
+                if (remap.TryGetValue(rel, out mapped)) to = mapped;
+                FileMap fm = new FileMap();
+                fm.From = rel;
+                fm.To = to;
+                m.Files.Add(fm);
+            }
+            if (m.Files.Count == 0) throw new Exception("Nexus 包是空的（校验不过）");
+            return m;
+        }
+
         // ---- install components (download per preset, apply manifest) ----
         public static void InstallComponents(string gameDir, Preset preset, List<ComponentDef> comps, string nick, Action<int, string> report)
         {
@@ -1942,9 +2563,57 @@ namespace SteamLAN
                 {
                     ComponentDef c = comps[ci];
                     int p0 = 4 + ci * span;
+                    string zip = Path.Combine(tmp, c.Id + ".zip");
+                    bool installedFromNexus = false;
+
+                    // ---- v1.4: Nexus first (upstream zip, preset `nexus` install rules) ----
+                    if (c.Nexus != null)
+                    {
+                        string nkey = NexusClient.GetApiKey();
+                        if (string.IsNullOrEmpty(nkey))
+                        {
+                            Report(report, p0, "Nexus 未配置 API Key → 使用 GitHub 仓库：" + c.Name);
+                        }
+                        else
+                        {
+                            try
+                            {
+                                int ntmo = NexusClient.TimeoutMs();
+                                Report(report, p0, "下载：" + c.Name + "（Nexus 优先：mod " + c.Nexus.ModId + "…）");
+                                NexusResult nr = NexusClient.ResolveDownload(c, ntmo);
+                                string nver = !string.IsNullOrEmpty(nr.Version) ? " v" + nr.Version : "";
+                                string nfn = !string.IsNullOrEmpty(nr.FileName) ? " · " + nr.FileName : "";
+                                Report(report, p0 + 1, "Nexus：mod " + c.Nexus.ModId + " · file " + nr.FileId + nver + nfn);
+                                string nzip = Path.Combine(tmp, c.Id + "_nexus.zip");
+                                int lastNP = -1;
+                                NexusClient.DownloadZip(nr.DownloadUrl, nzip, ntmo, delegate(long done, long total)
+                                {
+                                    int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                                    int pp = p0 + 2 + (int)(pct * (span * 0.5) / 100.0);
+                                    if (pp != lastNP) { lastNP = pp; Report(report, pp, "Nexus 下载：" + c.Name + " " + pct + "%"); }
+                                });
+                                Report(report, p0 + (int)(span * 0.62), "解压（Nexus）：" + c.Name + "…");
+                                string nxdir = Path.Combine(tmp, "nx_" + c.Id);
+                                Directory.CreateDirectory(nxdir);
+                                ZipFile.ExtractToDirectory(nzip, nxdir);
+                                string nxroot = ResolveNexusRoot(nxdir, c.Nexus);
+                                ComponentManifest nm = BuildNexusManifest(preset, c, nxroot, nr);
+                                Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：Nexus）…");
+                                ApplyInstall(gameDir, nxroot, nm, nick, sid);
+                                Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：Nexus mod " + c.Nexus.ModId + "，file " + nr.FileId + "）");
+                                installedFromNexus = true;
+                            }
+                            catch (Exception nex)
+                            {
+                                Report(report, p0, "Nexus 失败（" + nex.Message + "）→ 回退 GitHub 仓库…");
+                            }
+                        }
+                    }
+                    if (installedFromNexus) continue;
+
+                    // ---- GitHub repo zip (our manifest.json + sha256) ----
                     string url = PresetClient.ResolveAssetUrl(c.Url);
                     if (string.IsNullOrEmpty(url)) throw new Exception("preset 缺少组件下载地址：" + c.Id);
-                    string zip = Path.Combine(tmp, c.Id + ".zip");
                     Report(report, p0, "下载：" + c.Name + (c.Size > 0 ? "（" + SizeText(c.Size) + "）" : "") + "…");
                     int lastP = -1;
                     PresetClient.DownloadToFile(url, zip, c.Size, delegate(long done, long total)
@@ -1976,12 +2645,13 @@ namespace SteamLAN
                     if (!string.IsNullOrEmpty(m.Id) && !string.Equals(m.Id, c.Id, StringComparison.OrdinalIgnoreCase))
                         throw new Exception("组件包 manifest.id（" + m.Id + "）与预设组件（" + c.Id + "）不一致");
                     m.Id = c.Id;
+                    m.Source = "github";
                     // the preset is authoritative for dependencies; record them in the
                     // saved manifest so uninstall can enforce them without the preset
                     m.Requires = new List<string>(c.Requires);
                     Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
                     ApplyInstall(gameDir, xdir, m, nick, sid);
-                    Report(report, p0 + span - 1, "已安装：" + c.Name);
+                    Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：GitHub 仓库）");
                 }
                 List<string> instIds = new List<string>();
                 foreach (ComponentDef c in preset.Components) if (IsInstalled(gameDir, c)) instIds.Add(c.Id);
@@ -2474,8 +3144,15 @@ namespace SteamLAN
         string _radminMsg = "";
         Color _radminMsgColor = P.Sub;
 
+        // v1.4 auto-update state
+        UpdateInfo _update;
+        bool _updateBusy;
+        string _updateError = "";
+        string _updateBusyCaption = "";
+
         GameList _list;
         FlatButton _btnScan, _btnClose, _btnPick, _btnInstall, _btnUnAll, _btnCloseBottom;
+        FlatButton _btnSettings, _btnUpdate;
         FlatButton _btnRadminRefresh, _btnRadminInstall, _btnRadminRun;
         FlatButton[] _btnCardUn = new FlatButton[6];
         FlatButton[] _btnCardDetail = new FlatButton[6];
@@ -2532,6 +3209,9 @@ namespace SteamLAN
             _btnRadminRefresh = MakeButton("刷新", _fMiniButton, false);
             _btnRadminInstall = MakeButton("安装 Radmin VPN…", _fMiniButton, true);
             _btnRadminRun = MakeButton("运行", _fMiniButton, true);
+            _btnSettings = MakeButton("设置", _fMiniButton, false);
+            _btnUpdate = MakeButton("发现新版本", _fMiniButton, true);
+            _btnUpdate.Visible = false;
             Controls.Add(_btnScan);
             Controls.Add(_btnClose);
             Controls.Add(_btnPick);
@@ -2541,6 +3221,8 @@ namespace SteamLAN
             Controls.Add(_btnRadminRefresh);
             Controls.Add(_btnRadminInstall);
             Controls.Add(_btnRadminRun);
+            Controls.Add(_btnSettings);
+            Controls.Add(_btnUpdate);
             for (int i = 0; i < _btnCardUn.Length; i++)
             {
                 _btnCardUn[i] = MakeMiniUninstall(i);
@@ -2548,14 +3230,16 @@ namespace SteamLAN
             }
 
             _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
-            _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy) Close(); };
-            _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy) Close(); };
+            _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
+            _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
             _btnPick.Click += delegate(object s, EventArgs e) { OnPickDir(); };
             _btnInstall.Click += delegate(object s, EventArgs e) { OnPrimary(); };
             _btnUnAll.Click += delegate(object s, EventArgs e) { OnUninstallAll(); };
-            _btnRadminRefresh.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_radminChecking) StartRadminCheck(); };
+            _btnRadminRefresh.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy && !_radminChecking) StartRadminCheck(); };
             _btnRadminInstall.Click += delegate(object s, EventArgs e) { OnRadminInstallClick(); };
             _btnRadminRun.Click += delegate(object s, EventArgs e) { OnRadminRunClick(); };
+            _btnSettings.Click += delegate(object s, EventArgs e) { OnSettings(); };
+            _btnUpdate.Click += delegate(object s, EventArgs e) { OnUpdateClick(); };
 
             _btnScan.Radius = 8f;
             _btnClose.Radius = 8f;
@@ -2566,9 +3250,12 @@ namespace SteamLAN
             _btnRadminRefresh.Radius = 8f;
             _btnRadminInstall.Radius = 8f;
             _btnRadminRun.Radius = 8f;
+            _btnSettings.Radius = 8f;
+            _btnUpdate.Radius = 8f;
             _btnInstall.Accent = true;
             _btnRadminInstall.Accent = true;
             _btnRadminRun.Accent = true;
+            _btnUpdate.Accent = true;
 
             RefreshLocal(true);
             StartPresetFetch(true);
@@ -2578,6 +3265,7 @@ namespace SteamLAN
                 try { _list.Focus(); } catch { }
                 StartToolsFetch();
                 StartRadminCheck();
+                StartUpdateCheck();
             };
         }
 
@@ -2622,7 +3310,7 @@ namespace SteamLAN
         // -------------------------------------------------------- scan/fetch
         void OnRescan()
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             RefreshLocal(false);
             StartPresetFetch(false);
             StartToolsFetch();
@@ -2716,7 +3404,7 @@ namespace SteamLAN
 
         void OnRadminInstallClick()
         {
-            if (_busy || _radminBusy || _radminChecking) return;
+            if (_busy || _radminBusy || _updateBusy || _radminChecking) return;
             if (_radmin != null && _radmin.Installed) return;
             if (!_toolsLoaded || _radminTool == null)
             {
@@ -2737,7 +3425,7 @@ namespace SteamLAN
         // the install dir) and re-check until the process shows up.
         void OnRadminRunClick()
         {
-            if (_busy || _radminBusy || _radminChecking) return;
+            if (_busy || _radminBusy || _updateBusy || _radminChecking) return;
             if (_radmin == null || !_radmin.Installed || _radmin.Running) return;
             string exe = _radmin.ExePath;
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
@@ -2804,6 +3492,159 @@ namespace SteamLAN
                 _radminMsgColor = P.Err;
             }
             UpdateUi();
+        }
+
+        // ------------------------------------------------- settings / update (v1.4)
+        void OnSettings()
+        {
+            if (_busy || _radminBusy || _updateBusy) return;
+            using (SettingsDialog dlg = new SettingsDialog())
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (!string.IsNullOrEmpty(dlg.Message)) SetStatus(dlg.Message, dlg.MessageIsError ? P.Err : P.Good);
+                UpdateUi();
+            }
+        }
+
+        void StartUpdateCheck()
+        {
+            string dis = Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_DISABLE");
+            if (!string.IsNullOrEmpty(dis) && dis.Trim() == "1") return;
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                string src, err;
+                UpdateInfo info = UpdateClient.Load(out src, out err);
+                UiInvoke(delegate { UpdateCheckFinished(info, src, err); });
+            });
+        }
+
+        void UpdateCheckFinished(UpdateInfo info, string src, string err)
+        {
+            if (IsDisposed) return;
+            if (err != null || info == null) return;   // silent: do not bother the user if the check fails
+            if (!UpdateClient.IsNewer(info.Version, Core.Version)) return;
+            _update = info;
+            _updateError = "";
+            UpdateUi();
+        }
+
+        void OnUpdateClick()
+        {
+            if (_busy || _radminBusy || _updateBusy) return;
+            if (_update == null || !UpdateClient.IsNewer(_update.Version, Core.Version)) return;
+            UpdateInfo info = _update;
+            _updateBusy = true;
+            _updateError = "";
+            _updateBusyCaption = "正在下载更新 v" + info.Version + "…";
+            SetStatus("正在下载更新 v" + info.Version + "…", P.Sub);
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                string tmpdir = Path.Combine(Path.GetTempPath(), "SteamLAN_update_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string staged = Path.Combine(tmpdir, "SteamLAN-Manager-v" + info.Version + ".exe");
+                Exception err = null;
+                try
+                {
+                    Directory.CreateDirectory(tmpdir);
+                    string usedUrl; bool usedMirror;
+                    UpdateClient.DownloadVerified(info, staged, delegate(long done, long total)
+                    {
+                        if (total <= 0) total = info.Size;
+                        int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                        UiInvoke(delegate
+                        {
+                            if (IsDisposed) return;
+                            _updateBusyCaption = "正在下载更新 v" + info.Version + " " + pct + "%";
+                            UpdateUi();
+                        });
+                    }, out usedUrl, out usedMirror);
+                    UiInvoke(delegate
+                    {
+                        if (IsDisposed) return;
+                        _updateBusyCaption = "正在替换并重启…";
+                        UpdateUi();
+                    });
+                    ApplySelfUpdate(staged);
+                }
+                catch (Exception ex) { err = ex; }
+                finally
+                {
+                    try { if (Directory.Exists(tmpdir)) Directory.Delete(tmpdir, true); } catch { }
+                }
+                if (err != null)
+                {
+                    string msg = err.Message;
+                    UiInvoke(delegate
+                    {
+                        if (IsDisposed) return;
+                        _updateBusy = false;
+                        _updateError = msg;
+                        SetStatus("✗ 更新失败：" + msg + "（当前版本不受影响）", P.Err);
+                        UpdateUi();
+                    });
+                }
+            });
+        }
+
+        // Rename the running exe -> "<exe>.old", put the staged exe in place, start
+        // it, then exit this process.  On failure the old exe is left/restored intact.
+        static void ApplySelfUpdate(string stagedPath)
+        {
+            string cur = Core.ExePath();
+            string old = cur + ".old";
+            try
+            {
+                if (File.Exists(old)) File.Delete(old);
+            }
+            catch
+            {
+                old = cur + ".old-" + Process.GetCurrentProcess().Id;
+                try { if (File.Exists(old)) File.Delete(old); } catch { }
+            }
+            bool movedOld = false;
+            string incoming = cur + ".new";
+            try
+            {
+                // Copy next to the current exe first: %TEMP% may be on another volume
+                // and File.Move cannot cross volumes.
+                try
+                {
+                    if (File.Exists(incoming)) File.Delete(incoming);
+                    File.Copy(stagedPath, incoming, true);
+                }
+                catch (Exception ex0)
+                {
+                    throw new Exception("写入新版本失败（可能没有目录写入权限）：" + ex0.Message);
+                }
+                File.Move(cur, old);
+                movedOld = true;
+                try
+                {
+                    File.Move(incoming, cur);
+                }
+                catch (Exception ex2)
+                {
+                    try { File.Move(old, cur); movedOld = false; } catch { }
+                    try { if (File.Exists(incoming)) File.Delete(incoming); } catch { }
+                    throw new Exception("写入新版本失败（可能没有目录写入权限）：" + ex2.Message);
+                }
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = cur;
+                string wd = "";
+                try { wd = Path.GetDirectoryName(cur); } catch { }
+                if (!string.IsNullOrEmpty(wd)) psi.WorkingDirectory = wd;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                Environment.Exit(0);
+            }
+            catch (Exception)
+            {
+                if (movedOld && !File.Exists(cur))
+                {
+                    try { File.Move(old, cur); } catch { }
+                }
+                throw;
+            }
         }
 
         void StartRadminSilent(string installDir)
@@ -3173,7 +4014,8 @@ namespace SteamLAN
             GameItem it = Selected;
             bool busy = _busy;
             bool rbusy = _radminBusy;
-            bool locked = busy || rbusy;
+            bool ubusy = _updateBusy;
+            bool locked = busy || rbusy || ubusy;
             bool supported = it != null && it.Preset != null && it.Preset.IsSupported;
             int n = supported ? it.Preset.Components.Count : 0;
             int cn = CheckedCount();
@@ -3182,7 +4024,19 @@ namespace SteamLAN
             _btnClose.Enabled = !locked;
             _btnPick.Enabled = !locked;
             _btnCloseBottom.Enabled = !locked;
+            _btnSettings.Enabled = !locked;
             _list.Enabled = !locked;
+
+            // v1.4 auto-update pill (header, second row right)
+            bool hasUpdate = _update != null && UpdateClient.IsNewer(_update.Version, Core.Version);
+            _btnUpdate.Visible = hasUpdate;
+            _btnUpdate.Enabled = hasUpdate && !locked;
+            if (hasUpdate)
+            {
+                if (ubusy) _btnUpdate.Caption = _updateBusyCaption;
+                else if (!string.IsNullOrEmpty(_updateError)) _btnUpdate.Caption = "重试更新 v" + _update.Version;
+                else _btnUpdate.Caption = "发现新版本 v" + _update.Version + " · 立即更新";
+            }
             _btnInstall.Enabled = !locked && cn > 0;
             _btnInstall.Accent = true;
             _btnInstall.Danger = false;
@@ -3238,7 +4092,7 @@ namespace SteamLAN
         // -------------------------------------------------------- operations
         void OnPickDir()
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
                 dlg.Description = "选择游戏目录（含游戏 exe 的文件夹）";
@@ -3333,7 +4187,7 @@ namespace SteamLAN
 
         void OnCardToggle(int i)
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (i < 0 || i >= it.Preset.Components.Count || i >= _checked.Length) return;
@@ -3396,7 +4250,7 @@ namespace SteamLAN
 
         void OnShowComponentDetail(int idx)
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (idx < 0 || idx >= it.Preset.Components.Count) return;
@@ -3408,7 +4262,7 @@ namespace SteamLAN
 
         void StartInstallSelected()
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             List<ComponentDef> comps = new List<ComponentDef>();
@@ -3450,7 +4304,7 @@ namespace SteamLAN
 
         void OnUninstallComponent(int idx)
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (idx < 0 || idx >= it.Preset.Components.Count) return;
@@ -3474,7 +4328,7 @@ namespace SteamLAN
 
         void OnUninstallAll()
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             List<string> ids = new List<string>();
@@ -3515,7 +4369,7 @@ namespace SteamLAN
 
         void OnPrimary()
         {
-            if (_busy || _radminBusy) return;
+            if (_busy || _radminBusy || _updateBusy) return;
             if (_confirmAll) { _confirmAll = false; UpdateUi(); }
             StartInstallSelected();
         }
@@ -3541,13 +4395,13 @@ namespace SteamLAN
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
-            if (_confirmAll && !_busy && !_radminBusy)
+            if (_confirmAll && !_busy && !_radminBusy && !_updateBusy)
             {
                 bool onUnAll = _btnUnAll.Bounds.Contains(e.Location);
                 if (!onUnAll) { _confirmAll = false; UpdateUi(); }
             }
             GameItem it = Selected;
-            if (!_busy && !_radminBusy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
+            if (!_busy && !_radminBusy && !_updateBusy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
             {
                 // collapsible MOD section header
                 if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
@@ -3566,7 +4420,7 @@ namespace SteamLAN
                     if (!cr.IsEmpty && cr.Contains(e.Location)) { OnCardToggle(i); return; }
                 }
             }
-            if (!_busy && !_radminBusy)
+            if (!_busy && !_radminBusy && !_updateBusy)
             {
                 ReleaseCapture();
                 SendMessage(Handle, 0xA1, 0x2, 0);
@@ -3579,7 +4433,7 @@ namespace SteamLAN
             int h = -1;
             bool hoverModHeader = false;
             GameItem it = Selected;
-            if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy && !_radminBusy)
+            if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy && !_radminBusy && !_updateBusy)
             {
                 if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
                 {
@@ -3609,13 +4463,13 @@ namespace SteamLAN
             if (e.KeyCode == Keys.Escape)
             {
                 if (_confirmAll) { _confirmAll = false; SetDefaultStatus(); UpdateUi(); e.Handled = true; return; }
-                if (!_busy && !_radminBusy) Close();
+                if (!_busy && !_radminBusy && !_updateBusy) Close();
                 e.Handled = true;
                 return;
             }
             if (e.KeyCode == Keys.Enter)
             {
-                if (!_busy && !_radminBusy && _btnInstall.Enabled) OnPrimary();
+                if (!_busy && !_radminBusy && !_updateBusy && _btnInstall.Enabled) OnPrimary();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
@@ -3667,6 +4521,8 @@ namespace SteamLAN
 
             _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 30), S(19), S(30), S(30));
             _btnScan.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92), S(19), S(92), S(30));
+            _btnSettings.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92 - 8 - 60), S(19), S(60), S(30));
+            _btnUpdate.Bounds = new Rectangle(S(LOGIC_W - 24 - 210), S(49), S(210), S(23));
 
             _rLeftPanel = new RectangleF(S(24), S(98), S(300), S(458));
             _rRightPanel = new RectangleF(S(340), S(98), S(436), S(458));
@@ -3725,10 +4581,16 @@ namespace SteamLAN
             Rectangle area;
             int count, index;
             if (isMod) { area = _rModArea; count = nM; index = kM; }
-            else { area = _rCompArea; count = nC; index = kC; }
+            else
+            {
+                area = _rCompArea; count = nC; index = kC;
+                // no MOD section: let component cards use the whole lower area (same
+                // 86 px tall cards as v1.1, so longer descriptions still fit)
+                if (nM == 0) area = new Rectangle(_rCompArea.X, _rCompArea.Y, _rCompArea.Width, _rModArea.Bottom - _rCompArea.Y);
+            }
             if (count <= 0) return Rectangle.Empty;
             int h = (area.Height - gap * (count - 1)) / count;
-            if (h > S(86)) h = S(86);
+            if (h > S(112)) h = S(112);
             if (h < S(40)) h = S(40);
             return new Rectangle(area.X, area.Y + index * (h + gap), area.Width, h);
         }
@@ -4247,6 +5109,8 @@ namespace SteamLAN
         FlatButton _btnPage, _btnClose;
         Font _fTitle, _fBody, _fSmall, _fButton, _fLabel;
         string _depsText = "无（独立组件）";
+        int _rowCount = 6;
+        int _detailsLabelY = 198, _detailsFieldY = 218, _detailsFieldH = 182;
 
         public ComponentDetailDialog(Preset preset, ComponentDef comp, bool installed, string gameDir)
         {
@@ -4254,6 +5118,7 @@ namespace SteamLAN
             _comp = comp;
             _installed = installed;
             _gameDir = gameDir ?? "";
+            _rowCount = 6 + (comp != null && comp.Nexus != null ? 1 : 0);
             Text = comp != null && !string.IsNullOrEmpty(comp.Name) ? comp.Name : "组件详情";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterParent;
@@ -4344,7 +5209,14 @@ namespace SteamLAN
                     Region = new Region(gp);
             }
             catch { }
-            _txtDetails.Bounds = new Rectangle(S(34), S(232), S(492), S(156));
+            _detailsLabelY = 66 + _rowCount * 21 + 4;
+            _detailsFieldY = _detailsLabelY + 20;
+            int fieldBottom = 400;
+            _detailsFieldH = fieldBottom - _detailsFieldY;
+            if (_detailsFieldH < 90) _detailsFieldH = 90;
+            int txtY = _detailsFieldY + 10;
+            int txtH = _detailsFieldH - 20;
+            _txtDetails.Bounds = new Rectangle(S(34), S(txtY), S(492), S(txtH));
             bool hasPage = _comp != null && !string.IsNullOrEmpty(_comp.Page);
             _btnPage.Visible = hasPage;
             _btnPage.Bounds = new Rectangle(S(24), S(418), S(120), S(36));
@@ -4425,11 +5297,16 @@ namespace SteamLAN
             if (pageShort.Length > 64) pageShort = pageShort.Substring(0, 61) + "…";
             string st = _installed ? "已安装" : "未安装";
             if (_installed && !string.IsNullOrEmpty(_gameDir)) st += " · " + _gameDir;
-            string[] labels = new string[] { "状态", "版本", "大小", "作者", "依赖", "来源" };
-            string[] values = new string[] { st, ver, size, author, _depsText, pageShort };
+            List<string> labels = new List<string>(new string[] { "状态", "版本", "大小", "作者", "依赖", "来源" });
+            List<string> values = new List<string>(new string[] { st, ver, size, author, _depsText, pageShort });
+            if (_comp != null && _comp.Nexus != null)
+            {
+                labels.Add("下载");
+                values.Add("Nexus 优先（mod " + _comp.Nexus.ModId + "，失败回退 GitHub 仓库）");
+            }
             int rowY = S(66);
             int rowH = S(21);
-            for (int i = 0; i < labels.Length; i++)
+            for (int i = 0; i < labels.Count; i++)
             {
                 DrawOne(g, labels[i], _fLabel, new Rectangle(S(24), rowY, S(54), rowH), P.Faint,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -4439,13 +5316,261 @@ namespace SteamLAN
                 rowY += rowH;
             }
 
-            DrawOne(g, "详细说明", _fLabel, new Rectangle(S(24), S(198), S(200), S(16)), P.Faint,
+            DrawOne(g, "详细说明", _fLabel, new Rectangle(S(24), S(_detailsLabelY), S(200), S(16)), P.Faint,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(218f), SF(512f), SF(182f)), SF(10f)))
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(_detailsFieldY), SF(512f), SF(_detailsFieldH)), SF(10f)))
             {
                 using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
                 using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
             }
+        }
+    }
+
+    // ---------------------------------------------------------- settings dialog
+    // v1.4: Nexus Mods API key.  The key is stored in
+    // %APPDATA%\SteamLAN\settings.json and never echoed (masked input, status shows
+    // only the length); env NEXUS_API_KEY takes precedence.
+    class SettingsDialog : Form
+    {
+        const int LOGIC_W = 560;
+        const int LOGIC_H = 330;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        float _s = 1f;
+        TextBox _txtKey;
+        FlatButton _btnSave, _btnClear, _btnCancel;
+        Font _fTitle, _fBody, _fSmall, _fTiny, _fButton;
+        string _statusText = "";
+        string _msg = "";
+        Color _msgColor = P.Sub;
+
+        public string Message = "";
+        public bool MessageIsError;
+
+        public SettingsDialog()
+        {
+            Text = "设置";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f);
+            _fTiny = new Font("Microsoft YaHei UI", 8f);
+            _fButton = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+            _statusText = CurrentStatus();
+
+            _txtKey = new TextBox();
+            _txtKey.BorderStyle = BorderStyle.None;
+            _txtKey.BackColor = P.Field;
+            _txtKey.ForeColor = P.Text;
+            _txtKey.Font = new Font("Microsoft YaHei UI", 9.5f);
+            _txtKey.AutoSize = false;
+            _txtKey.PasswordChar = '●';
+            _txtKey.UseSystemPasswordChar = false;
+            Controls.Add(_txtKey);
+
+            _btnSave = Make("保存", true);
+            _btnClear = Make("清除已保存的 Key", false);
+            _btnCancel = Make("取消", false);
+            Controls.Add(_btnSave);
+            Controls.Add(_btnClear);
+            Controls.Add(_btnCancel);
+
+            _btnSave.Click += delegate(object s, EventArgs e) { OnSave(); };
+            _btnClear.Click += delegate(object s, EventArgs e) { OnClear(); };
+            _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
+
+            this.Shown += delegate(object s, EventArgs e)
+            {
+                try { _txtKey.SelectionLength = 0; _txtKey.Focus(); } catch { }
+            };
+        }
+
+        FlatButton Make(string caption, bool accent)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = caption;
+            b.Font = _fButton;
+            b.Accent = accent;
+            b.Radius = 9f;
+            return b;
+        }
+
+        string CurrentStatus()
+        {
+            if (NexusClient.HasEnvApiKey())
+            {
+                string e = (Environment.GetEnvironmentVariable("NEXUS_API_KEY") ?? "").Trim();
+                return "当前：使用环境变量 NEXUS_API_KEY（长度 " + e.Length + "，优先于已保存的 Key）";
+            }
+            string saved = NexusClient.GetSavedApiKey();
+            if (saved.Length > 0) return "当前：已保存 API Key（长度 " + saved.Length + "，不回显）";
+            return "当前：未设置（组件会直接从 GitHub 仓库下载）";
+        }
+
+        void OnSave()
+        {
+            string k = (_txtKey.Text ?? "").Trim();
+            if (k.Length > 0)
+            {
+                try
+                {
+                    NexusClient.SaveApiKey(k);
+                    Message = "Nexus API Key 已保存（" + NexusClient.SettingsFile() + "）。";
+                    MessageIsError = false;
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                catch (Exception ex)
+                {
+                    _msg = "保存失败：" + ex.Message;
+                    _msgColor = P.Err;
+                    Invalidate();
+                }
+                return;
+            }
+            if (NexusClient.GetSavedApiKey().Length > 0)
+            {
+                Message = "未修改 Nexus API Key。";
+                MessageIsError = false;
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+            _msg = "请输入 Nexus API Key，或点「取消」。";
+            _msgColor = P.Err;
+            Invalidate();
+        }
+
+        void OnClear()
+        {
+            try { NexusClient.ClearApiKey(); } catch { }
+            _txtKey.Text = "";
+            _statusText = CurrentStatus();
+            Message = NexusClient.HasEnvApiKey()
+                ? "已清除保存的 Nexus API Key（环境变量 NEXUS_API_KEY 仍然生效）。"
+                : "已清除保存的 Nexus API Key。";
+            MessageIsError = false;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+            _txtKey.Bounds = new Rectangle(S(34), S(186), S(492), S(24));
+            _btnSave.Bounds = new Rectangle(S(24), S(266), S(96), S(38));
+            _btnClear.Bounds = new Rectangle(S(130), S(266), S(156), S(38));
+            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(266), S(90), S(38));
+            ResumeLayout(false);
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1, 0x2, 0);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Enter) { OnSave(); e.Handled = true; e.SuppressKeyPress = true; return; }
+            base.OnKeyDown(e);
+        }
+
+        void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        void DrawWrapped(Graphics g, string text, Font font, Rectangle rect, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] paras = text.Replace("\r", "").Split('\n');
+            int y = rect.Y;
+            int lineH = TextRenderer.MeasureText(g, "Ag国", font).Height;
+            foreach (string para in paras)
+            {
+                if (y + lineH > rect.Bottom + 2) break;
+                Rectangle r = new Rectangle(rect.X, y, rect.Width, rect.Bottom - y);
+                TextRenderer.DrawText(g, para, font, r, color, TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Size sz = TextRenderer.MeasureText(g, para, font, new Size(rect.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                int h = sz.Height;
+                if (h < lineH) h = lineH;
+                y += h;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+
+            DrawOne(g, "设置 · Nexus Mods API Key", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            string info =
+                "Nexus 优先下载：带 nexus 配置的组件（DefiladeSE / Cheat & Sandbox Menu 等）会先走 Nexus；没有 Key、超时（默认 10 秒）、失败或压缩包校验不过时，自动回退我们的 GitHub 仓库。\n" +
+                "免费账号可在 nexusmods.com → Account settings → API Keys 生成 Key。注意：Nexus API 取下载链接（download_link）仅 Premium 账号可用，免费账号会收到 403 并回退 GitHub。\n" +
+                "API Key 保存在 %APPDATA%\\SteamLAN\\settings.json（不回显）；环境变量 NEXUS_API_KEY 优先生效。";
+            DrawWrapped(g, info, _fSmall, new Rectangle(S(24), S(50), S(512), S(78)), P.Sub);
+
+            DrawOne(g, _statusText, _fBody, new Rectangle(S(24), S(132), S(512), S(20)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+            DrawOne(g, "输入新的 Nexus API Key（留空 = 保持当前）：", _fSmall, new Rectangle(S(24), S(160), S(480), S(18)), P.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(180f), SF(512f), SF(34f)), SF(8f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+            }
+            if (_msg.Length > 0)
+                DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(228), S(512), S(20)), _msgColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 }

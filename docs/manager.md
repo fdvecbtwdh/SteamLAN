@@ -1,15 +1,16 @@
-# SteamLAN 管理器（v1.3，薄客户端）
+# SteamLAN 管理器（v1.4，薄客户端）
 
-> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.3.exe`（130,560 字节，sha256 `6a0b7c38…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 130,560 B）。
-> 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = GitHub Release `components-v1` 的附件；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**。
+> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.4.exe`（154,624 字节，sha256 `43ca1913…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 154,624 B）。
+> 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
 > v1.2 → v1.3：Defilade 新增 **DefiladeSE**（前置）与 **Cheat & Sandbox Menu**（依赖 DefiladeSE）两个 mod：组件卡片下方新增**可折叠 MOD 区块**（`MOD（2）▾`）、组件 **详情** 弹窗（作者/版本/大小/依赖/来源页/完整说明）、`requires` 依赖（自动勾选/先装/卸载拦截、全部卸载按依赖逆序）。详见 §9。Radmin VPN 状态区分 **运行中 / 未运行**，已装未运行时多一个「运行」按钮。详见 §8。
+> v1.3 → v1.4：**组件下载 Nexus 优先、失败/超时回退 GitHub 仓库**（可复用的 Nexus 客户端 + 标题栏「设置」里填 Nexus API Key，见 §10）；**管理器 EXE 自动更新**（启动时异步检查 `manager/latest.json`，标题栏右上角提示 `发现新版本 vX.Y · 立即更新`，下载校验后替换自身并重启，见 §11）。`--version` / `--check-update` CLI。
 > 面向玩家的使用说明：[`manager/README.md`](../manager/README.md)。
 
 ## 1. 它是什么（薄客户端）
 
-一个 **约 128 KB 的单文件 EXE**（C# WinForms，.NET Framework 4.x csc 编译，免装运行时），**不内嵌任何 payload**（Radmin VPN 安装包也是运行时从官网/GitHub 镜像下载）。每次启动：
+一个 **约 151 KB 的单文件 EXE**（C# WinForms，.NET Framework 4.x csc 编译，免装运行时），**不内嵌任何 payload**（Radmin VPN 安装包、组件 zip、新版本管理器 EXE 都是运行时下载）。每次启动：
 
 1. **扫本机 Steam 库**：注册表 `Valve\Steam`（InstallPath / SteamPath）→ 各库 `steamapps\libraryfolders.vdf` → 各库 `appmanifest_*.acf`（appid / name / installdir）→ `<lib>\steamapps\common\<installdir>` 存在才算。`STEAMLAN_GAME_DIR` 额外作为一个「自定义目录」项排在最前（可以点窗口里的「选择目录…」手动加目录）。
 2. **拉兼容列表（presets）**：`presets/index.json` → 逐个 `presets/<id>.json`。默认按顺序回退：
@@ -19,10 +20,11 @@
 
    每个来源先试 `<base>/presets/index.json`，失败再试 `<base>/index.json`（兼容 base 直接指向 `presets/` 目录）。设了 `STEAMLAN_PRESETS_BASE`（本地目录或 URL）就只用它，不走镜像。
 3. **匹配游戏**：Steam 库里的游戏按 `appid` 匹配预设；自定义目录/没有 appid 时按预设的 `game_exe` + `game_files` 都在目录里来匹配。`status: supported` 显示「已支持」，`planned` 显示「即将支持」（不可安装），其余显示「未支持」。
-4. **组件卡片 + 可折叠 MOD 区块**（右栏）：受支持的游戏，右栏上方是游戏标题 + 核心组件卡片（联机补丁 / 汉化：复选框、名字、`已安装/未安装`、`v版本 · 大小 · 作者 · 需要前置` 小字元信息、一行简述、`详情` 按钮）；`kind: "mod"` 的第三方 mod 放在下方 **`MOD（2）▾`** 可折叠区块里（点标题行折叠/展开；折叠时只显示标题和数量；展开后卡片样式、勾选、`详情`/`卸载` 与组件卡片一致）。点 `详情` 弹窗看完整信息（状态/版本/大小/作者/依赖/来源链接 + 可滚动的完整说明）。`installed_if` 里的路径都在 = 已安装。
-5. **安装**：下载组件 zip（URL 来自预设；`STEAMLAN_ASSETS_BASE` 可覆盖）→ 校验 `size` 和 `sha256` → 解压 → 读 zip 里的 `manifest.json` → 按 manifest 执行（`backup` / `files` / `generate`）→ 把「本次安装的 manifest + 各文件 sha256」写进游戏目录 `SteamLAN_<组件id>.json`（同时记录 `requires` 依赖），并更新 `SteamLAN_安装信息.txt`。带 `requires` 的组件会**自动带上并先装前置**。
+4. **组件卡片 + 可折叠 MOD 区块**（右栏）：受支持的游戏，右栏上方是游戏标题 + 核心组件卡片（联机补丁 / 汉化：复选框、名字、`已安装/未安装`、`v版本 · 大小 · 作者 · 需要前置` 小字元信息、一行简述、`详情` 按钮）；`kind: "mod"` 的第三方 mod 放在下方 **`MOD（2）▾`** 可折叠区块里（点标题行折叠/展开；折叠时只显示标题和数量；展开后卡片样式、勾选、`详情`/`卸载` 与组件卡片一致）。点 `详情` 弹窗看完整信息（状态/版本/大小/作者/依赖/下载来源/来源链接 + 可滚动的完整说明）。`installed_if` 里的路径都在 = 已安装。
+5. **安装**（v1.4 起 Nexus 优先）：组件若在预设里带 `nexus` 配置 → 先走 **Nexus**（`NEXUS_API_KEY` 或「设置」里保存的 API Key；查最新 MAIN 文件/指定 file_id → download_link → 下上游原包 zip → 按预设 `nexus` 规则校验/备份/安装）；没有 Key、超时（默认 10 秒）、API/下载失败、zip 校验不过 → 自动回退到组件现有的 GitHub 仓库 zip（URL 来自预设；`STEAMLAN_ASSETS_BASE` 可覆盖；校验 `size`/`sha256` → 解压 → 读 `manifest.json` → `backup`/`files`/`generate`）。无论来源，最后都把「本次安装的 manifest + `requires` + `source` + 各文件 sha256」写进游戏目录 `SteamLAN_<组件id>.json`，并更新 `SteamLAN_安装信息.txt`。带 `requires` 的组件会**自动带上并先装前置**。详见 §10。
 6. **卸载**：用游戏目录里保存的 `SteamLAN_<组件id>.json` 执行 `uninstall.restore` / `uninstall.remove`（删空的父目录），删掉该 manifest 并更新 `SteamLAN_安装信息.txt`（全部卸完就删掉它）。还在被别的组件 `requires` 的前置**不能单独卸载**（提示先卸依赖它的组件）；一次卸多个/「全部卸载」按依赖逆序（先卸依赖方）。
 7. **Radmin VPN**（`presets/tools.json`）：检测本机是否已装 + 是否运行（`RvRvpnGui` 进程），底部状态条显示 `未安装` / `已安装 · 未运行 · 2.1.2（2.1.4952.2）` / `已安装 · 运行中 · 2.1.2（2.1.4952.2）`。未装时可点「安装 Radmin VPN…」→ 选安装位置 → 从官网下载（失败回退 GitHub 镜像）→ 校验 size+sha256 → Inno Setup `/VERYSILENT /DIR=…` 静默安装（`runas` 触发 UAC）→ 重新检测；也可在对话框里选「手动安装…」走官方交互向导。已装未运行时显示「运行」按钮 → 启动 `RvRvpnGui.exe` → 刷新为「运行中」。详见 §8。
+8. **管理器自动更新**（v1.4）：启动时（异步、不卡界面）从 `manager/latest.json`（raw → jsDelivr → github.com raw；`STEAMLAN_UPDATE_BASE` 可覆盖）检查最新版本；比当前版本新时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` 按钮 → 点击下载新 EXE（`url` → `mirror_url` 回退，校验 size/sha256）→ 旧 EXE 改名 `<exe>.old`、写入新 EXE、拉起新版本、退出当前进程；失败保留当前版本并在状态行红字提示。详见 §11。
 
 没有任何 Defilade 专属逻辑写死在 C# 里：游戏/组件全部由 `presets/*.json` + 组件 zip 里的 `manifest.json` 描述（见 §3、§4、§6）。
 
@@ -32,8 +34,15 @@
 - `Program.Main` 里把 `ServicePointManager.SecurityProtocol` 打开 TLS 1.2/1.1（.NET Framework 4.x 默认旧协议，连 GitHub 会报「未能为 SSL/TLS 安全通道建立信任关系」）。
 - 控制台输出（CLI）强制 UTF-8（重定向/管道里中文不会变 `?`）。
 - 界面：PerMonitorV2 DPI 感知（`manager/app.manifest`）、`Microsoft YaHei UI`、暗色卡片 + 金 `#E8B33A`、自绘圆角控件（`FormBorderStyle=None` 可拖动，Esc 关闭，Enter 触发「安装所选」，F5 重新扫描）。窗口 800×690 逻辑像素（v1.1 800×540；v1.2 为 Radmin 状态条加高到 600；v1.3 为右栏组件区 + MOD 区块 + 状态文字加高到 690；125% → 1000×862，150% → 1200×1035）。
-- 截图（v1.3，125% DPI = 1000×862；对话框 700×588；**主界面用正常扫描（不设 `STEAMLAN_GAME_DIR`）、选中 Steam 库里的 Defilade**）：
-  - `docs/ui-manager-v1.3.png` —— 左侧还是游戏列表（51 个游戏，Big Walk / Defilade 已支持）；右栏选中 Defilade：上面 2 张核心组件卡片（联机补丁、完整汉化），下面 **`MOD（2）▾`** 区块展开，列 DefiladeSE 与 Cheat & Sandbox Menu（小字元信息 + `详情` 按钮），底部 Radmin VPN `已安装 · 运行中`。
+- 截图（v1.4，125% DPI = 1000×862；对话框 700×588 / 设置 700×412；**主界面用正常扫描（不设 `STEAMLAN_GAME_DIR`）、选中 Steam 库里的 Defilade**）：
+  - `docs/ui-manager-v1.4.png` —— v1.4 主界面：标题栏新增「设置」按钮；左侧游戏列表；右栏 Defilade（本机真实 Defilade 目录里已装 4 个组件，所以卡片显示 `已安装` + `详情`/`卸载`）；MOD（2）展开；底部 Radmin VPN `已安装 · 运行中`。
+  - `docs/ui-manager-v1.4-details-cheatmenu.png` —— Cheat & Sandbox Menu 的详情弹窗（v1.4 多了 `下载` 行：`Nexus 优先（mod 1，失败回退 GitHub 仓库）`；`状态` 显示 `已安装 · D:\SteamLibrary\steamapps\common\Defilade`）。
+  - `docs/ui-manager-v1.4-settings.png` —— 点标题栏「设置」：Nexus Mods API Key 对话框（说明 Nexus 优先/回退规则与 Premium 限制；当前未设置；密码框）。`-settings-key.png`：输入 Key 时只显示圆点（不回显明文）；`-settings-saved.png`：保存后提示 `当前：已保存 API Key（长度 16，不回显）`。
+  - `docs/ui-manager-v1.4-update-available.png` —— 用本地更新源（假版本 v9.9）启动：标题栏右上角出现金色 `发现新版本 v9.9 · 立即更新`；同时能看到 Big Walk 两张卡片完整显示（v1.4 修了无 MOD 的游戏卡片高度，恢复 100px+，长描述不再被切）。
+  - `docs/ui-manager-v1.4-updated.png` —— 点「立即更新」后：旧进程退出、替换 EXE 并拉起新版，标题栏副标题变成 `v9.9`；`--version` → `SteamLAN Manager v9.9`；`.old` 已在新进程启动时清理。
+  - `docs/ui-manager-v1.4-update-failed.png` —— 更新下载地址不可用（本地假源）：状态行红字 `✗ 更新失败：下载更新失败：主地址：本地找不到组件文件：C:\no_such_dir_update\missing.exe（当前版本不受影响）`，按钮变 `重试更新 v9.9`；当前 EXE 哈希不变、无 `.old` 残留。
+  - v1.3 截图仍保留：`docs/ui-manager-v1.3.png`（展开）、`-mods-collapsed.png`（折叠）、`-details-cheatmenu.png`、`-details-defiladese.png`（详情）、`-dependency-hint.png`/`-dependency-off.png`（依赖联动）、`-installed.png`（只勾 cheatmenu 自动装前置）、`-uninstall-blocked.png`（卸载前置被拦截）、`-radmin-notrunning.png`/`-radmin-running.png`（Radmin 运行按钮）、`docs/ui-game-v1.3-defiladese-f9.png` / `docs/ui-game-v1.3-cheatmenu-f10.png`（游戏内 F9/F10 面板）。
+  - v1.3 旧图说明（保留）：
   - `docs/ui-manager-v1.3-mods-collapsed.png` —— 点 `MOD（2）` 标题行后**折叠**：只显示 `MOD（2）▸`，下面不列 mod 卡片。
   - `docs/ui-manager-v1.3-details-cheatmenu.png` —— 点 Cheat & Sandbox Menu 的「详情」：状态/版本/大小/作者/依赖（`需要前置：DefiladeSE`）/来源（Nexus Mods 链接）+ 可滚动完整说明 +「打开来源页」/「关闭」。
   - `docs/ui-manager-v1.3-details-defiladese.png` —— 点 DefiladeSE 的「详情」（作者 P3LAY（P3LAYModding）、版本 v1.3.0、83 KB、依赖「无（独立组件）」、来源 GitHub P3LAYModding/DefiladeSE）。
@@ -57,6 +66,10 @@
 | `STEAMLAN_ASSETS_BASE` | 组件下载的 base：保留组件 URL 的文件名，替换目录部分（本地目录或 URL）。离线/测试用。 |
 | `STEAMLAN_NICK` | 写进生成配置文件（`${NICK}`/`${ACCOUNT_NAME}`）的昵称；默认 Windows 用户名。 |
 | `STEAMLAN_PROXY` | 下载用的 HTTP 代理，如 `http://127.0.0.1:7890`（不设时 .NET 用系统代理 / IE 代理设置）。 |
+| `NEXUS_API_KEY` | Nexus Mods API Key（v1.4）；设了优先于 `%APPDATA%\SteamLAN\settings.json` 里保存的 Key（「设置」对话框里填）。 |
+| `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS` | **测试钩子**：覆盖 Nexus API base（默认 `https://api.nexusmods.com/v1`）/ 超时毫秒（默认 10000，下限 200）。 |
+| `STEAMLAN_UPDATE_BASE` | 更新信息 base：本地目录（含 `manager\latest.json` 或 `latest.json`）或 http(s) URL；设了就不走默认镜像。 |
+| `STEAMLAN_UPDATE_DISABLE` | `1` = 启动时不检查管理器更新（测试/离线用）。 |
 | `STEAMLAN_RADMIN_STATE` | **测试钩子**：`notinstalled` 时检测一律返回未安装（用来在已装机器上看「未安装」界面 / 测安装流程）。 |
 | `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` | **测试钩子**：覆盖 `presets/tools.json` 里的官方 / 镜像下载地址（本地路径或 URL；可用来模拟官网失败→镜像回退、校验失败）。 |
 | `STEAMLAN_RADMIN_NO_ELEVATE` | **测试钩子**：`1` 时启动 Radmin 安装器不加 `runas`（不弹 UAC，自动化测试用；正常使用不要设）。 |
@@ -64,18 +77,21 @@
 ### 2.2 命令行（脚本/测试用）
 
 ```
-SteamLAN-Manager-v1.3.exe                                                   # 不给参数 = GUI
-SteamLAN-Manager-v1.3.exe --scan                                            # 列预设 + 全部游戏（--list-games 同义）
-SteamLAN-Manager-v1.3.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-SteamLAN-Manager-v1.3.exe --uninstall [--dir <gameDir>] [--components a,b]
-SteamLAN-Manager-v1.3.exe --radmin-status                                  # 检测本机 Radmin VPN（含 running / exe）
-SteamLAN-Manager-v1.3.exe --radmin-download [--out <file>]                 # 只下载+校验安装包（不安装）
-SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]           # 下载+校验+静默安装（会弹 UAC）
+SteamLAN-Manager-v1.4.exe                                                   # 不给参数 = GUI
+SteamLAN-Manager-v1.4.exe --scan                                            # 列预设 + 全部游戏（--list-games 同义）
+SteamLAN-Manager-v1.4.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+SteamLAN-Manager-v1.4.exe --uninstall [--dir <gameDir>] [--components a,b]
+SteamLAN-Manager-v1.4.exe --radmin-status                                  # 检测本机 Radmin VPN（含 running / exe）
+SteamLAN-Manager-v1.4.exe --radmin-download [--out <file>]                 # 只下载+校验安装包（不安装）
+SteamLAN-Manager-v1.4.exe --radmin-install  [--dir <installDir>]           # 下载+校验+静默安装（会弹 UAC）
+SteamLAN-Manager-v1.4.exe --version                                         # 打印 SteamLAN Manager v1.4
+SteamLAN-Manager-v1.4.exe --check-update                                    # 查 manager/latest.json 并打印是否有新版
 （--silent 是 --install 的别名）
 ```
 
-- 退出码：0 成功；1 失败（`[install] ERROR: …` / `[uninstall] ERROR: …` / `[radmin] ERROR: …`）。
-- `--radmin-*` 输出行前缀：`[tools]` / `[radmin]`（详见 §8.5）。
+- 退出码：0 成功；1 失败（`[install] ERROR: …` / `[uninstall] ERROR: …` / `[radmin] ERROR: …` / `[update] ERROR: …`）。
+- `--radmin-*` 输出行前缀：`[tools]` / `[radmin]`（详见 §8.5）；`--check-update` 输出 `[update] source=… current=… latest=… newer=0|1`（有新版时再打印 url/size/sha256/notes）与 `[update] OK`，失败 `[update] ERROR: …` rc=1。
+- `--install` 的下载来源日志（v1.4）：`Nexus 优先：mod 3…` / `Nexus：mod 3 · file 222 v1.3.0 · xxx.zip` / `已安装：…（来源：Nexus mod 3，file 222）`；回退时 `Nexus 未配置 API Key → 使用 GitHub 仓库：…` 或 `Nexus 失败（<原因>）→ 回退 GitHub 仓库…`，最后 `已安装：…（来源：GitHub 仓库）`。
 - `--dir` 省略：`--install` 用 `STEAMLAN_GAME_DIR`，否则自动挑扫描结果里第一个 supported 游戏；`--uninstall` 用 `STEAMLAN_GAME_DIR`（都没有就报错）。
 - `--components` 省略：`--install` = 预设里的全部组件（核心组件 + mod）；`--uninstall` = 目录里所有 `SteamLAN_*.json` 对应的组件 id。
 - `--components cheatmenu`（只写依赖方）：自动带上前置 `defiladese`（未装时先装它，输出 `组件「…」需要前置「…」，已自动加入安装。`）；`--uninstall --components defiladese` 在 `cheatmenu` 还装着时直接报错；一次卸多个/全部卸载按依赖逆序（先卸依赖方）。详见 §9.3。
@@ -132,6 +148,7 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]           # 下
 | `page` | **v1.3 可选**：来源页面 URL（详情弹窗显示 +「打开来源页」按钮） |
 | `details` | **v1.3 可选**：完整说明（多行文本；详情弹窗里可滚动/复制；为空时退回 `description`） |
 | `requires` | **v1.3 可选**：前置组件 id 数组（如 `["defiladese"]`）；规则见 §3.4 |
+| `nexus` | **v1.4 可选**：Nexus 优先下载配置（`game` / `mod_id` / 可选 `file_id` / `expect` / `remap` / `backup` / `uninstall`）；规则见 §10.2 |
 
 当前文件 `presets/defilade.json`（即 GitHub 上的 `main` 版本，`details` 在文档里省略为 `…`，完整内容见文件）：
 
@@ -242,6 +259,7 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]           # 下
 | `id` | 组件 id；必须等于预设里该组件的 `id`（不一致拒绝安装） |
 | `name` / `version` / `game` | 记录信息（`game` = 预设 id） |
 | `requires` | v1.3：前置组件 id 数组（安装时以**预设**里的 `requires` 为准写入 `SteamLAN_<id>.json`，卸载拦截/排序读它） |
+| `source` | v1.4：安装来源 `github`（我们的 zip + manifest）或 `nexus`（上游原包，按预设 `nexus` 规则生成 manifest；v1.4 起写入 `SteamLAN_<id>.json`） |
 | `files` | `[{"from": "<zip 内路径>", "to": "<游戏目录相对路径>"}]`：覆盖拷贝；zip 里缺 `from` 报「组件包缺少文件」 |
 | `generate` | `[{"to": "<相对路径>", "template": "<文本>"}]`：写文本文件（UTF-8 无 BOM）。模板替换 `${NICK}`、`${ACCOUNT_NAME}`（都 = 昵称）和 `${STEAMID}`（机器 SteamID，见下） |
 | `backup` | `[{"file": "<游戏目录相对路径>", "to": "<备份相对路径>"}]`：安装时若 `to` 不存在、`file` 存在、且 `file` 的 sha256 ≠ zip 里同名 `from` 文件的 sha256 → 复制 `file` → `to`（`to` 已存在则不覆盖：重复安装不会毁掉原始备份） |
@@ -253,7 +271,7 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]           # 下
 ### 4.1 安装时写到游戏目录的东西
 
 - 组件文件：`files[].to`、`generate[].to`。
-- `SteamLAN_<组件id>.json`：zip 里的 manifest + `requires`（来自预设）+ `installed_files`（`{相对路径: sha256}`，本次写入的全部文件），以后卸载就靠它。
+- `SteamLAN_<组件id>.json`：zip 里的 manifest（Nexus 来源时由 `nexus` 规则生成）+ `source` + `requires`（来自预设）+ `installed_files`（`{相对路径: sha256}`，本次写入的全部文件），以后卸载就靠它。
 - `SteamLAN_安装信息.txt`（`[SteamLAN]` 段，UTF-8 无 BOM）：
 
   ```
@@ -366,8 +384,8 @@ python manager\build_manager.py
 ```
 
 - 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；参数 `/target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:manager\app.manifest /win32icon:manager\assets\steamlan.ico`，引用 `System`、`System.Core`、`System.Drawing`、`System.Windows.Forms`、`System.IO.Compression`、`System.IO.Compression.FileSystem`、`System.Web.Extensions`。
-- 输出 `dist\SteamLAN-Manager-v1.3.exe`（130,560 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（本次记录 `6a0b7c380281bb50c1d6d3960da91b3391c1868a48057e3e82091198fd7d4b3c`）。
-- 源码：`manager/ManagerGui.cs`（约 4,170 行，C# 5）、`manager/app.manifest`（version 1.3.0.0）、`manager/assets/steamlan.ico`。
+- 输出 `dist\SteamLAN-Manager-v1.4.exe`（154,624 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（本次记录 `43ca19130c4ba3328c1121ef2e867a42c638ad4bf9d030e5f5dcd06c5d864c08`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
+- 源码：`manager/ManagerGui.cs`（约 5,220 行，C# 5）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
 
 ### 7.2 组件 zip（Defilade）
 
@@ -669,11 +687,184 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 - cheatmenu 固定用 v1.1.4（第三方镜像的版本，Nexus 上的更新版没跟进）；上游更新不自动跟随，需要改 `presets/defilade.json` + 重传 zip。
 - 组件卡片列表的说明文字按 1 行排版（超出省略），完整说明在「详情」里；`presets/defilade.json` 的 `details` 是多行长文本。
 
-## 10. 验证记录（v1.1，2026-12-28）
+## 10. 组件下载：Nexus 优先，失败回退 GitHub 仓库（v1.4）
+
+### 10.1 动机与顺序
+
+DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 Nexus Mods（N 网），我们的 GitHub Release `components-v1` 作为稳定回退（带我们的 `manifest.json` + `size`/`sha256` 校验）。顺序：
+
+1. 组件在预设里有 `nexus` 配置，且能拿到 API Key（`NEXUS_API_KEY` 或「设置」里保存的）→ **先试 Nexus**：
+   - 查 `files.json`（没有指定 `file_id` 时）→ 选最新 `MAIN` 文件（`category_name = "MAIN"` / `category_id = 1`；忽略 `OLD_VERSION` / `ARCHIVED`；同类别按 `uploaded_timestamp`、`file_id` 倒序）；
+   - 查 `files/{file_id}/download_link.json` → 取第一个 http(s) 镜像 `URI`；
+   - 下载上游原包 zip（带进度）→ 解压 → 按预设 `nexus` 规则校验（`expect`）/重映射（`remap`）/写 manifest / 备份替换 → 安装。
+2. Nexus 任一环节失败（未配 Key、超时、HTTP 错误、403 Premium 限制、下载失败、zip 损坏/缺 `expect` 文件）→ **回退** 组件原来的 `url`（GitHub Release zip；`STEAMLAN_ASSETS_BASE` 可覆盖），流程和 v1.3 完全一样（校验 `size`/`sha256` → 解压 → 读 zip 里的 `manifest.json` → 安装）。
+3. 两个来源的安装结果都写同样的 `SteamLAN_<id>.json`（含 `requires`、`source`、`installed_files`、卸载规则）；`installed_if` 判定/卸载/依赖逻辑不分来源。
+
+日志/状态行会标明来源与失败原因（GUI 底部状态文字、CLI `[install]` 行）：
+
+```
+[install] 下载：DefiladeSE — Script Extender（…）（Nexus 优先：mod 3…）
+[install] Nexus：mod 3 · file 222 v1.3.0 · DefiladeSE_v1.3.0.zip
+[install] Nexus 下载：DefiladeSE — Script Extender（…） 100%
+[install] 已安装：DefiladeSE — Script Extender（…）（来源：Nexus mod 3，file 222）
+# 回退时：
+[install] Nexus 未配置 API Key → 使用 GitHub 仓库：DefiladeSE — Script Extender（…）
+[install] 下载：DefiladeSE — Script Extender（…）（83 KB）…
+[install] 已安装：DefiladeSE — Script Extender（…）（来源：GitHub 仓库）
+# Nexus 报错回退（例）：
+[install] Nexus 失败（Nexus API 401：API Key 无效或未生效（Please provide a valid API Key））→ 回退 GitHub 仓库…
+[install] Nexus 失败（Nexus 请求超时（800 ms））→ 回退 GitHub 仓库…
+[install] Nexus 失败（Nexus API 403：没有下载权限（…premium users only.）；免费账号不能用 API 取下载链接，需要 Nexus Premium）→ 回退 GitHub 仓库…
+[install] Nexus 失败（Nexus 包缺少预期文件（校验不过）：libsentry.windows.release.x86_64.dll）→ 回退 GitHub 仓库…
+```
+
+### 10.2 预设里的 `nexus` 字段（通用，可复用）
+
+`components[]` 可选对象（`defilade.json` 里 `defiladese` / `cheatmenu` 已配置）：
+
+```json
+"nexus": {
+  "game": "defilade",          // Nexus game domain（Defilade gameId 11349）
+  "mod_id": 3,                 // Nexus mod id（DefiladeSE = 3；CheatMenu = 1）
+  "file_id": 0,                // 可选；0/省略 = 自动选最新 MAIN 文件
+  "expect": ["libsentry.windows.release.x86_64.dll", "mods/DefiladeSE/core/DefiladeSE.gd"],
+  "remap": [{"from": "README.md", "to": "mods/defilade_cheat_menu/README.md"}],
+  "backup": [{"file": "libsentry.windows.release.x86_64.dll", "to": "libsentry_orig.dll"}],
+  "uninstall": {
+    "restore": [{"from": "libsentry_orig.dll", "to": "libsentry.windows.release.x86_64.dll"}],
+    "remove": ["mods/DefiladeSE", "mods/example_tactical_tweaks"]
+  }
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `game` | Nexus game domain（`defilade`） |
+| `mod_id` | Nexus mod id（正整数） |
+| `file_id` | 可选；指定文件 id 时不查 `files.json`，直接取该文件；0/省略 = 最新 MAIN 文件 |
+| `expect` | 上游 zip 解压后必须存在的相对路径（文件或目录，`/` 分隔）；缺任一 → 视为校验不过 → 回退。空压缩包也失败 |
+| `remap` | `[{"from": "zip 内相对路径", "to": "安装到的相对路径"}]`（如上游 zip 根目录的 `README.md` 放进 mod 目录，避免和 DefiladeSE 的 README 冲突） |
+| `backup` / `uninstall.restore` / `uninstall.remove` | 与组件 `manifest.json` 同形：替换前备份原版、卸载时还原/删除（DefiladeSE 的 `libsentry…dll` → `libsentry_orig.dll`；CheatMenu 直接删 `mods/defilade_cheat_menu`） |
+| （可选）`strip_root` | 预留：上游 zip 若多一层包装目录，`ResolveNexusRoot` 会自动容忍**唯一**顶层目录（`expect` 在该目录下即可），不需要额外字段 |
+
+**上游原包安装（无我们的 manifest.json）的做法**（`Core.BuildNexusManifest` / `ResolveNexusRoot`）：
+
+- 解压到 `%TEMP%\SteamLAN_<随机>\nx_<id>\`；
+- `expect` 校验（找不到则报「Nexus 包缺少预期文件（校验不过）：…」→ 回退 GitHub）；
+- 枚举解压出的全部文件（跳过根下 `manifest.json`），`remap` 改名（大小写不敏感），生成 `files[].from → to`；
+- `Backup`/`Restore`/`Remove` 取自 `nexus` 字段，`Requires` 取预设组件 `requires`，`Version` 记为 **Nexus 文件版本**（`files.json` 的 `version`/`mod_version`；如 mock 里的 `1.2.0`），`Source = "nexus"`；
+- 交给现有的 `Core.ApplyInstall`（备份、覆盖文件、写 `SteamLAN_<id>.json`）。
+- **版本差异**：Nexus 上的版本可能比我们 `components-v1` 里的 zip 新（例如 cheatmenu 我们打包的是 v1.1.4，Nexus 最新可能是更新版）。从 Nexus 装的就是那个版本；预设里的 `version` 只是展示值（详情弹窗/卡片仍显示预设版本），`SteamLAN_<id>.json` 的 `version` 记录实际装的 Nexus 文件版本。`installed_if` 按路径判断，不分来源；重复安装会覆盖（卸载按保存的 manifest 还原/删除）。
+- **DefiladeSE 的 `libsentry_orig.dll`**：Nexus 原包根目录就是 `libsentry.windows.release.x86_64.dll` + `mods\DefiladeSE\...` + 示例 mod + `docs/`、`README.md`、`LICENSE`，和我们的 zip 布局一致，所以 `expect`/`backup`/`uninstall` 与 GitHub 包相同；安装后 DefiladeSE 原生日志会加载并链回原版 Sentry。
+- **CheatMenu 的 README**：Nexus 原包根目录有 `README.md`（与 DefiladeSE 同名），`remap` 把它放到 `mods/defilade_cheat_menu/README.md`（与我们的 GitHub zip 布局一致）。
+
+### 10.3 可复用 Nexus 客户端（`NexusClient`，C#）
+
+- **认证**：请求头 `apikey: <key>` + `User-Agent: SteamLAN-Manager/1.4 (...)` + `Accept: application/json`。Key 来源优先级：
+  1. 环境变量 `NEXUS_API_KEY`；
+  2. `%APPDATA%\SteamLAN\settings.json` 的 `nexus_api_key`（GUI 标题栏「设置」对话框填写；密码框只显示圆点，界面只显示「已保存（长度 N，不回显）」，不写日志）。
+- **API v1 端点**（base 默认 `https://api.nexusmods.com/v1`，可用 `STEAMLAN_NEXUS_API_BASE` 覆盖跑本地 mock）：
+  - `GET /games/{game}/mods/{mod_id}/files.json` → `{"files":[{file_id,name,version,mod_version,file_name,category_id,category_name,uploaded_timestamp,is_primary,…}]}`：**免费账号的 API Key 也能调**（拿元数据/选最新 MAIN 文件）。
+  - `GET /games/{game}/mods/{mod_id}/files/{file_id}.json`：文件元数据（指定 `file_id` 时用来补版本/文件名，失败不致命）。
+  - `GET /games/{game}/mods/{mod_id}/files/{file_id}/download_link.json` → `[{"name","short_name","URI":"https://…"}]`（解析大小写不敏感：`URI`/`url` 都试）：**仅 Premium 账号可用**；免费账号返回 **HTTP 403** `{"code":403,"message":"You don't have permission to get download links from the API without visting nexusmods.com - this is for premium users only."}`。客户端把 403 转成中文原因并回退。
+  - 客户端不会把 `apikey` 发给下载 CDN（拿到 `URI` 后只带 UA 下载）。
+- **超时/错误**：API 请求超时默认 **10 秒**（`STEAMLAN_NEXUS_TIMEOUT_MS` 可改，下限 200ms）；HTTP 401/403/404/429/其他/超时/连接失败分别给出中文 `Nexus API …` / `Nexus 请求超时（N ms）` / `Nexus 连接失败：…`，并作为回退原因显示。
+- **可复用**：任何组件只要在预设里加 `nexus` 块（`game`/`mod_id`/`expect`/`remap`/`backup`/`uninstall`）就走同一套客户端与安装逻辑，C# 里没有写死某个 mod 名；对应 GitHub 回退 zip 仍由 `url`/`size`/`sha256` 描述。
+- **测试钩子**：`STEAMLAN_NEXUS_API_BASE`（本地 mock server）、`STEAMLAN_NEXUS_TIMEOUT_MS`、`NEXUS_API_KEY`；`%APPDATA%` 固定由 Windows 获取（测试时注意会读写真实 `%APPDATA%\SteamLAN\settings.json`，测完应清空）。
+- **设置对话框**（标题栏「设置」按钮，`SettingsDialog` 560×330 → 700×412）：说明文字（免费/Premium 限制、回退规则）、当前状态、密码输入框、「保存」/「清除已保存的 Key」/「取消」。保存写 `%APPDATA%\SteamLAN\settings.json`；清除只删保存的 key（环境变量仍生效会提示）。详情弹窗多一行 `下载`：`Nexus 优先（mod X，失败回退 GitHub 仓库）`。
+
+### 10.4 验证记录（2026-12-28，v1.4）
+
+前提：`presets/defilade.json` 的 `defiladese`(`nexus.mod_id=3`) / `cheatmenu`(`nexus.mod_id=1`) 已 push 到 `main`（`c4aab28`）；`components-v1` 的回退资产仍用 v1.3 上传的两个 zip（未改）；测试副本 `D:\SteamLANTest\defilade_mods` 每次测前是 8 项原版状态、测后卸载回 8 项（原版 `libsentry` sha `ffe77c03…`）。
+
+| 场景 | 命令 / 环境 | 结果 |
+| --- | --- | --- |
+| 无 Key（现状） | 本地 base `--install --components cheatmenu`，不设 `NEXUS_API_KEY` | rc=0；`Nexus 未配置 API Key → 使用 GitHub 仓库：…`；两个组件都从 GitHub 装（`SteamLAN_*.json` `"source":"github"`）；免依赖/自动加前置照旧 |
+| 真实 Nexus API + 假 Key | `curl -H "apikey: fake-key-test" …/v1/games/defilade/mods/1/files.json` → `HTTP 401 {"message":"Please provide a valid API Key"}`；管理器 `NEXUS_API_KEY=fake-key-test` 安装 | rc=0，约 2s；`Nexus 失败（Nexus API 401：API Key 无效或未生效（Please provide a valid API Key））→ 回退 GitHub 仓库…`；回退安装成功 `source=github` |
+| 保存的 Key（无 env） | `%APPDATA%\SteamLAN\settings.json` 写 `{"nexus_api_key":"saved-fake-key"}`，不设 env 安装 | 走 Nexus（日志 `Nexus 优先：mod 3…`）→ 401 → 回退 GitHub；说明保存的 Key 被读取并使用（测后清空 settings） |
+| mock Nexus 成功 | 本地 Python mock（`STEAMLAN_NEXUS_API_BASE=http://127.0.0.1:18765`、`NEXUS_API_KEY=testpremiumkey`）；`files.json` 同时返回更新的 `OLD_VERSION`（999/888，时间戳更大）与 `MAIN`（111/222）；zip 用上游原包 `DefiladeSE_v1.3.0.zip` / `defilade-cheatmenu-v1.1.4.zip` | rc=0；日志选中 `MAIN`：`Nexus：mod 3 · file 222 v1.3.0 · DefiladeSE_v1.3.0.zip`、`Nexus：mod 1 · file 111 v1.2.0 · defilade-cheatmenu-mock.zip`，`已安装：…（来源：Nexus mod 3，file 222）` / `（来源：Nexus mod 1，file 111）`；mock 记录：`/games/defilade/mods/3/files.json testpremiumkey` → `…/files/222/download_link.json testpremiumkey` → `/files/DefiladeSE_v1.3.0.zip -`（下载不带 apikey），mod 1 同；装后：`libsentry…dll` 39,424 B（`e519d066…`）、`libsentry_orig.dll` 原版（`ffe77c03…`）、`mods\DefiladeSE\…`、`mods\example_tactical_tweaks\…`、`mods\defilade_cheat_menu\{main.gd,mod.json,README.md}`（根 `README.md` 被 remap 进 mod 目录）、`docs\MODDER_SDK_GUIDE.md`、`LICENSE`、根 `README.md`；`SteamLAN_cheatmenu.json` `"source":"nexus","version":"1.2.0","requires":["defiladese"]`（version 来自 Nexus 文件而非预设 1.1.4）；卸载全部 → 回到 8 项、`libsentry` 原版 sha |
+| mock 403（Premium 限制） | mock `download_link` 返回 403 + 官方文案 | rc=0；`Nexus 失败（Nexus API 403：没有下载权限（…for premium users only.）；免费账号不能用 API 取下载链接，需要 Nexus Premium）→ 回退 GitHub 仓库…`；`source=github`；卸载回 8 项 |
+| mock 超时 | mock 响应 sleep 5s，`STEAMLAN_NEXUS_TIMEOUT_MS=800` | rc=0，约 2s；`Nexus 失败（Nexus 请求超时（800 ms））→ 回退 GitHub 仓库…`；`source=github` |
+| mock 坏包（校验不过） | `download_link` 指向缺预期文件的 zip | rc=0；`Nexus 失败（Nexus 包缺少预期文件（校验不过）：libsentry.windows.release.x86_64.dll / mods/defilade_cheat_menu/main.gd）→ 回退 GitHub 仓库…`；`source=github` |
+| mock HTTP 500 | `files.json` 返回 500 `{"code":500,"message":"mock internal error"}` | rc=0；`Nexus 失败（Nexus API HTTP 500（mock internal error））→ 回退 GitHub 仓库…`；`source=github` |
+| GUI 设置对话框 | 打开「设置」→ 输入 `abcd1234efgh5678`（显示为圆点）→ 保存；重开显示 `当前：已保存 API Key（长度 16，不回显）`；点「清除已保存的 Key」 | `%APPDATA%\SteamLAN\settings.json` 写入 `{"nexus_api_key":"abcd1234efgh5678"}` → 清除后 `{}`；截图 `docs/ui-manager-v1.4-settings.png` / `-settings-key.png` / `-settings-saved.png` |
+| GUI 详情 | CheatMenu 详情弹窗（已安装状态） | 多出 `下载` 行 `Nexus 优先（mod 1，失败回退 GitHub 仓库）`；`docs/ui-manager-v1.4-details-cheatmenu.png` |
+| 最终构建回归（跨卷 `.new` 补丁之后） | 最终 EXE（`43ca1913…`），`STEAMLAN_PRESETS_BASE=<repo>\presets`，不设 `NEXUS_API_KEY`，`--install --dir D:\SteamLANTest\defilade_mods --components cheatmenu` | rc=0；`Nexus 未配置 API Key → 使用 GitHub 仓库：Defilade Cheat & Sandbox Menu…`；自动加前置 defiladese，两个都是 `来源：GitHub 仓库`、`SteamLAN_*.json` `"source":"github"`；`--uninstall` rc=0 → 副本回到 8 项、`libsentry` 原版 sha `ffe77c03…`；`%APPDATA%\SteamLAN\settings.json` 仍 `{}` |
+
+**没验证 / 说明**：没有真实 Premium API Key，所以真实 Nexus 成功下载（download_link → CDN）没跑；真实 API 只验证了 401（假 Key）。免费 Key 调 `files.json` 可用的结论来自 Nexus API 文档/社区（本机没有真实 Key；逻辑上即使 `files.json` 成功，`download_link` 403 也会回退）。mock 成功路径验证了完整安装/卸载/remap/备份；Nexus 上真实更新版本（如 cheatmenu 更新版）没实际下载（mock 用了 v1.1.4 原包但把版本号标为 1.2.0 验证记录）。
+
+## 11. 管理器 EXE 自动更新（v1.4）
+
+### 11.1 版本信息源：`manager/latest.json`
+
+仓库根下 `manager/latest.json`（与 presets 同一组镜像：raw.githubusercontent → cdn.jsdelivr.net → github.com raw；`STEAMLAN_UPDATE_BASE` 可指向本地目录/URL 做离线/测试）：
+
+```json
+{
+  "schema": 1,
+  "version": "1.4",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.4/SteamLAN-Manager-v1.4.exe",
+  "mirror_url": "",
+  "size": 154624,
+  "sha256": "43ca19130c4ba3328c1121ef2e867a42c638ad4bf9d030e5f5dcd06c5d864c08",
+  "notes": "v1.4：组件 Nexus 优先下载（失败/超时自动回退 GitHub 仓库）+ 管理器自动更新 + 设置（Nexus API Key）",
+  "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `version` | 最新版本号（数字点分，`1.4` / `1.4.1`；按数字逐段比较，`1.10 > 1.9`）；大于当前 `Core.Version` 才提示更新 |
+| `url` | 新 EXE 主下载地址（GitHub Release 资产；也支持本地路径/URL 供测试） |
+| `mirror_url` | 可选回退地址（`url` 失败/校验不符时再试）；可为空 |
+| `size` / `sha256` | 新 EXE 的字节数 / sha256（>0 / 非空时下载后校验，不符拒绝替换；测试源也用它） |
+| `notes` / `page` | 备注 / 发布页（CLI `--check-update` 打印 notes；GUI 暂只显示版本号） |
+
+检查时机与行为：GUI 启动后 `Shown` 里异步拉取（不卡界面；失败静默）；有新版 → 标题栏右上角出现金色按钮 `发现新版本 vX.Y · 立即更新`（`_btnUpdate`，位置 566,49,210,23 逻辑像素）。`--check-update` CLI 打印结果；`--version` 打印 `SteamLAN Manager v1.4`。`STEAMLAN_UPDATE_DISABLE=1` 可关闭启动检查。`old exe` 清理：每次启动 `Core.CleanupOldExe()` 删除同目录 `<exe>.old` / `<exe>.old-*`（上次自更新留下的）。
+
+### 11.2 更新流程（下载 → 校验 → 替换自身 → 重启）
+
+1. 点「发现新版本 vX.Y · 立即更新」（`OnUpdateClick`）：锁定界面；后台创建 `%TEMP%\SteamLAN_update_<8位>\SteamLAN-Manager-vX.Y.exe`。
+2. `UpdateClient.DownloadVerified`：按 `url` → `mirror_url` 下载（带进度，标题按钮显示 `正在下载更新 vX.Y NN%`）；校验 `size`（>0）与 `sha256`（非空）；任一不符删掉临时文件并尝试下一个地址；都失败 → 错误。
+3. `ApplySelfUpdate(staged)`：
+   - 当前 EXE 同目录先放一个 `<exe>.new`：`File.Copy(staged, <exe>.new, true)`（`%TEMP%` 和 EXE 可能不在同一个盘，`File.Move` 不能跨卷，所以先复制过去；这一步失败 = 没有目录写入权限，直接报错，旧 EXE 未动）；
+   - 当前 EXE 路径（`Core.ExePath()`）改名为 `<exe>.old`（Windows 允许重命名正在运行的 exe）；
+   - `<exe>.new` `File.Move` 到原路径（同目录同卷）；
+   - `Process.Start` 拉起新 EXE（工作目录 = EXE 所在目录）；
+   - 当前进程 `Environment.Exit(0)`；新进程启动时 `CleanupOldExe()` 删掉 `.old` / `.old-*` / `.new`（上次自更新残留）。
+   - 任一步失败：如果旧 EXE 已改名且新 EXE 没写进去 → 立刻把 `.old` 改回原名（回滚）、删掉 `.new`；如果写新失败/启动失败 → 状态行红字 `✗ 更新失败：…（当前版本不受影响）`，按钮变 `重试更新 vX.Y`，当前进程继续运行、原 EXE 保持可用（`.old` 若残留会在下次启动被清理）。
+4. 失败/断网：下载/校验失败只删临时文件，不会动当前 EXE；已验证 `exe` 哈希不变、无 `.old`、进程存活。
+5. 跨卷：已验证 EXE 在 `D:`、`%TEMP%` 在 `C:` 时更新成功（`D:\SteamLANTest\v14app\SteamLAN-Manager-v1.4.exe` → v9.9）。
+
+### 11.3 发版时怎么改（协调者发布 Release 时同步）
+
+1. `python manager\build_manager.py` → `dist\SteamLAN-Manager-v1.4.exe`，记下 `total` 字节数与 `sha256`（csc 非确定性：**每次重建都不同**；如果重新构建，请用新 EXE 的实际值）。
+2. 把该 EXE 上传为 GitHub Release 资产：`gh release create v1.4 dist\SteamLAN-Manager-v1.4.exe --title "v1.4 ..." --notes "..."`（URL 形如 `https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.4/SteamLAN-Manager-v1.4.exe`）。
+3. 更新 `manager/latest.json`：`version`、`url`、`size`、`sha256`、`notes`（可选 `mirror_url` 指向备用下载），提交并 push 到 `main`（数据文件在 main 上管理器才拉得到）。
+4. 已发布的旧版本管理器下次启动拉到 `latest.json` 版本号更大 → 按钮提示 → 自动更新。
+
+### 11.4 验证记录（2026-12-28，v1.4）
+
+构建：`python manager\build_manager.py` → `[done] …\dist\SteamLAN-Manager-v1.4.exe` / `total = 154624 bytes  sha256=43ca19130c4ba3328c1121ef2e867a42c638ad4bf9d030e5f5dcd06c5d864c08`。
+
+- `--version` → `SteamLAN Manager v1.4`。
+- 真实 GitHub：`--check-update` → `[update] source=https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main current=1.4 latest=1.4 newer=0` / `[update] OK` rc=0（`manager/latest.json` 已 push main；`c4aab28`/`e33fdec` + 最终构建 hash 的提交）。
+- 本地假源：`STEAMLAN_UPDATE_BASE=<dir with manager/latest.json version=9.9 url=<fake exe> size sha256>` → `--check-update`：`[update] source=… current=1.4 latest=9.9 newer=1` + `url=… size=154624 sha256=5fbd3fcc… notes=本地测试用假版本 v9.9（自更新验证）` rc=0；不存在目录 → `[update] ERROR: 本地找不到文件：C:\no_such_dir_update\manager\latest.json` rc=1。
+- **完整 GUI 自更新**（假版本 v9.9：把最终 `ManagerGui.cs` 复制到临时目录只把 `Core.Version` 从 `1.4` 改成 `9.9` 编译出 `SteamLAN-Manager-v9.9.exe`；当前 v1.4 EXE 复制到临时目录再启动，不碰 dist）：
+  1. `STEAMLAN_UPDATE_BASE=<upd base>` 启动 → 标题栏出现 `发现新版本 v9.9 · 立即更新`（`docs/ui-manager-v1.4-update-available.png`）；
+  2. 真实鼠标点该按钮 → 约 1–2s（本地文件复制）后：旧进程退出、新进程启动（新 PID，窗口标题 `SteamLAN 管理器`）、目录里只剩 `SteamLAN-Manager-v1.4.exe`（`.old` 已被新进程启动清理）、该文件已是 v9.9（`--version` → `SteamLAN Manager v9.9`）；新窗口副标题显示 `v9.9`、不再显示更新按钮（`docs/ui-manager-v1.4-updated.png`）。
+- **跨卷自更新**（最终构建，EXE 在 `D:\SteamLANTest\v14app\`，`%TEMP%` 在 `C:`）：同上的假 v9.9 流程 → 旧进程 13296 退出、新进程 17104 启动、`D:\SteamLANTest\v14app` 只剩 `SteamLAN-Manager-v1.4.exe`（154,624 B，`.new`/`.old` 都无残留）、`--version` → `SteamLAN Manager v9.9`（验证 `File.Copy` 到同目录 `.new` 再替换，避免跨卷 `File.Move` 失败）。
+- **镜像回退**：`latest.json` 的 `url` 指向不存在的文件、`mirror_url` 指向假 v9.9 → 同样更新成功（`--version` → v9.9），说明 `url` 失败后走 `mirror_url`。
+- **失败/断网**：`url` 指向不存在文件且 sha256 全 0 → 点更新后：状态行红字 `✗ 更新失败：下载更新失败：主地址：本地找不到组件文件：C:\no_such_dir_update\missing.exe（当前版本不受影响）`，按钮 `重试更新 v9.9`，旧进程存活；`app2\SteamLAN-Manager-v1.4.exe` 哈希不变（同 dist 最终构建 `43ca1913…`）、目录里没有 `.old`；`docs/ui-manager-v1.4-update-failed.png`。
+- Big Walk（无 MOD 的预设）卡片高度修复也在这轮验证：`GetCompRect` 在 `nM == 0` 时让组件卡片占满右栏下方（最高 112 逻辑像素），长描述完整显示（`ui-manager-v1.4-update-available.png` 里 Big Walk 两张卡片）。
+
+**没验证 / 说明**：真实 v1.4 GitHub Release 资产还没发（Release 由协调者发布；`latest.json` 里的 `url` 是约定地址，发布后即可用；当前 `--check-update` 因版本相同不会下载）。写入 Program Files 等只读目录的权限失败路径只看过代码（本机在临时可写目录测试）；更新过程中关闭窗口 / 同时开多个管理器等边界没测。
+
+## 12. 验证记录（v1.1，2026-12-28）
 
 测试副本 `D:\SteamLANTest\defilade_inst` = 原版目录 hardlink 拷贝（`Defilade.exe` / `.pck` 硬链，其余拷贝；`steam_api64.dll` = Valve 原版 319,128 B，sha256 `8de54d32508e216c…`）。**全程没碰正版目录** `D:\SteamLibrary\steamapps\common\Defilade`（验证后仍是 8 项、原版 sha `8de54d32…`）。
 
-### 10.1 构建
+### 12.1 构建
 
 ```
 [done] C:\Users\gusiy\orca\workspaces\SteamLAN\cowfish\dist\SteamLAN-Manager-v1.1.exe
@@ -684,14 +875,14 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 [presets] updated …\presets\defilade.json
 ```
 
-### 10.2 GitHub 侧
+### 12.2 GitHub 侧
 
 - `gh release create components-v1 dist\defilade-lan-v1.zip dist\defilade-zh-v0.5.2.zip --latest=false` → `https://github.com/fdvecbtwdh/SteamLAN/releases/tag/components-v1`；`gh release list`：`components-v1`（非 Latest）、`v1.0`（Latest，保留）。
 - `gh release view components-v1`：`defilade-lan-v1.zip 3730702`、`defilade-zh-v0.5.2.zip 23933236`。
 - `curl -L …/components-v1/defilade-lan-v1.zip` → `200 3730702`，落盘 sha256 = `9fa31b8b…`（与预设一致）；zh → `HTTP/1.1 200 OK`、`Content-Length: 23933236`。
 - `curl https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main/presets/index.json` / `presets/defilade.json` → 200，内容与仓库一致。
 
-### 10.3 CLI（真实 GitHub，不设任何 env）
+### 12.3 CLI（真实 GitHub，不设任何 env）
 
 ```
 > SteamLAN-Manager-v1.1.exe --scan
@@ -709,7 +900,7 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 
 装完：18 项 = 8 个原文件（`steam_api64.dll` 换成 proxy）+ lan 新增 7 个（`steam_api64_orig.dll`、`steam_api64_valve_backup.dll`、`steam_settings\`、`SteamLAN_卸载.cmd`、`SteamLAN_uninstall.ps1`、`SteamLAN_lan.json`、`SteamLAN_安装信息.txt`）+ zh 新增 3 个（`hid.dll`、`defilade_zh\`、`SteamLAN_zh.json`）；`steam_settings\configs.user.ini` = `account_name=gusiy` / `account_steamid=76561198327211618` / `language=schinese`；`steam_api64.dll` sha `ca0cb9de…`（proxy）、`steam_api64_valve_backup.dll` = 原版 `8de54d32…`。
 
-### 10.4 CLI（本地 base：`STEAMLAN_PRESETS_BASE=<repo>\presets` + `STEAMLAN_ASSETS_BASE=<repo>\dist`）
+### 12.4 CLI（本地 base：`STEAMLAN_PRESETS_BASE=<repo>\presets` + `STEAMLAN_ASSETS_BASE=<repo>\dist`）
 
 | 操作 | 结果 |
 | --- | --- |
@@ -726,14 +917,14 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 | 同上 + `--install` | rc=1；`[install] ERROR: 读取兼容列表失败：本地找不到文件：C:\no_such_dir\presets\index.json` |
 | 全部卸载后 | 8 项，`steam_api64.dll` `8de54d32…`，无 `SteamLAN_*.json` / `SteamLAN_安装信息.txt` |
 
-### 10.5 GUI（真实 GitHub，150% DPI，1200×810 截图）
+### 12.5 GUI（真实 GitHub，150% DPI，1200×810 截图）
 
 1. 不设 env 启动（本机 51 个游戏）：Defilade 置顶「已支持」，右栏两张组件卡片默认勾选（`v1 · 3.6 MB`、`v0.5.2 · 22.8 MB`），右上 `预设 1 个 · 来自 GitHub`；`docs/ui-manager.png`。
 2. `STEAMLAN_GAME_DIR=D:\SteamLANTest\defilade_inst` 启动 → 列表首项 `defilade_inst`（自定义目录）+ 原 `Defilade` 行（52 个游戏，其中已支持 2 个）→ 点「安装所选（2）」→ 约 20 s 后绿字 `✓ 安装完成：联机补丁（SteamLAN）、完整汉化 + 字体加粗（Defilade_zh v0.5.2）· Steam 切离线模式 → 启动游戏 → 多人游戏。`，两卡片显示「已安装」+「卸载」；目录 18 项、`SteamLAN_lan.json` + `SteamLAN_zh.json`、`steam_api64.dll` `ca0cb9de…`；`docs/ui-manager-installed.png`。
 3. 点「全部卸载」→ 按钮变红「确认全部卸载」+ 黄字 `再点一次「确认全部卸载」：将卸载全部组件并还原原版文件。`（`docs/ui-manager-confirm.png`）→ 再点一次 → 目录回到 8 项、`steam_api64.dll` `8de54d32…`。
 4. `STEAMLAN_PRESETS_BASE=C:\no_such_dir` 启动：右栏黄字提示 + 状态行红字 + 「安装所选」禁用（`docs/ui-manager-nopresets.png`）。
 
-### 10.6 装好的测试副本启动游戏（真实 GitHub 装的 lan+zh）
+### 12.6 装好的测试副本启动游戏（真实 GitHub 装的 lan+zh）
 
 带 `STEAMLAN_TRACE_FILE` 启动 `D:\SteamLANTest\defilade_inst\Defilade.exe`：
 
@@ -753,16 +944,17 @@ nu  ConvertPingLocationToString(…, buf=…, size=1024) -> "fra=10+2" (len=8, �
 mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 ```
 
-## 11. 注意 / 没验证
+## 13. 注意 / 没验证
 
-- 没在正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 上实际点过安装/卸载（只在 hardlink 副本上做；正版目录验证后仍是原版 8 项、原版 `steam_api64.dll`）。
+- 所有安装/卸载测试都用 hardlink 测试副本 `D:\SteamLANTest\defilade_mods`（v1.3/v1.4 的测试命令从未把正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 当 `--dir` 或 `STEAMLAN_GAME_DIR`）。注意：v1.4 截图时观察到正版 Defilade 目录里已有一套 v1.3 装的 4 个组件（`SteamLAN_安装信息.txt` `version=1.3 installed=2026-12-28 20:41:23 components=lan,zh,defiladese,cheatmenu`，不是本 worker 的测试命令写的——可能是协调者/主人验收时点的）；如不想保留，用管理器「全部卸载」即可还原 8 项原版文件。
 - 「选择目录…」（FolderBrowserDialog）没有自动化点击；它和 `STEAMLAN_GAME_DIR` 走同一段「自定义目录」逻辑，后者已验证。
 - 镜像回退：raw.githubusercontent 正常时不会走 jsDelivr / github.com；只观察到过一次 raw 失败时回退到 jsDelivr 的日志（`[presets] source=https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main count=1`）。没有模拟「三个镜像全挂」的界面状态（本地目录不存在的失败态已验证，提示文案一致）。
 - `--uninstall` 时游戏在跑的拒绝逻辑（读 `SteamLAN_安装信息.txt` 的 `game_exe`）只看过代码，没有单独跑一次「装好后启动游戏再 `--uninstall`」。
 - 一次装多个组件时，中途失败不回滚已装组件（重跑即可）。
-- 管理器 EXE 的 v1.1 / v1.2 / v1.3 GitHub Release 由协调者发布；本分支只上传了组件 release `components-v1`（含 v1.3 的 defiladese / cheatmenu 资产）和 Radmin 镜像 release `radmin-vpn`（`presets/tools.json` 已 push 到 main）。
+- 管理器 EXE 的 v1.1 / v1.2 / v1.3 / v1.4 GitHub Release 由协调者发布；本分支只上传了组件 release `components-v1`（含 v1.3 的 defiladese / cheatmenu 资产）和 Radmin 镜像 release `radmin-vpn`（`presets/tools.json`、`presets/defilade.json` 的 nexus 字段、`manager/latest.json` 已 push 到 main）。
 - v1.2 / v1.3 Radmin VPN 的没验证项见 §8.6（7）与 §8.7（5）：真机没跑真实安装器的静默安装/UAC；用打包器+MSI 取证与替身安装器端到端替代；「运行」按钮/运行状态已在本机真测（未运行→点运行→运行中）；本机现有 Radmin VPN（C:\Program Files (x86)\Radmin VPN，网卡 26.193.232.204）未被卸载或重装。
-- v1.3 的没验证项见 §9.4 末尾：正版 Defilade 目录未安装/卸载（只在 hardlink 副本 `D:\SteamLANTest\defilade_mods` 上做）；F9/F10 用 `PostMessage` 发键触发；详情弹窗「打开来源页」未点（避免弹浏览器）；cheatmenu 固定 v1.1.4。
+- v1.3 的没验证项见 §9.4 末尾：F9/F10 用 `PostMessage` 发键触发；详情弹窗「打开来源页」未点（避免弹浏览器）；cheatmenu 固定 v1.1.4（v1.4 起 Nexus 来源可装更新版本，但没真实 Premium Key 实测）。
+- v1.4 的没验证项见 §10.4 末尾与 §11.4 末尾：真实 Nexus Premium 下载链接没实跑（真实 API 只测了 401；成功路径用本地 mock）；真实 v1.4 Release 资产未发布（`latest.json` 的 url 待协调者发版后生效）；只读目录（Program Files）更新失败路径只看代码（在临时可写目录测试）。
 - MOD 区块折叠状态只存在内存里（每次启动默认展开），不写入配置；左侧游戏列表没有改动（`STEAMLAN_GAME_DIR` 仍只作为测试用的「自定义目录」条目，正常启动不会出现）。
 - Big Walk 已支持：`presets/bigwalk.json`（组件 `eos`、`steam`）与 `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`，说明见 [`docs/bigwalk-eos.md`](bigwalk-eos.md)；管理器 CLI 装/卸和双开联机已在测试副本验证。
 - GUI 里不能改昵称（用 `STEAMLAN_NICK` 或 Windows 用户名）；装好后要改就改 `steam_settings\configs.user.ini`。

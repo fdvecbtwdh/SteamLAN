@@ -6,31 +6,33 @@
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
-| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化 + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE），SteamLAN 管理器 v1.3 安装 |
+| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化 + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE；Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v1.4 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
-## 下载 · SteamLAN 管理器（Windows，v1.3）
+## 下载 · SteamLAN 管理器（Windows，v1.4）
 
-管理器是个**薄客户端**（约 128 KB 的 C# WinForms 单文件 EXE，不内嵌任何 payload）：
+管理器是个**薄客户端**（约 151 KB 的 C# WinForms 单文件 EXE，不内嵌任何 payload）：
 
 - **支持哪些游戏 / 每个游戏有哪些组件**：来自本仓库 [`presets/`](presets/)（`presets/index.json` → `presets/<id>.json`）。
-- **组件本体**（联机补丁、汉化、mod 等 zip）：来自 GitHub **Release 附件**（`components-v1` tag）。
+- **组件本体**（联机补丁、汉化、mod 等 zip）：**带 Nexus 配置的 mod（DefiladeSE、Cheat & Sandbox Menu）优先从 Nexus Mods 下载**（需要在「设置」里填 Nexus API Key，且 Nexus API 取下载链接仅 Premium 账号可用）；没有 Key / 超时 / 失败 / 校验不过自动回退 GitHub **Release 附件**（`components-v1` tag）。
 - **Radmin VPN 安装包**：不内嵌，运行时从 Famatech 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像）；下载信息在 [`presets/tools.json`](presets/tools.json)。
+- **自动更新**：启动时读仓库 [`manager/latest.json`](manager/latest.json)，有新版本会提示 `发现新版本 vX.Y · 立即更新`，点一下下载校验后替换自身并重启。
 
 用法：
 
-1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v1.3.exe`，双击。
-2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets（和 `presets/tools.json`）→ 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）。
+1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v1.4.exe`，双击。
+2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets（和 `presets/tools.json`、`manager/latest.json`）→ 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）→ 检查管理器更新（有新版时标题栏右上角提示）。
 3. 选中 `Defilade` → 右栏上方是**核心组件卡片**，下方是可折叠的 **`MOD（2）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片右侧有「详情」看完整信息（作者/版本/大小/依赖/来源链接/完整说明）→ 勾选 → 点「安装所选（N）」：
    - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；
    - `完整汉化 + 字体加粗（Defilade_zh v0.5.2）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）；
-   - MOD 区：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / 前置）：把 `libsentry.windows.release.x86_64.dll` 换成 DefiladeSE（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` 与示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板，**依赖 DefiladeSE**）：勾它会自动勾上/先装 DefiladeSE；仅单人/沙盒生效，在线/LAN 多人自动禁用。
+   - MOD 区：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / 前置）：把 `libsentry.windows.release.x86_64.dll` 换成 DefiladeSE（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` 与示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板，**依赖 DefiladeSE**）：勾它会自动勾上/先装 DefiladeSE；仅单人/沙盒生效，在线/LAN 多人自动禁用。v1.4 起这两个 mod **优先从 Nexus Mods 下载**（`NEXUS_API_KEY` 或标题栏「设置」里填 Key；Nexus 取下载链接仅 Premium 账号可用），没有 Key/超时/失败/包校验不过自动回退 GitHub `components-v1`；安装日志/底部状态会显示来源（`来源：Nexus mod 1，file …` 或 `Nexus 失败（…）→ 回退 GitHub 仓库…`）。
 4. 卸载：卡片右侧「卸载」（只卸那一个），或「全部卸载」（点两次确认）；lan 会还原原版 `steam_api64.dll`，DefiladeSE 会还原原版 `libsentry…dll`。**前置/依赖**：DefiladeSE 还装着 Cheat & Sandbox Menu 时不能单独卸（会提示先卸依赖它的）；「全部卸载」/一次卸多个按依赖逆序（先卸 mod 再卸前置）。游戏目录里也会放一份独立的 `SteamLAN_卸载.cmd`。
 5. **玩的时候**：每个人把 Steam 切成**离线模式**后启动游戏 → 多人游戏 → 创建房间 / 在公开房间列表里看到彼此 → 加入 → 开战。**所有人要在同一个局域网里**（异地的用 Radmin VPN / ZeroTier 组虚拟局域网；Windows 防火墙要放行游戏）。
    - **Big Walk**：管理器里选中 `Big Walk`，装 `EOS 局域网联机补丁` + `Steam 离线身份补丁` 两个组件；主机「建立主机」拿到 **6 位房间代码**，其他人「加入游戏 → 通过代码加入」输代码 + 主机存档密码。详见 [`docs/bigwalk-eos.md`](docs/bigwalk-eos.md)。
 6. **Radmin VPN（v1.2 新增，v1.3 加运行状态）**：窗口底部状态条启动时自动检测本机是否已装 + 是否运行（`未安装` / `已安装 · 未运行 · 2.1.2（2.1.4952.2）` / `已安装 · 运行中 · 2.1.2（2.1.4952.2）`）。未装时点「安装 Radmin VPN…」→ 在对话框里选安装位置（默认 `C:\Program Files\Radmin VPN`，可「浏览…」）→「开始静默安装」：管理器从官网下载（失败自动回退 GitHub 镜像）→ 校验 sha256/size → 弹 UAC 管理员确认（Radmin VPN Setup，发布者 Famatech）→ 静默安装到所选目录 → 自动重新检测。不想自动装就点对话框里的「手动安装…」：下载后打开官方安装向导，装完回管理器点「刷新」。**已装未运行**时状态条上有「运行」按钮 → 启动 `RvRvpnGui.exe` 并刷新为「运行中」。工具数据在 [`presets/tools.json`](presets/tools.json)，细节见 [`docs/manager.md`](docs/manager.md) §8。
+7. **设置 + 自动更新（v1.4）**：标题栏右上角「设置」→ 填 Nexus Mods API Key（密码框不回显；存 `%APPDATA%\SteamLAN\settings.json`，环境变量 `NEXUS_API_KEY` 优先；有「清除已保存的 Key」）。管理器启动时自动检查 `manager/latest.json`：有新版时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` → 点它下载+校验新 EXE → 旧 EXE 改名 `.old`、写入新版并自动重启（新进程启动时清理 `.old`）；下载/校验/写入失败会红字提示且当前版本不受影响。细节见 [`docs/manager.md`](docs/manager.md) §10、§11。
 
-> 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）；Radmin 测试钩子 `STEAMLAN_RADMIN_STATE=notinstalled` / `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` / `STEAMLAN_RADMIN_NO_ELEVATE=1`（见 `docs/manager.md` §2.1）。
+> 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）；Nexus：`NEXUS_API_KEY` / `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS`；更新：`STEAMLAN_UPDATE_BASE` / `STEAMLAN_UPDATE_DISABLE=1`；Radmin 测试钩子 `STEAMLAN_RADMIN_STATE=notinstalled` / `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` / `STEAMLAN_RADMIN_NO_ELEVATE=1`（见 `docs/manager.md` §2.1）。
 > v1.0 的「懒人包」（单文件 `.cmd`，内嵌 payload 的旧方案）仍在 Releases 里保留，已被管理器取代（记录见 `docs/installer.md`）。
 
 ## 文档
@@ -40,7 +42,7 @@
 - [Defilade 静态分析（本机取证）](docs/defilade-static-analysis.md)
 - [Defilade 真实 Steam 调用序列（trace）](docs/defilade-api-trace.md)
 - [gbe_fork 实测与崩溃修复](docs/gbe-fork-fix.md)
-- [SteamLAN 管理器 v1.3（薄客户端）：presets schema、组件依赖/详情、可折叠 MOD 区块、组件 manifest、如何加新游戏、Radmin VPN 安装/运行、验证记录](docs/manager.md) · [使用说明](manager/README.md)
+- [SteamLAN 管理器 v1.4（薄客户端）：presets schema、组件依赖/详情、可折叠 MOD 区块、Nexus 优先下载（回退 GitHub）、管理器自动更新、组件 manifest、如何加新游戏、Radmin VPN 安装/运行、验证记录](docs/manager.md) · [使用说明](manager/README.md)
 - [Big Walk 局域网联机（EOS → LAN）：取证、EOS-Reimagined 分叉、安装与验证记录](docs/bigwalk-eos.md)
 - [v1.0 旧版安装器记录（已取代）](docs/installer.md)
 
@@ -69,7 +71,7 @@ Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNe
 - 只替换/新增游戏目录里的 DLL；不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，卸载可还原。
 - 仅限已购买/家庭库共享的自用游戏、好友间联机使用；不用于绕过 DRM 或商业分发。
 - 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）、[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）、[EOS-Reimagined](https://github.com/anishgoyal1108/EOS-Reimagined)（**GPL-3.0**，Big Walk 用的分叉源码在本仓库 `third_party/eos-reimagined/`）与 [DefiladeSE](https://github.com/P3LAYModding/DefiladeSE)（**MIT**，v1.3.0，作者 P3LAYModding）。
-- **Defilade Cheat & Sandbox Menu** v1.1.4 是第三方 mod（Nexus Mods：https://www.nexusmods.com/defilade/mods/1 ，作者 P3LAY / DefiladeSE Team），按原样打包为 `components-v1` 资产 `defilade-cheatmenu-v1.1.4.zip`；**如作者要求可下架**（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
+- **Defilade Cheat & Sandbox Menu** v1.1.4 是第三方 mod（Nexus Mods：https://www.nexusmods.com/defilade/mods/1 ，作者 P3LAY / DefiladeSE Team），按原样打包为 `components-v1` 资产 `defilade-cheatmenu-v1.1.4.zip`；**如作者要求可下架**（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。v1.4 起管理器可配置 Nexus API Key 优先从 Nexus Mods 下载（需要 Premium 才能通过 API 取下载链接），失败回退上述 GitHub 资产；DefiladeSE 对应 Nexus mod 3，CheatMenu 对应 mod 1。
 - Radmin VPN（Radmin LAN）是 **Famatech Corp.** 的免费虚拟局域网工具（https://www.radmin-vpn.com/ ）；管理器只提供「检测 + 下载官方原版安装包并调用其安装器」的入口，安装包不随本仓库/管理器分发（GitHub Release `radmin-vpn` 里的镜像也是官方原包未修改，仅作官网下载失败时的回退）。
 
 ## 许可（License）

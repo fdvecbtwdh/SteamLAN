@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the thin-client SteamLAN Manager exe (v1.3).
+"""Build the thin-client SteamLAN Manager exe (v1.4).
 
-Output: dist/SteamLAN-Manager-v1.3.exe  (plain C# WinForms exe, ~128 KB; no payload
+Output: dist/SteamLAN-Manager-v1.4.exe  (plain C# WinForms exe, ~150 KB; no payload
 is embedded: presets/tools come from the GitHub repo and components from GitHub
 Release assets - see manager/build_components.py and presets/).
 
@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-VERSION = '1.3'
+VERSION = '1.4'
 
 DEFAULT_OUT = os.path.join(REPO, 'dist', 'SteamLAN-Manager-v%s.exe' % VERSION)
 DEFAULT_CSC = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'

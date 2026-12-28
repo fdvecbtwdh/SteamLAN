@@ -35,6 +35,10 @@
 - 使用方式：原样重打包为组件 `defilade-cheatmenu-v1.1.4.zip`（只加 `manifest.json`，上游根目录 `README.md` 放进 `mods/defilade_cheat_menu/README.md`；payload `mods/defilade_cheat_menu/{main.gd,mod.json}` 未改），安装到游戏目录 `mods/defilade_cheat_menu/`；依赖 DefiladeSE。仅单人/沙盒生效，在线/LAN 多人自动禁用。
 - 该 mod 未声明明确的开源许可（Nexus 页面/包内 README 为准）；如作者要求可下架对应 Release 资产与预设条目。
 
+## Nexus Mods（v1.4 可选下载源）
+
+- v1.4 起管理器可在用户自行配置 Nexus Mods API Key（`%APPDATA%\SteamLAN\settings.json` 或环境变量 `NEXUS_API_KEY`）后，通过 Nexus Mods 官方 API v1 优先下载 DefiladeSE（mod 3）/ Cheat & Sandbox Menu（mod 1）等带 `nexus` 配置的组件；下载内容来自 Nexus Mods，不随本仓库分发；Nexus API 取下载链接仅 Premium 账号可用（免费 Key / 无 Key / 失败会自动回退本仓库 Release 里的对应 zip）。用户需遵守 Nexus Mods 的服务条款与各 mod 的许可。
+
 ## 不在本仓库分发的东西
 
 - Valve 的 `steam_api64.dll`：来自玩家自己已安装的 Steam 游戏，由安装器备份成 `steam_api64_valve_backup.dll`，不随本仓库/安装包分发。
