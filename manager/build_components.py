@@ -2,9 +2,11 @@
 """Build the SteamLAN component asset zips (uploaded to a GitHub Release).
 
 Outputs (default dist/):
-  defilade-lan-v1.zip      -> component "lan"  (SteamLAN proxy + gbe_fork + steam_settings bits)
-  defilade-zh-v0.5.2.zip   -> component "zh"   (Defilade_zh: hid.dll + defilade_zh/...)
-  components-info.json     -> {file, size, sha256} for each built zip
+  defilade-lan-v1.zip               -> component "lan"        (SteamLAN proxy + gbe_fork + steam_settings bits)
+  defilade-zh-v0.5.2.zip            -> component "zh"         (Defilade_zh: hid.dll + defilade_zh/...)
+  defilade-defiladese-v1.3.0.zip    -> component "defiladese" (DefiladeSE: libsentry dll + mods/DefiladeSE + example mod)
+  defilade-cheatmenu-v1.1.4.zip     -> component "cheatmenu"  (Defilade Cheat & Sandbox Menu: mods/defilade_cheat_menu)
+  components-info.json              -> {file, size, sha256} for each built zip
 
 Each zip contains a `manifest.json` (schema documented in docs/manager.md):
 
@@ -40,6 +42,8 @@ REPO = os.path.dirname(HERE)
 DEFAULT_PROXY = os.path.join(REPO, 'src', 'proxy', 'gen', 'steam_api64.dll')
 DEFAULT_GBE = r'D:\SteamLANTest\gbefork_raw\release\regular\x64\steam_api64.dll'
 DEFAULT_ZH_ZIP = r'D:\SteamLANTest\dl\Defilade_zh-win64-v0.5.2.zip'
+DEFAULT_SE_ZIP = r'D:\SteamLANTest\dl\DefiladeSE_v1.3.0.zip'
+DEFAULT_CHEAT_ZIP = r'D:\SteamLANTest\dl\defilade-cheatmenu-v1.1.4.zip'
 DEFAULT_APPID = os.path.join(REPO, 'installer', 'assets', 'steam_settings', 'steam_appid.txt')
 DEFAULT_IFACES = os.path.join(REPO, 'installer', 'assets', 'steam_settings', 'steam_interfaces.txt')
 DEFAULT_UNINST_CMD = os.path.join(REPO, 'installer', 'SteamLAN_卸载.cmd')
@@ -156,6 +160,74 @@ def build_lan(proxy_dll, gbe_dll, appid, ifaces, uninst_cmd, uninst_ps1, out_dir
     return out, size, sha
 
 
+def build_defiladese(se_zip, out_dir):
+    need(se_zip, 'DefiladeSE zip')
+    payload = []
+    with zipfile.ZipFile(se_zip) as z:
+        for n in z.namelist():
+            if n.endswith('/') or n.lower() == 'manifest.json':
+                continue
+            rel = n.replace('\\', '/')
+            payload.append((rel, z.read(n)))
+    if not any(n == 'libsentry.windows.release.x86_64.dll' for n, _ in payload):
+        sys.exit('DefiladeSE zip has no libsentry.windows.release.x86_64.dll')
+    if not any(n == 'mods/DefiladeSE/core/DefiladeSE.gd' for n, _ in payload):
+        sys.exit('DefiladeSE zip has no mods/DefiladeSE/core/DefiladeSE.gd')
+    manifest = {
+        'schema': 1,
+        'id': 'defiladese',
+        'name': 'DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器）',
+        'version': '1.3.0',
+        'game': 'defilade',
+        'requires': [],
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'backup': [{'file': 'libsentry.windows.release.x86_64.dll', 'to': 'libsentry_orig.dll'}],
+        'uninstall': {
+            'restore': [{'from': 'libsentry_orig.dll', 'to': 'libsentry.windows.release.x86_64.dll'}],
+            'remove': ['mods/DefiladeSE', 'mods/example_tactical_tweaks',
+                       'docs/MODDER_SDK_GUIDE.md', 'README.md', 'LICENSE'],
+        },
+        'installed_if': ['libsentry_orig.dll', 'mods/DefiladeSE/core/DefiladeSE.gd'],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'defilade-defiladese-v1.3.0.zip')
+    size, sha = write_zip(out, entries)
+    print('[defiladese] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
+def build_cheatmenu(cheat_zip, out_dir):
+    need(cheat_zip, 'cheatmenu zip')
+    payload = []
+    with zipfile.ZipFile(cheat_zip) as z:
+        for n in z.namelist():
+            if n.endswith('/') or n.lower() == 'manifest.json':
+                continue
+            rel = n.replace('\\', '/')
+            # the upstream zip has README.md at its root; keep it inside the mod folder
+            if rel.lower() == 'readme.md':
+                rel = 'mods/defilade_cheat_menu/README.md'
+            payload.append((rel, z.read(n)))
+    if not any(n == 'mods/defilade_cheat_menu/main.gd' for n, _ in payload):
+        sys.exit('cheatmenu zip has no mods/defilade_cheat_menu/main.gd')
+    manifest = {
+        'schema': 1,
+        'id': 'cheatmenu',
+        'name': 'Defilade Cheat & Sandbox Menu（F10 作弊 / 沙盒面板）',
+        'version': '1.1.4',
+        'game': 'defilade',
+        'requires': ['defiladese'],
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'uninstall': {'restore': [], 'remove': ['mods/defilade_cheat_menu']},
+        'installed_if': ['mods/defilade_cheat_menu/main.gd', 'mods/defilade_cheat_menu/mod.json'],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'defilade-cheatmenu-v1.1.4.zip')
+    size, sha = write_zip(out, entries)
+    print('[cheatmenu] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
 def update_presets(preset_path, built, release_tag, release_base):
     with open(preset_path, 'r', encoding='utf-8') as f:
         p = json.load(f)
@@ -179,6 +251,9 @@ def main():
     ap.add_argument('--proxy-dll', default=DEFAULT_PROXY)
     ap.add_argument('--gbe-dll', default=os.environ.get('GBE_DLL', DEFAULT_GBE))
     ap.add_argument('--zh-zip', default=os.environ.get('ZH_ZIP', DEFAULT_ZH_ZIP))
+    ap.add_argument('--se-zip', default=os.environ.get('SE_ZIP', DEFAULT_SE_ZIP))
+    ap.add_argument('--cheat-zip', default=os.environ.get('CHEAT_ZIP', DEFAULT_CHEAT_ZIP))
+    ap.add_argument('--only', default='', help='comma list of ids to build (lan,zh,defiladese,cheatmenu); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -191,12 +266,23 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
+    only = [x.strip() for x in args.only.split(',') if x.strip()]
+    def want(cid):
+        return not only or cid in only
     built = {}
-    fn, size, sha = build_lan(args.proxy_dll, args.gbe_dll, args.appid, args.interfaces,
-                              args.uninst_cmd, args.uninst_ps1, args.out_dir)
-    built['lan'] = (os.path.basename(fn), size, sha)
-    fn, size, sha = build_zh(args.zh_zip, args.out_dir)
-    built['zh'] = (os.path.basename(fn), size, sha)
+    if want('lan'):
+        fn, size, sha = build_lan(args.proxy_dll, args.gbe_dll, args.appid, args.interfaces,
+                                  args.uninst_cmd, args.uninst_ps1, args.out_dir)
+        built['lan'] = (os.path.basename(fn), size, sha)
+    if want('zh'):
+        fn, size, sha = build_zh(args.zh_zip, args.out_dir)
+        built['zh'] = (os.path.basename(fn), size, sha)
+    if want('defiladese'):
+        fn, size, sha = build_defiladese(args.se_zip, args.out_dir)
+        built['defiladese'] = (os.path.basename(fn), size, sha)
+    if want('cheatmenu'):
+        fn, size, sha = build_cheatmenu(args.cheat_zip, args.out_dir)
+        built['cheatmenu'] = (os.path.basename(fn), size, sha)
 
     info = {}
     for cid, (fn, size, sha) in built.items():

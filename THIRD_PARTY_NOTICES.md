@@ -23,10 +23,23 @@
 - 许可：MIT（其 `defilade_zh\licenses\LICENSE`，随安装包一并安装到游戏目录）
 - 其余随附资源（字体 Noto Sans SC/TC、ICU 数据等）按其 `defilade_zh\licenses\` 下的 OFL / CC-BY-NC / ICU 许可分发。
 
+## DefiladeSE — MIT
+
+- 项目：https://github.com/P3LAYModding/DefiladeSE （v1.3.0，MIT，作者 P3LAYModding / DefiladeSE Team）
+- 来源：`DefiladeSE_v1.3.0.zip`（83,241 字节，sha256 `2841d69eafc69d91e4e8c3dbd653df424516831a587272ea4ec5a0402e70284a`）
+- 使用方式：原样重打包为组件 `defilade-defiladese-v1.3.0.zip`（只加 `manifest.json`，payload 10 个文件未改：`libsentry.windows.release.x86_64.dll`（39,424 B）、`mods/DefiladeSE/...`、`mods/example_tactical_tweaks/...`、`docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE`），安装到游戏目录；其 `LICENSE`（MIT）随包安装。
+
+## Defilade Cheat & Sandbox Menu — 第三方 mod（Nexus Mods）
+
+- 来源：https://www.nexusmods.com/defilade/mods/1 （Defilade Tactical Cheat & Sandbox Menu v1.1.4；`mod.json` 作者 DefiladeSE Team；本地副本来自第三方镜像，`defilade-cheatmenu-v1.1.4.zip` 44,840 字节，sha256 `ff6bb894fcb7cb54ab67f95aefb0aad60750166e8e0c644c19475e44d19e057b`）
+- 使用方式：原样重打包为组件 `defilade-cheatmenu-v1.1.4.zip`（只加 `manifest.json`，上游根目录 `README.md` 放进 `mods/defilade_cheat_menu/README.md`；payload `mods/defilade_cheat_menu/{main.gd,mod.json}` 未改），安装到游戏目录 `mods/defilade_cheat_menu/`；依赖 DefiladeSE。仅单人/沙盒生效，在线/LAN 多人自动禁用。
+- 该 mod 未声明明确的开源许可（Nexus 页面/包内 README 为准）；如作者要求可下架对应 Release 资产与预设条目。
+
 ## 不在本仓库分发的东西
 
 - Valve 的 `steam_api64.dll`：来自玩家自己已安装的 Steam 游戏，由安装器备份成 `steam_api64_valve_backup.dll`，不随本仓库/安装包分发。
 - Defilade 游戏本体文件（`Defilade.exe`、`Defilade.pck` 等）：不随本仓库分发。
+- Radmin VPN 安装包（Famatech Corp.）：不随本仓库分发；管理器运行时从官网下载，GitHub Release `radmin-vpn` 里的未修改官方原包仅作下载回退镜像。
 
 ## 使用范围
 

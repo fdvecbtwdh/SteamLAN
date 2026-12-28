@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.2  (thin client)
+// SteamLAN Manager v1.3  (thin client)
 // -----------------------------------------------------------------------------
 // Small standalone C# WinForms exe (no payload embedded).  Every start it:
 //   1. scans the local Steam libraries (registry + libraryfolders.vdf +
@@ -24,12 +24,12 @@
 // lives in presets/tools.json (fetched from the same mirrors as the presets).
 //
 // Command line (scripts / tests):
-//   SteamLAN-Manager-v1.2.exe --scan
-//   SteamLAN-Manager-v1.2.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-//   SteamLAN-Manager-v1.2.exe --uninstall [--dir <gameDir>] [--components a,b]
-//   SteamLAN-Manager-v1.2.exe --radmin-status
-//   SteamLAN-Manager-v1.2.exe --radmin-download [--out <file>]
-//   SteamLAN-Manager-v1.2.exe --radmin-install  [--dir <installDir>]
+//   SteamLAN-Manager-v1.3.exe --scan
+//   SteamLAN-Manager-v1.3.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.3.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.3.exe --radmin-status
+//   SteamLAN-Manager-v1.3.exe --radmin-download [--out <file>]
+//   SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 // Environment:
 //   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
 //   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json (and presets/tools.json)
@@ -234,6 +234,12 @@ namespace SteamLAN
         public string Sha256 = "";
         public long Size;
         public List<string> InstalledIf = new List<string>();
+        // v1.3: details / dependency metadata (all optional in presets)
+        public string Author = "";
+        public string Page = "";
+        public string Details = "";
+        public string Kind = "";   // "" / "component" = core component card; "mod" = third-party mod (collapsible MOD section)
+        public List<string> Requires = new List<string>();
     }
 
     // ------------------------------------------------------------- tools
@@ -587,6 +593,11 @@ namespace SteamLAN
                 c.Sha256 = JsonHelp.Str(cd, "sha256") ?? "";
                 c.Size = JsonHelp.Long(cd, "size");
                 c.InstalledIf = JsonHelp.StrListAt(cd, "installed_if");
+                c.Author = JsonHelp.Str(cd, "author") ?? "";
+                c.Page = JsonHelp.Str(cd, "page") ?? "";
+                c.Details = JsonHelp.Str(cd, "details") ?? "";
+                c.Kind = JsonHelp.Str(cd, "kind") ?? "";
+                c.Requires = JsonHelp.StrListAt(cd, "requires");
                 if (c.Id.Length > 0) p.Components.Add(c);
             }
             return p;
@@ -693,6 +704,7 @@ namespace SteamLAN
         public string Name = "";
         public string Version = "";
         public string Game = "";
+        public List<string> Requires = new List<string>();
         public List<FileMap> Files = new List<FileMap>();
         public List<GenFile> Generate = new List<GenFile>();
         public List<BackupRule> Backup = new List<BackupRule>();
@@ -710,6 +722,7 @@ namespace SteamLAN
             m.Name = JsonHelp.Str(d, "name") ?? m.Id;
             m.Version = JsonHelp.Str(d, "version") ?? "";
             m.Game = JsonHelp.Str(d, "game") ?? "";
+            m.Requires = JsonHelp.StrListAt(d, "requires");
             foreach (object o in JsonHelp.ListAt(d, "files"))
             {
                 Dictionary<string, object> f = o as Dictionary<string, object>;
@@ -766,6 +779,7 @@ namespace SteamLAN
             d["name"] = Name;
             d["version"] = Version;
             d["game"] = Game;
+            d["requires"] = Requires.ToArray();
             List<object> files = new List<object>();
             foreach (FileMap f in Files)
             {
@@ -823,6 +837,8 @@ namespace SteamLAN
         public string Version = "";      // e.g. 2.1.2 (from "Radmin VPN 2.1.2")
         public string Build = "";        // e.g. 2.1.4952.2 (DisplayVersion / file version)
         public string InstallDir = "";
+        public string ExePath = "";       // Radmin VPN main exe (RvRvpnGui.exe) when found
+        public bool Running;              // Radmin VPN GUI process running (RvRvpnGui / Radmin VPN)
         public bool FromRegistry;
         public bool DirOk;
         public bool Service;
@@ -851,7 +867,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.2";
+        public const string Version = "1.3";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -881,6 +897,45 @@ namespace SteamLAN
             string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             if (string.IsNullOrEmpty(pf)) pf = @"C:\Program Files";
             return Path.Combine(pf, "Radmin VPN");
+        }
+
+        // Main Radmin VPN GUI executable (FileDescription "Radmin VPN", process RvRvpnGui).
+        // Radmin.exe is the separate Radmin Viewer 3, so it is only a last resort.
+        public static string FindRadminExe(string installDir)
+        {
+            List<string> dirs = new List<string>();
+            AddRoot(dirs, installDir);
+            AddRoot(dirs, DefaultRadminDir());
+            try { AddRoot(dirs, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Radmin VPN")); } catch { }
+            string[] names = new string[] { "RvRvpnGui.exe", "Radmin VPN.exe", "RadminVPN.exe", "RvGuiStarter.exe" };
+            foreach (string d in dirs)
+            {
+                foreach (string n in names)
+                {
+                    try
+                    {
+                        string p = Path.Combine(d, n);
+                        if (File.Exists(p)) return p;
+                    }
+                    catch { }
+                }
+            }
+            return "";
+        }
+
+        static bool IsRadminProcessRunning()
+        {
+            string[] names = new string[] { "RvRvpnGui", "Radmin VPN", "RadminVPN" };
+            foreach (string n in names)
+            {
+                try
+                {
+                    Process[] ps = Process.GetProcessesByName(n);
+                    if (ps != null && ps.Length > 0) return true;
+                }
+                catch { }
+            }
+            return false;
         }
 
         static bool RadminDirHasExe(string dir)
@@ -1017,6 +1072,8 @@ namespace SteamLAN
                 }
                 catch { }
             }
+            info.ExePath = FindRadminExe(info.InstallDir);
+            info.Running = IsRadminProcessRunning();
             return info;
         }
 
@@ -1024,9 +1081,11 @@ namespace SteamLAN
         {
             if (r == null) r = new RadminInfo();
             return "[radmin] installed=" + (r.Installed ? "1" : "0") +
+                   " running=" + (r.Running ? "1" : "0") +
                    " version=" + (r.Version ?? "") +
                    " build=" + (r.Build ?? "") +
                    " dir=" + (r.InstallDir ?? "") +
+                   " exe=" + (r.ExePath ?? "") +
                    " from_registry=" + (r.FromRegistry ? "1" : "0") +
                    " dir_ok=" + (r.DirOk ? "1" : "0") +
                    " service=" + (r.Service ? "1" : "0") +
@@ -1733,12 +1792,122 @@ namespace SteamLAN
             foreach (string rel in m.Remove)
             {
                 string p = Path.Combine(gameDir, NormalizeRel(rel));
-                if (File.Exists(p)) { File.Delete(p); done.Add("已删除 " + rel); }
-                else if (Directory.Exists(p)) { Directory.Delete(p, true); done.Add("已删除 " + rel + "\\"); }
+                if (File.Exists(p)) { File.Delete(p); done.Add("已删除 " + rel); DeleteEmptyParents(gameDir, p); }
+                else if (Directory.Exists(p)) { Directory.Delete(p, true); done.Add("已删除 " + rel + "\\"); DeleteEmptyParents(gameDir, p); }
             }
             string cf = Path.Combine(gameDir, ComponentFile(m.Id));
             if (File.Exists(cf)) File.Delete(cf);
             return done;
+        }
+
+        // Remove now-empty parent folders left behind by removed component files
+        // (e.g. docs/, mods/) but never walk above gameDir.
+        static void DeleteEmptyParents(string gameDir, string path)
+        {
+            try
+            {
+                string stop = Path.GetFullPath(gameDir).TrimEnd('\\');
+                string cur = Path.GetDirectoryName(Path.GetFullPath(path));
+                while (!string.IsNullOrEmpty(cur) && cur.Length > stop.Length &&
+                       cur.StartsWith(stop, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Directory.Exists(cur)) { cur = Path.GetDirectoryName(cur); continue; }
+                    if (Directory.GetFileSystemEntries(cur).Length > 0) break;
+                    Directory.Delete(cur);
+                    cur = Path.GetDirectoryName(cur);
+                }
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------- dependency (v1.3)
+        public static ComponentDef FindComponent(Preset preset, string id)
+        {
+            if (preset == null || string.IsNullOrEmpty(id)) return null;
+            foreach (ComponentDef c in preset.Components)
+                if (string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)) return c;
+            return null;
+        }
+
+        public static string ComponentDisplay(Preset preset, string id)
+        {
+            ComponentDef c = FindComponent(preset, id);
+            return c != null && !string.IsNullOrEmpty(c.Name) ? c.Name : id;
+        }
+
+        // Short display name for meta lines / hints: text before "—" or "（" / "(".
+        public static string ComponentShortName(Preset preset, string id)
+        {
+            ComponentDef c = FindComponent(preset, id);
+            string n = c != null && !string.IsNullOrEmpty(c.Name) ? c.Name : id;
+            int cut = n.Length;
+            foreach (string sep in new string[] { "—", "（", "(" })
+            {
+                int k = n.IndexOf(sep, StringComparison.Ordinal);
+                if (k > 0 && k < cut) cut = k;
+            }
+            n = n.Substring(0, cut).Trim();
+            return n.Length > 0 ? n : id;
+        }
+
+        static bool RequiresContains(List<string> list, string id)
+        {
+            if (list == null) return false;
+            foreach (string s in list) if (string.Equals(s, id, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static void VisitInstallOrder(ComponentDef c, Preset preset, string gameDir, Dictionary<string, int> state,
+                                      List<ComponentDef> order, List<string> notes, List<string> stack)
+        {
+            int st;
+            if (state.TryGetValue(c.Id, out st))
+            {
+                if (st == 2) return;
+                if (st == 1)
+                {
+                    StringBuilder cyc = new StringBuilder();
+                    foreach (string s in stack) cyc.Append(ComponentDisplay(preset, s)).Append(" → ");
+                    cyc.Append(c.Name);
+                    throw new Exception("组件依赖出现循环：" + cyc.ToString());
+                }
+            }
+            state[c.Id] = 1;
+            stack.Add(c.Id);
+            foreach (string req in c.Requires)
+            {
+                ComponentDef r = FindComponent(preset, req);
+                if (r == null)
+                    throw new Exception("组件「" + c.Name + "」需要前置「" + req + "」，但预设里没有这个组件。");
+                if (IsInstalled(gameDir, r)) continue;
+                int rst;
+                bool done = state.TryGetValue(r.Id, out rst) && rst == 2;
+                if (!done)
+                {
+                    if (!state.ContainsKey(r.Id) && notes != null)
+                        notes.Add("组件「" + c.Name + "」需要前置「" + r.Name + "」，已自动加入安装。");
+                    VisitInstallOrder(r, preset, gameDir, state, order, null, stack);
+                }
+            }
+            stack.RemoveAt(stack.Count - 1);
+            state[c.Id] = 2;
+            order.Add(c);
+        }
+
+        // Topologically order selected components (prerequisites first). Missing
+        // prerequisites are auto-added unless already installed in gameDir.
+        public static List<ComponentDef> ResolveInstallOrder(Preset preset, string gameDir, List<ComponentDef> selected, List<string> notes)
+        {
+            List<ComponentDef> order = new List<ComponentDef>();
+            if (preset == null || selected == null) return order;
+            Dictionary<string, int> state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            List<string> stack = new List<string>();
+            foreach (ComponentDef c in selected)
+            {
+                if (c == null) continue;
+                VisitInstallOrder(c, preset, gameDir, state, order, notes, stack);
+            }
+            return order;
         }
 
         // ---- install components (download per preset, apply manifest) ----
@@ -1755,10 +1924,16 @@ namespace SteamLAN
             if (ProcessCount(preset.GameExe) > 0)
                 throw new Exception(preset.Name + " 正在运行，请先关闭游戏再安装。");
 
+            // dependencies (v1.3): prerequisites first, auto-add missing ones unless installed
+            List<string> depNotes = new List<string>();
+            comps = ResolveInstallOrder(preset, gameDir, comps, depNotes);
+            if (comps == null || comps.Count == 0) throw new Exception("没有要安装的组件。");
+
             string tmp = Path.Combine(Path.GetTempPath(), "SteamLAN_" + Guid.NewGuid().ToString("N").Substring(0, 10));
             try
             {
                 Report(report, 2, "准备安装组件…");
+                foreach (string note in depNotes) Report(report, 2, note);
                 Directory.CreateDirectory(tmp);
                 string sid = GetMachineSteamId();
                 int n = comps.Count;
@@ -1801,6 +1976,9 @@ namespace SteamLAN
                     if (!string.IsNullOrEmpty(m.Id) && !string.Equals(m.Id, c.Id, StringComparison.OrdinalIgnoreCase))
                         throw new Exception("组件包 manifest.id（" + m.Id + "）与预设组件（" + c.Id + "）不一致");
                     m.Id = c.Id;
+                    // the preset is authoritative for dependencies; record them in the
+                    // saved manifest so uninstall can enforce them without the preset
+                    m.Requires = new List<string>(c.Requires);
                     Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
                     ApplyInstall(gameDir, xdir, m, nick, sid);
                     Report(report, p0 + span - 1, "已安装：" + c.Name);
@@ -1830,6 +2008,60 @@ namespace SteamLAN
                 if (!string.IsNullOrEmpty(exe) && ProcessCount(exe) > 0)
                     throw new Exception("游戏正在运行，请先关闭游戏再卸载。");
             }
+            // dependencies (v1.3): use the `requires` recorded in each saved
+            // SteamLAN_<id>.json at install time; block removing a prerequisite while a
+            // dependent is still installed, and uninstall dependents first.
+            Dictionary<string, ComponentManifest> saved = new Dictionary<string, ComponentManifest>(StringComparer.OrdinalIgnoreCase);
+            foreach (string sid in SavedCompIds(gameDir))
+            {
+                string cf0 = Path.Combine(gameDir, ComponentFile(sid));
+                try
+                {
+                    if (!File.Exists(cf0)) continue;
+                    ComponentManifest m0 = ComponentManifest.FromJson(File.ReadAllText(cf0, Encoding.UTF8));
+                    if (string.IsNullOrEmpty(m0.Id)) m0.Id = sid;
+                    saved[sid] = m0;
+                }
+                catch { }
+            }
+            List<string> reqIds = new List<string>();
+            foreach (string id in compIds) if (!ListHas(reqIds, id)) reqIds.Add(id);
+            foreach (KeyValuePair<string, ComponentManifest> kv in saved)
+            {
+                if (ListHas(reqIds, kv.Key)) continue;
+                foreach (string req in kv.Value.Requires)
+                {
+                    if (ListHas(reqIds, req))
+                    {
+                        string reqName = saved.ContainsKey(req) && !string.IsNullOrEmpty(saved[req].Name) ? saved[req].Name : req;
+                        string depName = !string.IsNullOrEmpty(kv.Value.Name) ? kv.Value.Name : kv.Key;
+                        throw new Exception("不能卸载「" + reqName + "」：「" + depName + "」还依赖它，请先卸载依赖它的组件。");
+                    }
+                }
+            }
+            List<string> orderedIds = new List<string>();
+            List<string> pending = new List<string>(reqIds);
+            while (pending.Count > 0)
+            {
+                int pick = -1;
+                for (int i = 0; i < pending.Count; i++)
+                {
+                    string id = pending[i];
+                    bool neededByPending = false;
+                    foreach (string other in pending)
+                    {
+                        if (string.Equals(other, id, StringComparison.OrdinalIgnoreCase)) continue;
+                        ComponentManifest om;
+                        if (saved.TryGetValue(other, out om) && RequiresContains(om.Requires, id)) { neededByPending = true; break; }
+                    }
+                    if (!neededByPending) { pick = i; break; }
+                }
+                if (pick < 0) pick = 0;
+                orderedIds.Add(pending[pick]);
+                pending.RemoveAt(pick);
+            }
+            compIds = orderedIds;
+
             List<string> done = new List<string>();
             int n = compIds.Count;
             int pstep = 6;
@@ -2202,7 +2434,7 @@ namespace SteamLAN
     class MainForm : Form
     {
         const int LOGIC_W = 800;
-        const int LOGIC_H = 600;
+        const int LOGIC_H = 690;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -2224,7 +2456,9 @@ namespace SteamLAN
         string _status = "";
         Color _statusColor = P.Sub;
         bool _confirmAll;
-        int _hoverCard = -1;
+        int _hoverCard = -1;          // preset component index
+        bool _modsExpanded = true;    // collapsible MOD section in the right panel
+        bool _hoverModHeader;
 
         // Radmin VPN strip state
         List<ToolDef> _toolsList = new List<ToolDef>();
@@ -2242,13 +2476,14 @@ namespace SteamLAN
 
         GameList _list;
         FlatButton _btnScan, _btnClose, _btnPick, _btnInstall, _btnUnAll, _btnCloseBottom;
-        FlatButton _btnRadminRefresh, _btnRadminInstall;
+        FlatButton _btnRadminRefresh, _btnRadminInstall, _btnRadminRun;
         FlatButton[] _btnCardUn = new FlatButton[6];
+        FlatButton[] _btnCardDetail = new FlatButton[6];
 
         Font _fTitle, _fSub, _fCaption, _fBody, _fSmall, _fButton, _fLogo, _fClose, _fListName, _fCardName, _fTiny, _fCheck, _fGameTitle, _fMiniButton;
 
         RectangleF _rLeftPanel, _rRightPanel, _rRadminStrip;
-        Rectangle _rCardArea;
+        Rectangle _rCompArea, _rModHeader, _rModArea;
 
         public MainForm()
         {
@@ -2296,6 +2531,7 @@ namespace SteamLAN
             _btnCloseBottom = MakeButton("关闭", _fButton, false);
             _btnRadminRefresh = MakeButton("刷新", _fMiniButton, false);
             _btnRadminInstall = MakeButton("安装 Radmin VPN…", _fMiniButton, true);
+            _btnRadminRun = MakeButton("运行", _fMiniButton, true);
             Controls.Add(_btnScan);
             Controls.Add(_btnClose);
             Controls.Add(_btnPick);
@@ -2304,7 +2540,12 @@ namespace SteamLAN
             Controls.Add(_btnCloseBottom);
             Controls.Add(_btnRadminRefresh);
             Controls.Add(_btnRadminInstall);
-            for (int i = 0; i < _btnCardUn.Length; i++) _btnCardUn[i] = MakeMiniUninstall(i);
+            Controls.Add(_btnRadminRun);
+            for (int i = 0; i < _btnCardUn.Length; i++)
+            {
+                _btnCardUn[i] = MakeMiniUninstall(i);
+                _btnCardDetail[i] = MakeMiniDetail(i);
+            }
 
             _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
             _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy) Close(); };
@@ -2314,6 +2555,7 @@ namespace SteamLAN
             _btnUnAll.Click += delegate(object s, EventArgs e) { OnUninstallAll(); };
             _btnRadminRefresh.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_radminChecking) StartRadminCheck(); };
             _btnRadminInstall.Click += delegate(object s, EventArgs e) { OnRadminInstallClick(); };
+            _btnRadminRun.Click += delegate(object s, EventArgs e) { OnRadminRunClick(); };
 
             _btnScan.Radius = 8f;
             _btnClose.Radius = 8f;
@@ -2323,8 +2565,10 @@ namespace SteamLAN
             _btnCloseBottom.Radius = 11f;
             _btnRadminRefresh.Radius = 8f;
             _btnRadminInstall.Radius = 8f;
+            _btnRadminRun.Radius = 8f;
             _btnInstall.Accent = true;
             _btnRadminInstall.Accent = true;
+            _btnRadminRun.Accent = true;
 
             RefreshLocal(true);
             StartPresetFetch(true);
@@ -2355,6 +2599,19 @@ namespace SteamLAN
             b.Radius = 7f;
             b.Visible = false;
             b.Click += delegate(object s, EventArgs e) { OnUninstallComponent(idx); };
+            Controls.Add(b);
+            return b;
+        }
+
+        FlatButton MakeMiniDetail(int idx)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = "详情";
+            b.Font = new Font("Microsoft YaHei UI", 8.5f);
+            b.BackColor = P.CardBg;
+            b.Radius = 7f;
+            b.Visible = false;
+            b.Click += delegate(object s, EventArgs e) { OnShowComponentDetail(idx); };
             Controls.Add(b);
             return b;
         }
@@ -2476,6 +2733,79 @@ namespace SteamLAN
             }
         }
 
+        // Installed but not running: start the Radmin VPN GUI (RvRvpnGui.exe found in
+        // the install dir) and re-check until the process shows up.
+        void OnRadminRunClick()
+        {
+            if (_busy || _radminBusy || _radminChecking) return;
+            if (_radmin == null || !_radmin.Installed || _radmin.Running) return;
+            string exe = _radmin.ExePath;
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                exe = Core.FindRadminExe(_radmin.InstallDir);
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            {
+                _radminMsg = "✗ 启动失败：找不到 Radmin VPN 主程序（RvRvpnGui.exe）。安装位置：" + (_radmin.InstallDir ?? "(未知)");
+                _radminMsgColor = P.Err;
+                UpdateUi();
+                return;
+            }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exe;
+                string wd = "";
+                try { wd = Path.GetDirectoryName(exe); } catch { }
+                if (!string.IsNullOrEmpty(wd)) psi.WorkingDirectory = wd;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                _radminMsg = "✗ 启动失败：" + ex.Message;
+                _radminMsgColor = P.Err;
+                UpdateUi();
+                return;
+            }
+            _radminMsg = "正在启动 Radmin VPN…";
+            _radminMsgColor = P.Sub;
+            _radminBusy = true;
+            _radminProgress = -1;
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                RadminInfo info = null;
+                try
+                {
+                    for (int i = 0; i < 16; i++)
+                    {
+                        Thread.Sleep(400);
+                        info = Core.DetectRadminRaw();
+                        if (info.Running) break;
+                    }
+                }
+                catch { }
+                UiInvoke(delegate { FinishRadminRun(info); });
+            });
+        }
+
+        void FinishRadminRun(RadminInfo info)
+        {
+            if (IsDisposed) return;
+            _radminBusy = false;
+            if (info != null) _radmin = info;
+            if (_radmin != null && _radmin.Installed && _radmin.Running)
+            {
+                _radminMsg = "✓ Radmin VPN 已启动（运行中）";
+                _radminMsgColor = P.Good;
+            }
+            else
+            {
+                _radminMsg = "✗ 启动失败：已尝试运行 Radmin VPN，但没有检测到它的进程（RvRvpnGui）；请稍后点「刷新」。";
+                _radminMsgColor = P.Err;
+            }
+            UpdateUi();
+        }
+
         void StartRadminSilent(string installDir)
         {
             ToolDef tool = _radminTool;
@@ -2579,8 +2909,9 @@ namespace SteamLAN
             {
                 if (installed)
                 {
-                    state = "已安装" + (string.IsNullOrEmpty(_radmin.VersionText()) ? "" : " · " + _radmin.VersionText());
-                    stateCol = P.Good;
+                    state = "已安装 · " + (_radmin.Running ? "运行中" : "未运行") +
+                            (string.IsNullOrEmpty(_radmin.VersionText()) ? "" : " · " + _radmin.VersionText());
+                    stateCol = _radmin.Running ? P.Good : P.Sub;
                 }
                 else { state = "未安装"; stateCol = P.Warn; }
             }
@@ -2865,20 +3196,40 @@ namespace SteamLAN
             _btnUnAll.Caption = _confirmAll ? "确认全部卸载" : "全部卸载";
 
             bool rInstalled = _radmin != null && _radmin.Installed;
+            bool rRunning = _radmin != null && _radmin.Running;
             _btnRadminRefresh.Enabled = !locked && !_radminChecking;
             _btnRadminInstall.Visible = !rInstalled;
             _btnRadminInstall.Enabled = !locked && !_radminChecking && _toolsLoaded && _radminTool != null && !rInstalled;
             _btnRadminInstall.Accent = true;
+            _btnRadminRun.Visible = rInstalled && !rRunning;
+            _btnRadminRun.Enabled = !locked && !_radminChecking && rInstalled && !rRunning;
+            _btnRadminRun.Accent = true;
 
+            int compCount = supported ? it.Preset.Components.Count : 0;
             for (int i = 0; i < _btnCardUn.Length; i++)
             {
-                bool show = supported && i < n && !locked && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
-                _btnCardUn[i].Visible = show;
-                if (show)
+                Rectangle r = (supported && i < compCount) ? GetCompRect(it.Preset, i) : Rectangle.Empty;
+                bool has = supported && i < compCount && !r.IsEmpty && !locked;
+                bool inst = has && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
+                _btnCardDetail[i].Visible = has;
+                _btnCardUn[i].Visible = has && inst;
+                if (has)
                 {
-                    Rectangle r = GetCardRect(i, n);
-                    _btnCardUn[i].Bounds = new Rectangle(r.Right - S(14) - S(54), r.Y + r.Height / 2 - S(13), S(54), S(26));
-                    _btnCardUn[i].BackColor = (_checked.Length > i && _checked[i]) ? P.CardCheckedBg : P.CardBg;
+                    int bw = S(44);
+                    int bh = S(23);
+                    int bx = r.Right - S(10) - bw;
+                    if (inst)
+                    {
+                        _btnCardDetail[i].Bounds = new Rectangle(bx, r.Y + r.Height / 2 - bh - S(1), bw, bh);
+                        _btnCardUn[i].Bounds = new Rectangle(bx, r.Y + r.Height / 2 + S(2), bw, bh);
+                    }
+                    else
+                    {
+                        _btnCardDetail[i].Bounds = new Rectangle(bx, r.Y + (r.Height - bh) / 2, bw, bh);
+                    }
+                    Color cb0 = (_checked.Length > i && _checked[i]) ? P.CardCheckedBg : P.CardBg;
+                    _btnCardUn[i].BackColor = cb0;
+                    _btnCardDetail[i].BackColor = cb0;
                 }
             }
             Invalidate();
@@ -2933,15 +3284,126 @@ namespace SteamLAN
             UpdateUi();
         }
 
+        int IndexOfComponent(Preset p, string id)
+        {
+            if (p == null || string.IsNullOrEmpty(id)) return -1;
+            for (int k = 0; k < p.Components.Count; k++)
+                if (string.Equals(p.Components[k].Id, id, StringComparison.OrdinalIgnoreCase)) return k;
+            return -1;
+        }
+
+        // When checking a component, auto-check its missing prerequisites (unless
+        // already installed). Returns an error message when a prerequisite is missing.
+        string CheckRequires(Preset p, string gameDir, ComponentDef c, bool[] chk, List<string> added, List<string> path)
+        {
+            if (path == null) path = new List<string>();
+            if (Core.FindComponent(p, c.Id) != null && path.IndexOf(c.Id) >= 0)
+                return "组件依赖出现循环：" + c.Name;
+            path.Add(c.Id);
+            foreach (string req in c.Requires)
+            {
+                ComponentDef r = Core.FindComponent(p, req);
+                if (r == null) { path.RemoveAt(path.Count - 1); return "预设里没有前置「" + req + "」"; }
+                if (Core.IsInstalled(gameDir, r)) continue;
+                int idx = IndexOfComponent(p, req);
+                if (idx < 0 || idx >= chk.Length) { path.RemoveAt(path.Count - 1); return "找不到前置「" + req + "」"; }
+                if (!chk[idx]) { chk[idx] = true; added.Add(r.Id); }
+                string err = CheckRequires(p, gameDir, r, chk, added, path);
+                if (err != null) { path.RemoveAt(path.Count - 1); return err; }
+            }
+            path.RemoveAt(path.Count - 1);
+            return null;
+        }
+
+        // True if component c (transitively) lists `id` in requires.
+        bool RequiresTransitively(Preset p, ComponentDef c, string id, List<string> seen)
+        {
+            if (c == null || p == null) return false;
+            if (seen == null) seen = new List<string>();
+            if (seen.IndexOf(c.Id) >= 0) return false;
+            seen.Add(c.Id);
+            foreach (string req in c.Requires)
+            {
+                if (string.Equals(req, id, StringComparison.OrdinalIgnoreCase)) return true;
+                ComponentDef r = Core.FindComponent(p, req);
+                if (r != null && RequiresTransitively(p, r, id, seen)) return true;
+            }
+            return false;
+        }
+
         void OnCardToggle(int i)
         {
             if (_busy || _radminBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (i < 0 || i >= it.Preset.Components.Count || i >= _checked.Length) return;
-            _checked[i] = !_checked[i];
+            ComponentDef c = it.Preset.Components[i];
             _confirmAll = false;
+            if (!_checked[i])
+            {
+                // checking on: auto-check missing prerequisites, hint about them
+                _checked[i] = true;
+                List<string> added = new List<string>();
+                string err = CheckRequires(it.Preset, it.Dir, c, _checked, added, null);
+                if (err != null)
+                {
+                    _checked[i] = false;
+                    foreach (string id in added) { int idx = IndexOfComponent(it.Preset, id); if (idx >= 0 && idx < _checked.Length) _checked[idx] = false; }
+                    SetStatus("✗ 不能勾选「" + c.Name + "」：" + err, P.Err);
+                    UpdateUi();
+                    return;
+                }
+                if (added.Count > 0)
+                {
+                    StringBuilder sb = new StringBuilder();
+                    foreach (string id in added) { if (sb.Length > 0) sb.Append("、"); sb.Append(Core.ComponentShortName(it.Preset, id)); }
+                    SetStatus("「" + Core.ComponentShortName(it.Preset, c.Id) + "」需要前置：" + sb.ToString() + "（已自动勾选）。", P.Warn);
+                    UpdateUi();
+                    return;
+                }
+            }
+            else
+            {
+                // checking off: also uncheck components that depend on this one
+                _checked[i] = false;
+                List<string> dropped = new List<string>();
+                for (int j = 0; j < it.Preset.Components.Count && j < _checked.Length; j++)
+                {
+                    if (!_checked[j] || j == i) continue;
+                    if (RequiresTransitively(it.Preset, it.Preset.Components[j], c.Id, null))
+                    {
+                        _checked[j] = false;
+                        dropped.Add(it.Preset.Components[j].Name);
+                    }
+                }
+                if (dropped.Count > 0)
+                {
+                    StringBuilder sb = new StringBuilder();
+                    foreach (string n in dropped)
+                    {
+                        if (sb.Length > 0) sb.Append("、");
+                        int colon = n.IndexOf(" —", StringComparison.Ordinal);
+                        if (colon < 0) colon = n.IndexOf("（", StringComparison.Ordinal);
+                        sb.Append(colon > 0 ? n.Substring(0, colon).Trim() : n);
+                    }
+                    SetStatus("取消「" + Core.ComponentShortName(it.Preset, c.Id) + "」也取消了依赖它的：" + sb.ToString() + "。", P.Warn);
+                    UpdateUi();
+                    return;
+                }
+            }
             UpdateUi();
+        }
+
+        void OnShowComponentDetail(int idx)
+        {
+            if (_busy || _radminBusy) return;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            if (idx < 0 || idx >= it.Preset.Components.Count) return;
+            ComponentDef comp = it.Preset.Components[idx];
+            bool inst = Core.IsInstalled(it.Dir, comp);
+            using (ComponentDetailDialog dlg = new ComponentDetailDialog(it.Preset, comp, inst, it.Dir))
+                dlg.ShowDialog(this);
         }
 
         void StartInstallSelected()
@@ -3087,10 +3549,21 @@ namespace SteamLAN
             GameItem it = Selected;
             if (!_busy && !_radminBusy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
             {
+                // collapsible MOD section header
+                if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
+                {
+                    _modsExpanded = !_modsExpanded;
+                    _hoverCard = -1;
+                    _hoverModHeader = false;
+                    SetDefaultStatus();
+                    UpdateUi();
+                    return;
+                }
                 int n = it.Preset.Components.Count;
                 for (int i = 0; i < n; i++)
                 {
-                    if (GetCardRect(i, n).Contains(e.Location)) { OnCardToggle(i); return; }
+                    Rectangle cr = GetCompRect(it.Preset, i);
+                    if (!cr.IsEmpty && cr.Contains(e.Location)) { OnCardToggle(i); return; }
                 }
             }
             if (!_busy && !_radminBusy)
@@ -3104,14 +3577,31 @@ namespace SteamLAN
         {
             base.OnMouseMove(e);
             int h = -1;
+            bool hoverModHeader = false;
             GameItem it = Selected;
             if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy && !_radminBusy)
             {
-                int n = it.Preset.Components.Count;
-                for (int i = 0; i < n; i++)
-                    if (GetCardRect(i, n).Contains(e.Location)) { h = i; break; }
+                if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
+                {
+                    hoverModHeader = true;
+                }
+                else
+                {
+                    int n = it.Preset.Components.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        Rectangle cr = GetCompRect(it.Preset, i);
+                        if (!cr.IsEmpty && cr.Contains(e.Location)) { h = i; break; }
+                    }
+                }
             }
-            if (h != _hoverCard) { _hoverCard = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            if (h != _hoverCard || hoverModHeader != _hoverModHeader)
+            {
+                _hoverCard = h;
+                _hoverModHeader = hoverModHeader;
+                Cursor = (h >= 0 || hoverModHeader) ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -3178,37 +3668,69 @@ namespace SteamLAN
             _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 30), S(19), S(30), S(30));
             _btnScan.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92), S(19), S(92), S(30));
 
-            _rLeftPanel = new RectangleF(S(24), S(98), S(300), S(360));
-            _rRightPanel = new RectangleF(S(340), S(98), S(436), S(360));
+            _rLeftPanel = new RectangleF(S(24), S(98), S(300), S(458));
+            _rRightPanel = new RectangleF(S(340), S(98), S(436), S(458));
 
             _list.S = _s;
-            _list.Bounds = new Rectangle(S(34), S(132), S(280), S(280));
+            _list.Bounds = new Rectangle(S(34), S(132), S(280), S(374));
             try { _list.EnsureVisible(_list.Sel); } catch { }
 
-            _btnPick.Bounds = new Rectangle(S(40), S(420), S(108), S(28));
-            _rCardArea = new Rectangle(S(356), S(188), S(404), S(180));
+            _btnPick.Bounds = new Rectangle(S(40), S(518), S(108), S(28));
+            _rCompArea = new Rectangle(S(356), S(186), S(404), S(136));
+            _rModHeader = new Rectangle(S(356), S(328), S(404), S(26));
+            _rModArea = new Rectangle(S(356), S(358), S(404), S(128));
 
-            _rRadminStrip = new RectangleF(S(24), S(470), S(752), S(54));
-            _btnRadminRefresh.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64), S(483), S(64), S(28));
-            _btnRadminInstall.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64 - 8 - 156), S(483), S(156), S(28));
+            _rRadminStrip = new RectangleF(S(24), S(566), S(752), S(54));
+            _btnRadminRefresh.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64), S(579), S(64), S(28));
+            _btnRadminInstall.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64 - 8 - 156), S(579), S(156), S(28));
+            _btnRadminRun.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64 - 8 - 64), S(579), S(64), S(28));
 
-            _btnInstall.Bounds = new Rectangle(S(24), S(538), S(176), S(40));
-            _btnUnAll.Bounds = new Rectangle(S(210), S(538), S(116), S(40));
-            _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(538), S(92), S(40));
+            _btnInstall.Bounds = new Rectangle(S(24), S(630), S(176), S(40));
+            _btnUnAll.Bounds = new Rectangle(S(210), S(630), S(116), S(40));
+            _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(630), S(92), S(40));
             ResumeLayout(false);
             UpdateUi();
             Invalidate();
         }
 
-        Rectangle GetCardRect(int i, int n)
+        static bool IsModComponent(ComponentDef c)
         {
-            if (n < 1) n = 1;
+            return c != null && string.Equals(c.Kind, "mod", StringComparison.OrdinalIgnoreCase);
+        }
+
+        int CountMods(Preset p)
+        {
+            int n = 0;
+            if (p != null) foreach (ComponentDef c in p.Components) if (IsModComponent(c)) n++;
+            return n;
+        }
+
+        // Geometry of one component card (component index in the preset):
+        // core components live in _rCompArea, "mod" components in the collapsible
+        // MOD section (_rModHeader / _rModArea). Returns Empty when hidden/collapsed.
+        Rectangle GetCompRect(Preset p, int compIdx)
+        {
+            if (p == null || compIdx < 0 || compIdx >= p.Components.Count) return Rectangle.Empty;
+            ComponentDef c = p.Components[compIdx];
+            bool isMod = IsModComponent(c);
+            if (isMod && !_modsExpanded) return Rectangle.Empty;
+            int nC = 0, nM = 0, kC = 0, kM = 0;
+            for (int i = 0; i < p.Components.Count; i++)
+            {
+                bool m = IsModComponent(p.Components[i]);
+                if (m) { if (i < compIdx) kM++; nM++; }
+                else { if (i < compIdx) kC++; nC++; }
+            }
             int gap = S(8);
-            int avail = _rCardArea.Height;
-            int h = (avail - gap * (n - 1)) / n;
+            Rectangle area;
+            int count, index;
+            if (isMod) { area = _rModArea; count = nM; index = kM; }
+            else { area = _rCompArea; count = nC; index = kC; }
+            if (count <= 0) return Rectangle.Empty;
+            int h = (area.Height - gap * (count - 1)) / count;
             if (h > S(86)) h = S(86);
             if (h < S(40)) h = S(40);
-            return new Rectangle(_rCardArea.X, _rCardArea.Y + i * (h + gap), _rCardArea.Width, h);
+            return new Rectangle(area.X, area.Y + index * (h + gap), area.Width, h);
         }
 
         // --------------------------------------------------------------- paint
@@ -3234,6 +3756,69 @@ namespace SteamLAN
         void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
         {
             TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        // One component/mod card (shared by the core component list and the MOD section).
+        void PaintComponentCard(Graphics g, GameItem sel, int i, Rectangle r)
+        {
+            ComponentDef c = sel.Preset.Components[i];
+            bool chk = i < _checked.Length && _checked[i];
+            bool inst = Core.IsInstalled(sel.Dir, c);
+            bool hov = (i == _hoverCard);
+            using (GraphicsPath cp = P.RoundRect(r, SF(10f)))
+            {
+                using (SolidBrush b = new SolidBrush(chk ? P.CardCheckedBg : P.CardBg)) g.FillPath(b, cp);
+                Color bc = chk ? Color.FromArgb(150, 120, 50) : (hov ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64));
+                using (Pen pen = new Pen(bc, chk ? Math.Max(1.3f, _s * 1.2f) : 1f)) g.DrawPath(pen, cp);
+            }
+            Rectangle cb = new Rectangle(r.X + S(14), r.Y + r.Height / 2 - S(9), S(18), S(18));
+            if (chk)
+            {
+                using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
+                using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, cp);
+                TextRenderer.DrawText(g, "✓", _fCheck, cb, P.AccentText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+            else
+            {
+                using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
+                {
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(22, 22, 28))) g.FillPath(b, cp);
+                    using (Pen pen = new Pen(Color.FromArgb(100, 100, 116), Math.Max(1f, _s))) g.DrawPath(pen, cp);
+                }
+            }
+            int textW = r.Width - S(44) - S(56);
+            DrawOne(g, c.Name, _fCardName, new Rectangle(r.X + S(44), r.Y + S(4), textW, S(20)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            // small meta line: status · version · size · author · requires
+            int metaY = r.Y + S(22);
+            int metaH = S(14);
+            string st = inst ? "已安装" : "未安装";
+            Size sts = TextRenderer.MeasureText(g, st, _fTiny);
+            DrawOne(g, st, _fTiny, new Rectangle(r.X + S(44), metaY, sts.Width + S(2), metaH), inst ? P.Good : P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            List<string> metas = new List<string>();
+            if (!string.IsNullOrEmpty(c.Version)) metas.Add("v" + c.Version);
+            if (c.Size > 0) metas.Add(Core.SizeText(c.Size));
+            if (!string.IsNullOrEmpty(c.Author)) metas.Add(c.Author);
+            if (c.Requires != null && c.Requires.Count > 0)
+            {
+                StringBuilder rq = new StringBuilder("需要 ");
+                for (int k = 0; k < c.Requires.Count; k++)
+                {
+                    if (k > 0) rq.Append("、");
+                    rq.Append(Core.ComponentShortName(sel.Preset, c.Requires[k]));
+                }
+                metas.Add(rq.ToString());
+            }
+            if (metas.Count > 0)
+            {
+                string metatxt = string.Join(" · ", metas.ToArray());
+                int mx = r.X + S(44) + sts.Width + S(6);
+                DrawOne(g, metatxt, _fTiny, new Rectangle(mx, metaY, r.X + S(44) + textW - mx, metaH), P.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
+            DrawWrapped(g, c.Description, _fSmall, new Rectangle(r.X + S(44), r.Y + S(37), textW, r.Height - S(39)),
+                chk ? Color.FromArgb(196, 196, 206) : P.Sub);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -3284,7 +3869,7 @@ namespace SteamLAN
             PaintRadminStrip(g);
 
             DrawOne(g, "游戏（" + _items.Count + "）", _fCaption, new Rectangle(S(40), S(108), S(200), S(18)), P.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            DrawOne(g, "非 Steam 目录 / 扫不到时", _fTiny, new Rectangle(S(156), S(424), S(160), S(20)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            DrawOne(g, "非 Steam 目录 / 扫不到时", _fTiny, new Rectangle(S(156), S(522), S(160), S(20)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
             GameItem sel = Selected;
             if (sel == null)
@@ -3331,53 +3916,33 @@ namespace SteamLAN
                 }
                 else
                 {
-                    DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(152), S(404), S(34)), P.Sub);
+                    DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(150), S(404), S(34)), P.Sub);
                     int n = sel.Preset.Components.Count;
                     for (int i = 0; i < n; i++)
                     {
-                        ComponentDef c = sel.Preset.Components[i];
-                        bool chk = i < _checked.Length && _checked[i];
-                        bool inst = Core.IsInstalled(sel.Dir, c);
-                        bool hov = (i == _hoverCard);
-                        Rectangle r = GetCardRect(i, n);
-                        using (GraphicsPath cp = P.RoundRect(r, SF(10f)))
+                        Rectangle cr = GetCompRect(sel.Preset, i);
+                        if (cr.IsEmpty) continue;
+                        PaintComponentCard(g, sel, i, cr);
+                    }
+                    int modCount = CountMods(sel.Preset);
+                    if (modCount > 0)
+                    {
+                        Rectangle hr = _rModHeader;
+                        using (GraphicsPath hp = P.RoundRect(hr, SF(9f)))
                         {
-                            using (SolidBrush b = new SolidBrush(chk ? P.CardCheckedBg : P.CardBg)) g.FillPath(b, cp);
-                            Color bc = chk ? Color.FromArgb(150, 120, 50) : (hov ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64));
-                            using (Pen pen = new Pen(bc, chk ? Math.Max(1.3f, _s * 1.2f) : 1f)) g.DrawPath(pen, cp);
+                            using (SolidBrush b = new SolidBrush(_hoverModHeader ? P.RowHover : P.CardBg)) g.FillPath(b, hp);
+                            using (Pen pen = new Pen(_hoverModHeader ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64), Math.Max(1f, _s)))
+                                g.DrawPath(pen, hp);
                         }
-                        Rectangle cb = new Rectangle(r.X + S(14), r.Y + r.Height / 2 - S(9), S(18), S(18));
-                        if (chk)
-                        {
-                            using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
-                            using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, cp);
-                            TextRenderer.DrawText(g, "✓", _fCheck, cb, P.AccentText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                        }
-                        else
-                        {
-                            using (GraphicsPath cp = P.RoundRect(cb, SF(5f)))
-                            {
-                                using (SolidBrush b = new SolidBrush(Color.FromArgb(22, 22, 28))) g.FillPath(b, cp);
-                                using (Pen pen = new Pen(Color.FromArgb(100, 100, 116), Math.Max(1f, _s))) g.DrawPath(pen, cp);
-                            }
-                        }
-                        int nameW = r.Width - S(44) - S(70);
-                        DrawOne(g, c.Name, _fCardName, new Rectangle(r.X + S(44), r.Y + S(8), nameW, S(20)), P.Text,
-                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                        DrawOne(g, inst ? "已安装" : "未安装", _fSmall, new Rectangle(r.Right - S(14) - S(58), r.Y + S(9), S(58), S(18)),
-                            inst ? P.Good : P.Faint, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                        int descW = r.Width - S(44) - S(14) - (inst ? S(62) : 0);
-                        string desc = c.Description;
-                        string meta = "";
-                        if (!string.IsNullOrEmpty(c.Version)) meta = "v" + c.Version;
-                        if (c.Size > 0) meta += (meta.Length > 0 ? " · " : "") + Core.SizeText(c.Size);
-                        if (meta.Length > 0) desc += "（" + meta + "）";
-                        DrawWrapped(g, desc, _fSmall, new Rectangle(r.X + S(44), r.Y + S(31), descW, r.Height - S(34)),
-                            chk ? Color.FromArgb(196, 196, 206) : P.Sub);
+                        string mtitle = "MOD（" + modCount + "）";
+                        DrawOne(g, mtitle, _fCardName, new Rectangle(hr.X + S(12), hr.Y, S(200), hr.Height), P.Text,
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                        DrawOne(g, _modsExpanded ? "▾" : "▸", _fSmall, new Rectangle(hr.Right - S(28), hr.Y, S(18), hr.Height), P.Accent,
+                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                     }
                     if (_progress >= 0)
                     {
-                        RectangleF bar = new RectangleF(SF(356f), SF(374f), SF(404f), SF(4f));
+                        RectangleF bar = new RectangleF(SF(356f), SF(488f), SF(404f), SF(4f));
                         using (GraphicsPath bp = P.RoundRect(bar, SF(2f)))
                         using (SolidBrush b = new SolidBrush(Color.FromArgb(44, 44, 54))) g.FillPath(b, bp);
                         int p = _progress; if (p < 0) p = 0; if (p > 100) p = 100;
@@ -3390,7 +3955,7 @@ namespace SteamLAN
                         }
                     }
                 }
-                DrawWrapped(g, _status, _fBody, new Rectangle(S(356), S(384), S(404), S(56)), _statusColor);
+                DrawWrapped(g, _status, _fBody, new Rectangle(S(356), S(494), S(404), S(58)), _statusColor);
             }
         }
 
@@ -3656,6 +4221,231 @@ namespace SteamLAN
             if (_err.Length > 0)
                 DrawOne(g, "✗ " + _err, _fSmall, new Rectangle(S(24), S(268), S(512), S(20)), P.Err,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // -------------------------------------------------- component detail dialog
+    // v1.3: modal dark dialog with a component's metadata (status, version, size,
+    // author, dependencies, source page) and its full description (`details` from
+    // the preset, falling back to `description`), in a copyable read-only text box.
+    class ComponentDetailDialog : Form
+    {
+        const int LOGIC_W = 560;
+        const int LOGIC_H = 470;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        Preset _preset;
+        ComponentDef _comp;
+        bool _installed;
+        string _gameDir = "";
+        float _s = 1f;
+        TextBox _txtDetails;
+        FlatButton _btnPage, _btnClose;
+        Font _fTitle, _fBody, _fSmall, _fButton, _fLabel;
+        string _depsText = "无（独立组件）";
+
+        public ComponentDetailDialog(Preset preset, ComponentDef comp, bool installed, string gameDir)
+        {
+            _preset = preset;
+            _comp = comp;
+            _installed = installed;
+            _gameDir = gameDir ?? "";
+            Text = comp != null && !string.IsNullOrEmpty(comp.Name) ? comp.Name : "组件详情";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f);
+            _fSmall = new Font("Microsoft YaHei UI", 9f);
+            _fLabel = new Font("Microsoft YaHei UI", 8f);
+            _fButton = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+
+            if (comp != null && comp.Requires != null && comp.Requires.Count > 0)
+            {
+                StringBuilder sb = new StringBuilder("需要前置：");
+                for (int k = 0; k < comp.Requires.Count; k++)
+                {
+                    if (k > 0) sb.Append("、");
+                    sb.Append(Core.ComponentShortName(preset, comp.Requires[k]));
+                }
+                _depsText = sb.ToString();
+            }
+
+            _txtDetails = new TextBox();
+            _txtDetails.Multiline = true;
+            _txtDetails.ReadOnly = true;
+            _txtDetails.WordWrap = true;
+            _txtDetails.ScrollBars = ScrollBars.Vertical;
+            _txtDetails.BorderStyle = BorderStyle.None;
+            _txtDetails.BackColor = P.Field;
+            _txtDetails.ForeColor = P.Text;
+            _txtDetails.Font = new Font("Microsoft YaHei UI", 9f);
+            _txtDetails.TabStop = false;
+            _txtDetails.HideSelection = false;
+            string details = comp != null ? (string.IsNullOrEmpty(comp.Details) ? comp.Description : comp.Details) : "";
+            _txtDetails.Text = (details ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+            Controls.Add(_txtDetails);
+
+            _btnPage = new FlatButton();
+            _btnPage.Caption = "打开来源页";
+            _btnPage.Font = _fButton;
+            _btnPage.Radius = 9f;
+            _btnPage.BackColor = P.Card;
+            _btnPage.Click += delegate(object s, EventArgs e) { OpenPage(); };
+            Controls.Add(_btnPage);
+
+            _btnClose = new FlatButton();
+            _btnClose.Caption = "关闭";
+            _btnClose.Font = _fButton;
+            _btnClose.Radius = 9f;
+            _btnClose.Accent = true;
+            _btnClose.Click += delegate(object s, EventArgs e) { Close(); };
+            Controls.Add(_btnClose);
+
+            this.Shown += delegate(object s, EventArgs e)
+            {
+                try { _txtDetails.SelectionLength = 0; _btnClose.Focus(); } catch { }
+            };
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+            _txtDetails.Bounds = new Rectangle(S(34), S(232), S(492), S(156));
+            bool hasPage = _comp != null && !string.IsNullOrEmpty(_comp.Page);
+            _btnPage.Visible = hasPage;
+            _btnPage.Bounds = new Rectangle(S(24), S(418), S(120), S(36));
+            _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(418), S(90), S(36));
+            ResumeLayout(false);
+            Invalidate();
+        }
+
+        void OpenPage()
+        {
+            if (_comp == null || string.IsNullOrEmpty(_comp.Page)) return;
+            try { Process.Start(new ProcessStartInfo(_comp.Page) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1, 0x2, 0);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter)
+            {
+                Close();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        void DrawWrapped(Graphics g, string text, Font font, Rectangle rect, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] paras = text.Replace("\r", "").Split('\n');
+            int y = rect.Y;
+            int lineH = TextRenderer.MeasureText(g, "Ag国", font).Height;
+            foreach (string para in paras)
+            {
+                if (y + lineH > rect.Bottom + 2) break;
+                Rectangle r = new Rectangle(rect.X, y, rect.Width, rect.Bottom - y);
+                TextRenderer.DrawText(g, para, font, r, color, TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Size sz = TextRenderer.MeasureText(g, para, font, new Size(rect.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                int h = sz.Height;
+                if (h < lineH) h = lineH;
+                y += h;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+
+            string title = _comp != null ? _comp.Name : "";
+            DrawWrapped(g, title, _fTitle, new Rectangle(S(24), S(14), S(512), S(46)), P.Text);
+
+            string ver = _comp != null && !string.IsNullOrEmpty(_comp.Version) ? "v" + _comp.Version : "—";
+            string size = _comp != null && _comp.Size > 0 ? Core.SizeText(_comp.Size) + "（" + _comp.Size.ToString("N0") + " 字节）" : "—";
+            string author = _comp != null && !string.IsNullOrEmpty(_comp.Author) ? _comp.Author : "—";
+            string page = _comp != null && !string.IsNullOrEmpty(_comp.Page) ? _comp.Page : "—";
+            string pageShort = page;
+            if (pageShort.Length > 64) pageShort = pageShort.Substring(0, 61) + "…";
+            string st = _installed ? "已安装" : "未安装";
+            if (_installed && !string.IsNullOrEmpty(_gameDir)) st += " · " + _gameDir;
+            string[] labels = new string[] { "状态", "版本", "大小", "作者", "依赖", "来源" };
+            string[] values = new string[] { st, ver, size, author, _depsText, pageShort };
+            int rowY = S(66);
+            int rowH = S(21);
+            for (int i = 0; i < labels.Length; i++)
+            {
+                DrawOne(g, labels[i], _fLabel, new Rectangle(S(24), rowY, S(54), rowH), P.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                Color vc = (i == 0 && _installed) ? P.Good : P.Text;
+                DrawOne(g, values[i], _fSmall, new Rectangle(S(84), rowY, S(452), rowH), vc,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                rowY += rowH;
+            }
+
+            DrawOne(g, "详细说明", _fLabel, new Rectangle(S(24), S(198), S(200), S(16)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(218f), SF(512f), SF(182f)), SF(10f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+            }
         }
     }
 }
