@@ -50,7 +50,7 @@
       "version": "1.3.0",
       "author": "P3LAY（P3LAYModding）",
       "page": "https://github.com/P3LAYModding/DefiladeSE",
-      "details": "DefiladeSE v1.3.0（Defilade Script Extender / Mod Loader / F9 Mod Menu，MIT，P3LAYModding）：\n• 替换游戏根目录 libsentry.windows.release.x86_64.dll（原版约 1.6 MB 自动备份为 libsentry_orig.dll，卸载还原）\n• mods\\DefiladeSE\\：Modder API / UnitKit / F9 Mod 菜单（ModMenu.gd）；mods\\example_tactical_tweaks：示例 mod（F8 慢动作等）\n• 附带 docs\\MODDER_SDK_GUIDE.md、README.md、LICENSE\n• 基于 Godot GDExtension C ABI，不改 Defilade.exe / Defilade.pck\n• 热键：F9 打开 Mod 菜单；屏幕上方有 Mods 药丸\n• 是 Cheat & Sandbox Menu 等 mod 的前置（管理器会自动先装它）",
+      "details": "DefiladeSE v1.3.0（Defilade Script Extender / Mod Loader / F9 Mod Menu，MIT，P3LAYModding）：\n• 替换游戏根目录 libsentry.windows.release.x86_64.dll（原版约 1.6 MB 自动备份为 libsentry_orig.dll，卸载还原）\n• mods\\DefiladeSE\\：Modder API / UnitKit / F9 Mod 菜单（ModMenu.gd）；mods\\example_tactical_tweaks：示例 mod（F8 慢动作等）\n• 附带 docs\\MODDER_SDK_GUIDE.md、README.md、LICENSE\n• 基于 Godot GDExtension C ABI，不改 Defilade.exe / Defilade.pck\n• 热键：F9 打开 Mod 菜单；屏幕上方有 Mods 药丸\n• 是 Cheat & Sandbox Menu 等 mod 的前置（管理器会自动先装它）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-defiladese-v1.3.0.zip",
       "size": 85170,
       "sha256": "3735b10d77a6f9aa0a869912e3ff55e6236d3e70e2a1aa28f06eb7851eb6ca80",
@@ -59,7 +59,36 @@
         "libsentry_orig.dll",
         "mods/DefiladeSE/core/DefiladeSE.gd"
       ],
-      "kind": "mod"
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 3,
+        "expect": [
+          "libsentry.windows.release.x86_64.dll",
+          "mods/DefiladeSE/core/DefiladeSE.gd"
+        ],
+        "backup": [
+          {
+            "file": "libsentry.windows.release.x86_64.dll",
+            "to": "libsentry_orig.dll"
+          }
+        ],
+        "uninstall": {
+          "restore": [
+            {
+              "from": "libsentry_orig.dll",
+              "to": "libsentry.windows.release.x86_64.dll"
+            }
+          ],
+          "remove": [
+            "mods/DefiladeSE",
+            "mods/example_tactical_tweaks",
+            "docs/MODDER_SDK_GUIDE.md",
+            "README.md",
+            "LICENSE"
+          ]
+        }
+      }
     },
     {
       "id": "cheatmenu",
@@ -68,7 +97,7 @@
       "version": "1.1.4",
       "author": "P3LAY",
       "page": "https://www.nexusmods.com/defilade/mods/1",
-      "details": "Defilade Tactical Cheat & Sandbox Menu v1.1.4（第三方 mod，Nexus Mods: https://www.nexusmods.com/defilade/mods/1，作者 P3LAY / DefiladeSE Team；如作者要求可下架）：\n• F10 打开作弊 / 沙盒面板（热键可改）：多模式兵力上限、补给 / 人力 / 空袭 / 喷气机 / JDAM / 凝固汽油弹 / 地雷 / 核弹、士兵 / 车辆 / 建筑无敌、无限弹药、揭开迷雾、AI 补给加成、跨阵营沙盒刷兵\n• 仅单人 / 沙盒 / 战役等生效；在线 / LAN 多人会自动锁定禁用\n• 依赖前置 Defilade SE（defiladese）：管理器勾选它会自动勾选 / 先安装 Defilade SE；卸载它之前需先卸载本组件\n• 安装到 mods\\defilade_cheat_menu\\（main.gd、mod.json、README.md）",
+      "details": "Defilade Tactical Cheat & Sandbox Menu v1.1.4（第三方 mod，Nexus Mods: https://www.nexusmods.com/defilade/mods/1，作者 P3LAY / DefiladeSE Team；如作者要求可下架）：\n• F10 打开作弊 / 沙盒面板（热键可改）：多模式兵力上限、补给 / 人力 / 空袭 / 喷气机 / JDAM / 凝固汽油弹 / 地雷 / 核弹、士兵 / 车辆 / 建筑无敌、无限弹药、揭开迷雾、AI 补给加成、跨阵营沙盒刷兵\n• 仅单人 / 沙盒 / 战役等生效；在线 / LAN 多人会自动锁定禁用\n• 依赖前置 Defilade SE（defiladese）：管理器勾选它会自动勾选 / 先安装 Defilade SE；卸载它之前需先卸载本组件\n• 安装到 mods\\defilade_cheat_menu\\（main.gd、mod.json、README.md）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-cheatmenu-v1.1.4.zip",
       "size": 45595,
       "sha256": "fc3bf62fa20a46372fc1650caf8619081b9e490ce3ebdeafcb6868b45e83bdfa",
@@ -79,7 +108,27 @@
         "mods/defilade_cheat_menu/main.gd",
         "mods/defilade_cheat_menu/mod.json"
       ],
-      "kind": "mod"
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 1,
+        "expect": [
+          "mods/defilade_cheat_menu/main.gd",
+          "mods/defilade_cheat_menu/mod.json"
+        ],
+        "remap": [
+          {
+            "from": "README.md",
+            "to": "mods/defilade_cheat_menu/README.md"
+          }
+        ],
+        "uninstall": {
+          "restore": [],
+          "remove": [
+            "mods/defilade_cheat_menu"
+          ]
+        }
+      }
     }
   ]
 }
