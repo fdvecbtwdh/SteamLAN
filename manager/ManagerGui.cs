@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.1  (thin client)
+// SteamLAN Manager v1.2  (thin client)
 // -----------------------------------------------------------------------------
 // Small standalone C# WinForms exe (no payload embedded).  Every start it:
 //   1. scans the local Steam libraries (registry + libraryfolders.vdf +
@@ -13,21 +13,35 @@
 //      verifies sha256/size, reads manifest.json from the zip and applies the
 //      install actions described there (copy files, generate templates, backup);
 //   4. uninstall uses the component manifest saved in the game dir at install.
+//   5. detects a local Radmin VPN (Radmin LAN) install (uninstall registry entry /
+//      install directory / service / adapter); when missing offers "安装 Radmin VPN…"
+//      (download from the official URL in presets/tools.json, verify size+sha256,
+//      fall back to the GitHub Release mirror, silent-install with Inno Setup
+//      /VERYSILENT /DIR=… via runas) or a manual interactive install.
 //
 // All game/component specifics live in presets/*.json and the component zips'
-// manifest.json — nothing about Defilade is hardcoded here.
+// manifest.json — nothing about Defilade is hardcoded here.  Tool download info
+// lives in presets/tools.json (fetched from the same mirrors as the presets).
 //
 // Command line (scripts / tests):
-//   SteamLAN-Manager-v1.1.exe --scan
-//   SteamLAN-Manager-v1.1.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-//   SteamLAN-Manager-v1.1.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.2.exe --scan
+//   SteamLAN-Manager-v1.2.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.2.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.2.exe --radmin-status
+//   SteamLAN-Manager-v1.2.exe --radmin-download [--out <file>]
+//   SteamLAN-Manager-v1.2.exe --radmin-install  [--dir <installDir>]
 // Environment:
 //   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
-//   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json
+//   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json (and presets/tools.json)
 //   STEAMLAN_ASSETS_BASE   base URL or local directory replacing the directory
 //                          part of component asset URLs (uses the file name)
 //   STEAMLAN_NICK          nickname written into generated config (default %USERNAME%)
 //   STEAMLAN_PROXY         HTTP proxy for downloads, e.g. http://127.0.0.1:7890
+//   STEAMLAN_RADMIN_STATE  test hook: "notinstalled" hides an existing install from detection
+//   STEAMLAN_RADMIN_OFFICIAL_URL / STEAMLAN_RADMIN_MIRROR_URL
+//                          test hooks: override the Radmin VPN download URLs (local path or URL)
+//   STEAMLAN_RADMIN_NO_ELEVATE=1
+//                          test hook: do not use the runas (UAC) verb when starting the installer
 // -----------------------------------------------------------------------------
 using System;
 using System.Collections;
@@ -71,7 +85,8 @@ namespace SteamLAN
             }
             catch { }
             bool scan = false, install = false, uninstall = false;
-            string dir = null, nick = null, game = null, comps = null;
+            bool radminStatus = false, radminInstall = false, radminDownload = false;
+            string dir = null, nick = null, game = null, comps = null, outPath = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string al = args[i].ToLowerInvariant();
@@ -79,10 +94,65 @@ namespace SteamLAN
                 else if (al == "--silent") { install = true; }
                 else if (al == "--install") install = true;
                 else if (al == "--uninstall") uninstall = true;
+                else if (al == "--radmin-status") radminStatus = true;
+                else if (al == "--radmin-install") radminInstall = true;
+                else if (al == "--radmin-download") radminDownload = true;
                 else if (al == "--dir" && i + 1 < args.Length) dir = args[++i];
                 else if (al == "--nick" && i + 1 < args.Length) nick = args[++i];
                 else if (al == "--game" && i + 1 < args.Length) game = args[++i];
                 else if (al == "--components" && i + 1 < args.Length) comps = args[++i];
+                else if (al == "--out" && i + 1 < args.Length) outPath = args[++i];
+            }
+
+            if (radminStatus)
+            {
+                RadminInfo ri = Core.DetectRadmin();
+                Console.WriteLine(Core.RadminStatusLine(ri));
+                return 0;
+            }
+            if (radminDownload || radminInstall)
+            {
+                try
+                {
+                    string toolsSrc, terr;
+                    List<ToolDef> tools = ToolClient.Load(out toolsSrc, out terr);
+                    if (terr != null) throw new Exception("读取工具列表失败：" + terr);
+                    ToolDef rt = ToolClient.Find(tools, "radmin-vpn");
+                    if (rt == null) throw new Exception("工具列表里没有 radmin-vpn：" + toolsSrc);
+                    Console.WriteLine("[tools] source=" + toolsSrc + " count=" + tools.Count + " tool=" + rt.Id +
+                                      " version=" + rt.Version + " build=" + rt.Build + " size=" + rt.Size);
+                    if (radminDownload)
+                    {
+                        string dest = outPath;
+                        if (string.IsNullOrEmpty(dest))
+                            dest = Path.Combine(Path.GetTempPath(), "SteamLAN_" + ToolClient.AssetName(rt.Url));
+                        string used; bool mirror;
+                        Core.DownloadRadminInstaller(rt, dest, delegate(int p, string msg) { Console.WriteLine("[radmin] " + msg); }, out used, out mirror);
+                        Console.WriteLine("[radmin] downloaded=" + dest + " size=" + new FileInfo(dest).Length +
+                                          " sha256=" + Core.Sha256Hex(dest) + " source=" + (mirror ? "mirror" : "official") +
+                                          " url=" + used);
+                        Console.WriteLine("[radmin] OK");
+                        return 0;
+                    }
+                    RadminInfo pre = Core.DetectRadmin();
+                    if (pre.Installed)
+                        throw new Exception("Radmin VPN 已经安装（版本 " + pre.VersionText() +
+                                            (string.IsNullOrEmpty(pre.InstallDir) ? "" : " · " + pre.InstallDir) +
+                                            "），不再重复安装。");
+                    string target = dir;
+                    if (string.IsNullOrEmpty(target)) target = Core.DefaultRadminDir();
+                    Console.WriteLine("[radmin] target=" + target);
+                    RadminOutcome ro = Core.InstallRadmin(rt, target, true, delegate(int p, string msg) { Console.WriteLine("[radmin] " + msg); });
+                    Console.WriteLine(Core.RadminStatusLine(ro.After));
+                    if (!ro.After.Installed) throw new Exception("安装后没有检测到 Radmin VPN");
+                    Console.WriteLine("[radmin] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[radmin] ERROR: " + ex.Message);
+                    return 1;
+                }
             }
 
             if (scan)
@@ -164,6 +234,111 @@ namespace SteamLAN
         public string Sha256 = "";
         public long Size;
         public List<string> InstalledIf = new List<string>();
+    }
+
+    // ------------------------------------------------------------- tools
+    // Non-game helpers described by presets/tools.json (fetched from the same
+    // GitHub mirrors as the presets; env STEAMLAN_PRESETS_BASE overrides).
+    // Currently only Radmin VPN (id "radmin-vpn"): the manager never embeds the
+    // 55 MB installer, it downloads it at runtime from the official URL and falls
+    // back to the GitHub Release mirror ("radmin-vpn" tag).
+    class ToolDef
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Version = "";
+        public string Build = "";
+        public string Homepage = "";
+        public string DownloadPage = "";
+        public string Url = "";
+        public string MirrorUrl = "";
+        public string Sha256 = "";
+        public long Size;
+        public string Installer = "";
+    }
+
+    static class ToolClient
+    {
+        public static List<ToolDef> Load(out string sourceUsed, out string error)
+        {
+            sourceUsed = null;
+            error = null;
+            List<string> bases = new List<string>();
+            string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
+            if (!string.IsNullOrEmpty(env)) bases.Add(env.Trim());
+            else foreach (string m in PresetClient.Mirrors) bases.Add(m);
+            string lastErr = null;
+            foreach (string b in bases)
+            {
+                try
+                {
+                    string txt = PresetClient.FetchText(b, "presets/tools.json");
+                    List<ToolDef> list = ParseTools(txt);
+                    sourceUsed = b;
+                    return list;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.Message;
+                }
+            }
+            error = lastErr == null ? "没有可用的工具列表来源" : lastErr;
+            return new List<ToolDef>();
+        }
+
+        static List<ToolDef> ParseTools(string json)
+        {
+            List<ToolDef> r = new List<ToolDef>();
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> d = ser.DeserializeObject(json) as Dictionary<string, object>;
+            if (d == null) throw new Exception("presets/tools.json 格式错误");
+            foreach (object o in JsonHelp.ListAt(d, "tools"))
+            {
+                Dictionary<string, object> od = o as Dictionary<string, object>;
+                if (od == null) continue;
+                ToolDef t = new ToolDef();
+                t.Id = JsonHelp.Str(od, "id") ?? "";
+                t.Name = JsonHelp.Str(od, "name") ?? t.Id;
+                t.Version = JsonHelp.Str(od, "version") ?? "";
+                t.Build = JsonHelp.Str(od, "build") ?? "";
+                t.Homepage = JsonHelp.Str(od, "homepage") ?? "";
+                t.DownloadPage = JsonHelp.Str(od, "download_page") ?? t.Homepage;
+                t.Url = JsonHelp.Str(od, "url") ?? "";
+                t.MirrorUrl = JsonHelp.Str(od, "mirror_url") ?? "";
+                t.Sha256 = JsonHelp.Str(od, "sha256") ?? "";
+                t.Size = JsonHelp.Long(od, "size");
+                t.Installer = JsonHelp.Str(od, "installer") ?? "";
+                if (t.Id.Length > 0) r.Add(t);
+            }
+            return r;
+        }
+
+        public static ToolDef Find(List<ToolDef> list, string id)
+        {
+            if (list == null) return null;
+            foreach (ToolDef t in list)
+                if (string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)) return t;
+            return null;
+        }
+
+        // test/offline hooks: override one of the two URLs (local path or http(s) URL)
+        public static string UrlOf(ToolDef t, bool mirror)
+        {
+            string env = Environment.GetEnvironmentVariable(mirror ? "STEAMLAN_RADMIN_MIRROR_URL" : "STEAMLAN_RADMIN_OFFICIAL_URL");
+            if (!string.IsNullOrEmpty(env)) return env.Trim();
+            if (t == null) return null;
+            return mirror ? t.MirrorUrl : t.Url;
+        }
+
+        public static string AssetName(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return "";
+            if (PresetClient.IsLocal(url))
+            {
+                try { return Path.GetFileName(url.Trim().Trim('"')); } catch { return ""; }
+            }
+            return PresetClient.AssetFileName(url);
+        }
     }
 
     class Preset
@@ -284,7 +459,7 @@ namespace SteamLAN
                 return sr.ReadToEnd();
         }
 
-        static string FetchText(string baseStr, string rel)
+        public static string FetchText(string baseStr, string rel)
         {
             // baseStr may point at the repo root (…/SteamLAN/main) or directly at its
             // presets folder (…/presets): try "<base>/presets/x" then "<base>/x".
@@ -641,10 +816,44 @@ namespace SteamLAN
         public bool Planned;
     }
 
+    class RadminInfo
+    {
+        public bool Installed;
+        public string ProductName = "";
+        public string Version = "";      // e.g. 2.1.2 (from "Radmin VPN 2.1.2")
+        public string Build = "";        // e.g. 2.1.4952.2 (DisplayVersion / file version)
+        public string InstallDir = "";
+        public bool FromRegistry;
+        public bool DirOk;
+        public bool Service;
+        public bool Adapter;
+        public string Evidence = "";
+
+        public string VersionText()
+        {
+            if (!string.IsNullOrEmpty(Version) && !string.IsNullOrEmpty(Build) &&
+                !string.Equals(Version, Build, StringComparison.OrdinalIgnoreCase))
+                return Version + "（" + Build + "）";
+            if (!string.IsNullOrEmpty(Version)) return Version;
+            return Build;
+        }
+    }
+
+    class RadminOutcome
+    {
+        public string InstallerPath = "";
+        public string UsedUrl = "";
+        public bool UsedMirror;
+        public int ExitCode;
+        public string LogPath = "";
+        public RadminInfo After;
+    }
+
     static class Core
     {
-        public const string Version = "1.1";
+        public const string Version = "1.2";
         public const string InfoName = "SteamLAN_安装信息.txt";
+        public const string RadminServiceName = "RvControlSvc";
 
         public static string ExePath()
         {
@@ -660,6 +869,385 @@ namespace SteamLAN
             n = string.Join(" ", n.Split(new char[] { '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
             if (n.Length == 0) n = "Player";
             return n;
+        }
+
+        // ------------------------------------------------------ Radmin VPN
+        // Detection is deliberately redundant: uninstall registry entry (HKLM 64/32
+        // + HKCU), install directory with the app exe, service RvControlSvc and the
+        // "Famatech Radmin VPN Ethernet Adapter" network class entry.  Installed =
+        // registry entry OR app exe present; the rest is shown as extra evidence.
+        public static string DefaultRadminDir()
+        {
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (string.IsNullOrEmpty(pf)) pf = @"C:\Program Files";
+            return Path.Combine(pf, "Radmin VPN");
+        }
+
+        static bool RadminDirHasExe(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                if (File.Exists(Path.Combine(dir, "RvRvpnGui.exe"))) return true;
+                if (File.Exists(Path.Combine(dir, "Radmin.exe"))) return true;
+                if (File.Exists(Path.Combine(dir, "RvControlSvc.exe"))) return true;
+                return false;
+            }
+            catch { return false; }
+        }
+
+        public static RadminInfo DetectRadmin() { return DetectRadminInternal(true); }
+        public static RadminInfo DetectRadminRaw() { return DetectRadminInternal(false); }
+
+        static RadminInfo DetectRadminInternal(bool useEnv)
+        {
+            RadminInfo info = new RadminInfo();
+            string force = useEnv ? Environment.GetEnvironmentVariable("STEAMLAN_RADMIN_STATE") : null;
+            if (!string.IsNullOrEmpty(force) && force.Trim().ToLowerInvariant() == "notinstalled")
+            {
+                info.Installed = false;
+                info.Evidence = "forced by STEAMLAN_RADMIN_STATE=notinstalled";
+                return info;
+            }
+
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + RadminServiceName))
+                    info.Service = k != null;
+            }
+            catch { }
+            try
+            {
+                using (RegistryKey cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"))
+                {
+                    if (cls != null)
+                    {
+                        foreach (string sub in cls.GetSubKeyNames())
+                        {
+                            try
+                            {
+                                using (RegistryKey sk = cls.OpenSubKey(sub))
+                                {
+                                    if (sk == null) continue;
+                                    object dd = sk.GetValue("DriverDesc");
+                                    if (dd != null && dd.ToString().IndexOf("Radmin VPN", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    { info.Adapter = true; break; }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            List<KeyValuePair<RegistryKey, string>> roots = new List<KeyValuePair<RegistryKey, string>>();
+            roots.Add(new KeyValuePair<RegistryKey, string>(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"));
+            roots.Add(new KeyValuePair<RegistryKey, string>(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"));
+            roots.Add(new KeyValuePair<RegistryKey, string>(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"));
+            string bestName = null, bestVer = null, bestBuild = null, bestDir = null;
+            int bestScore = -1;
+            foreach (KeyValuePair<RegistryKey, string> root in roots)
+            {
+                try
+                {
+                    using (RegistryKey k = root.Key.OpenSubKey(root.Value))
+                    {
+                        if (k == null) continue;
+                        foreach (string sub in k.GetSubKeyNames())
+                        {
+                            try
+                            {
+                                using (RegistryKey sk = k.OpenSubKey(sub))
+                                {
+                                    if (sk == null) continue;
+                                    object dno = sk.GetValue("DisplayName");
+                                    string name = dno == null ? "" : dno.ToString().Trim();
+                                    if (!Regex.IsMatch(name, @"^Radmin VPN(\s|$)", RegexOptions.IgnoreCase)) continue;
+                                    object dvo = sk.GetValue("DisplayVersion");
+                                    string ver = dvo == null ? "" : dvo.ToString().Trim();
+                                    object lco = sk.GetValue("InstallLocation");
+                                    string loc = lco == null ? "" : lco.ToString().Trim().Trim('"');
+                                    string shortVer = Regex.Replace(name, @"^Radmin VPN\s*", "", RegexOptions.IgnoreCase).Trim();
+                                    int score = 1;
+                                    if (!string.IsNullOrEmpty(loc)) score += 2;
+                                    if (!string.IsNullOrEmpty(ver)) score += 1;
+                                    if (root.Key == Registry.LocalMachine) score += 2;
+                                    if (score > bestScore)
+                                    {
+                                        bestScore = score; bestName = name; bestVer = shortVer; bestBuild = ver; bestDir = loc;
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            List<string> candidates = new List<string>();
+            AddRoot(candidates, bestDir);
+            AddRoot(candidates, DefaultRadminDir());
+            try { AddRoot(candidates, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Radmin VPN")); } catch { }
+            try { AddRoot(candidates, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Radmin VPN")); } catch { }
+            string foundDir = null;
+            foreach (string c in candidates)
+                if (RadminDirHasExe(c)) { foundDir = c; break; }
+
+            info.FromRegistry = bestScore >= 0;
+            info.DirOk = foundDir != null;
+            info.Installed = info.FromRegistry || info.DirOk;
+            info.ProductName = bestName ?? "";
+            info.Version = bestVer ?? "";
+            info.Build = bestBuild ?? "";
+            info.InstallDir = foundDir ?? (bestDir ?? "");
+            if (info.Installed && string.IsNullOrEmpty(info.Version) && info.DirOk)
+            {
+                try
+                {
+                    string exe = Path.Combine(foundDir, "RvRvpnGui.exe");
+                    if (File.Exists(exe))
+                    {
+                        FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(exe);
+                        info.Version = (fvi.ProductVersion ?? "").Trim();
+                        info.Build = (fvi.FileVersion ?? "").Trim();
+                    }
+                }
+                catch { }
+            }
+            return info;
+        }
+
+        public static string RadminStatusLine(RadminInfo r)
+        {
+            if (r == null) r = new RadminInfo();
+            return "[radmin] installed=" + (r.Installed ? "1" : "0") +
+                   " version=" + (r.Version ?? "") +
+                   " build=" + (r.Build ?? "") +
+                   " dir=" + (r.InstallDir ?? "") +
+                   " from_registry=" + (r.FromRegistry ? "1" : "0") +
+                   " dir_ok=" + (r.DirOk ? "1" : "0") +
+                   " service=" + (r.Service ? "1" : "0") +
+                   " adapter=" + (r.Adapter ? "1" : "0") +
+                   (string.IsNullOrEmpty(r.Evidence) ? "" : " note=" + r.Evidence);
+        }
+
+        static string QuoteWinArg(string s)
+        {
+            return "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+        }
+
+        // Download the installer (official URL first, then the GitHub Release mirror),
+        // verifying size + sha256 before returning.  Throws with a Chinese message.
+        public static void DownloadRadminInstaller(ToolDef tool, string destPath, Action<int, string> report, out string usedUrl, out bool usedMirror)
+        {
+            usedUrl = null;
+            usedMirror = false;
+            if (tool == null) throw new Exception("缺少 Radmin VPN 工具数据（presets/tools.json）。");
+            string official = ToolClient.UrlOf(tool, false);
+            string mirror = ToolClient.UrlOf(tool, true);
+            List<string> urls = new List<string>();
+            if (!string.IsNullOrEmpty(official)) urls.Add(official);
+            if (!string.IsNullOrEmpty(mirror) && !ListHas(urls, mirror)) urls.Add(mirror);
+            if (urls.Count == 0) throw new Exception("presets/tools.json 里 radmin-vpn 缺少下载地址（url / mirror_url）。");
+            string lastErr = null;
+            for (int i = 0; i < urls.Count; i++)
+            {
+                string url = urls[i];
+                bool isMirror = i > 0 || (urls.Count == 1 && string.Equals(url, mirror, StringComparison.OrdinalIgnoreCase) &&
+                                          !string.Equals(url, official, StringComparison.OrdinalIgnoreCase));
+                string label = isMirror ? "GitHub 镜像" : "官网";
+                try
+                {
+                    int p0 = isMirror ? 34 : 2;
+                    int p1 = isMirror ? 70 : 34;
+                    if (i > 0) Report(report, 32, "官网下载失败，改用 GitHub 镜像重试…");
+                    string from = "从" + (isMirror ? " " : "") + label;
+                    Report(report, p0, "正在" + from + "下载 Radmin VPN" + (tool.Size > 0 ? "（" + SizeText(tool.Size) + "）" : "") + "…");
+                    int lastP = -1;
+                    PresetClient.DownloadToFile(url, destPath, tool.Size, delegate(long done, long total)
+                    {
+                        if (total <= 0) total = tool.Size;
+                        int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                        int pp = p0 + (int)(pct * (p1 - p0) / 100.0);
+                        if (pp != lastP) { lastP = pp; Report(report, pp, "正在" + from + "下载 Radmin VPN " + pct + "%"); }
+                    });
+                    Report(report, 72, "校验安装包大小与 sha256…");
+                    long actualSize = 0;
+                    try { actualSize = new FileInfo(destPath).Length; } catch { }
+                    if (tool.Size > 0 && actualSize != tool.Size)
+                        throw new Exception("大小不符（期望 " + tool.Size + "，实际 " + actualSize + "）");
+                    if (!string.IsNullOrEmpty(tool.Sha256))
+                    {
+                        string sha = Sha256Hex(destPath);
+                        if (!string.Equals(sha, tool.Sha256, StringComparison.OrdinalIgnoreCase))
+                            throw new Exception("sha256 不一致（期望 " + tool.Sha256 + "，实际 " + sha + "）");
+                    }
+                    usedUrl = url;
+                    usedMirror = isMirror;
+                    Report(report, 74, "安装包校验通过（来源：" + label + "）");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = label + "：" + ex.Message;
+                    try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                }
+            }
+            throw new Exception("下载 Radmin VPN 安装包失败（官网与镜像都失败）：" + lastErr);
+        }
+
+        // Start the Inno Setup installer.  silent=true → /VERYSILENT /SUPPRESSMSGBOXES
+        // /NORESTART /SP- /DIR="<dir>" /LOG="<log>"; silent=false → interactive wizard
+        // with only /LOG=.  runas raises the UAC prompt (Program Files + service/driver).
+        public static int RunRadminInstaller(string exePath, string dir, bool silent, string logPath)
+        {
+            string args = "";
+            if (silent) args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-";
+            if (!string.IsNullOrEmpty(dir)) args += (args.Length > 0 ? " " : "") + "/DIR=" + QuoteWinArg(dir);
+            if (!string.IsNullOrEmpty(logPath))
+            {
+                try { string ld = Path.GetDirectoryName(logPath); if (!string.IsNullOrEmpty(ld)) Directory.CreateDirectory(ld); } catch { }
+                args += (args.Length > 0 ? " " : "") + "/LOG=" + QuoteWinArg(logPath);
+            }
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = exePath;
+            psi.Arguments = args;
+            psi.UseShellExecute = true;
+            string ne = Environment.GetEnvironmentVariable("STEAMLAN_RADMIN_NO_ELEVATE");
+            if (string.IsNullOrEmpty(ne) || ne.Trim() != "1") psi.Verb = "runas";
+            try
+            {
+                using (Process p = Process.Start(psi))
+                {
+                    if (p == null) throw new Exception("无法启动安装器：" + exePath);
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223)
+                    throw new Exception("已取消管理员授权（UAC），未安装 Radmin VPN。");
+                throw new Exception("启动安装器失败：" + ex.Message);
+            }
+        }
+
+        static string RadminExitMessage(int rc, string logPath)
+        {
+            string why;
+            switch (rc)
+            {
+                case 1: why = "安装器初始化失败"; break;
+                case 2: case 5: why = "安装被取消"; break;
+                case 3: why = "准备安装时出现致命错误"; break;
+                case 4: why = "安装过程中出现致命错误"; break;
+                case 6: why = "安装器被强制终止"; break;
+                case 7: why = "安装无法继续（准备阶段检查未通过）"; break;
+                case 8: why = "安装无法继续（需要重启系统后再装）"; break;
+                case 1602: why = "安装被取消"; break;
+                case 1603: why = "安装失败（MSI 1603：可能版本冲突或权限不足）"; break;
+                default: why = "安装失败"; break;
+            }
+            string s = "Radmin VPN " + why + "（退出码 " + rc + "）";
+            if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath)) s += "；安装日志：" + logPath;
+            return s;
+        }
+
+        // Download + verify + silent install.  Throws on any failure; returns the
+        // re-detected status on success.  Temp exe is removed on success; on failure
+        // the temp dir (exe + log) is kept so the log path in the error stays valid.
+        public static RadminOutcome InstallRadmin(ToolDef tool, string targetDir, bool silent, Action<int, string> report)
+        {
+            if (tool == null) throw new Exception("缺少 Radmin VPN 工具数据（presets/tools.json）。");
+            if (string.IsNullOrEmpty(targetDir) || targetDir.Trim().Length == 0) throw new Exception("没有选择 Radmin VPN 的安装目录。");
+            string raw = targetDir.Trim().Trim('"');
+            string full;
+            try { full = Path.GetFullPath(raw); } catch { throw new Exception("安装目录不是有效的路径：" + targetDir); }
+            full = full.TrimEnd('\\');
+            if (full.Length == 0) throw new Exception("安装目录无效：" + targetDir);
+            string root = null;
+            try { root = Path.GetPathRoot(full); } catch { }
+            if (!string.IsNullOrEmpty(root) && string.Equals(full, root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                throw new Exception("不能安装到磁盘根目录，请选择一个子目录：" + full);
+
+            string tmp = Path.Combine(Path.GetTempPath(), "SteamLAN_radmin_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            string exeName = ToolClient.AssetName(tool.Url);
+            if (string.IsNullOrEmpty(exeName)) exeName = "Radmin_VPN_Setup.exe";
+            string exePath = Path.Combine(tmp, exeName);
+            string logPath = Path.Combine(tmp, "radmin-install.log");
+            RadminOutcome res = new RadminOutcome();
+            res.InstallerPath = exePath;
+            res.LogPath = logPath;
+            bool ok = false;
+            try
+            {
+                Report(report, 1, "准备下载 Radmin VPN…");
+                DownloadRadminInstaller(tool, exePath, report, out res.UsedUrl, out res.UsedMirror);
+                if (silent)
+                {
+                    Report(report, 76, "下载并校验完成，正在静默安装到 " + full + "（如弹出 UAC 确认请点「是」）…");
+                    res.ExitCode = RunRadminInstaller(exePath, full, true, logPath);
+                    if (res.ExitCode != 0) throw new Exception(RadminExitMessage(res.ExitCode, logPath));
+                    Report(report, 92, "安装器完成，正在重新检测 Radmin VPN…");
+                }
+                RadminInfo after = DetectRadminRaw();
+                res.After = after;
+                if (!after.Installed)
+                    throw new Exception("安装器已结束（退出码 " + res.ExitCode + "），但没有检测到 Radmin VPN" +
+                                        (File.Exists(logPath) ? "；安装日志：" + logPath : "。"));
+                Report(report, 100, "Radmin VPN 已安装：" + after.VersionText() +
+                                    (string.IsNullOrEmpty(after.InstallDir) ? "" : "（" + after.InstallDir + "）"));
+                ok = true;
+                return res;
+            }
+            finally
+            {
+                if (ok) DeleteDirRetry(tmp);
+            }
+        }
+
+        // Manual path: download + verify, then open the interactive Inno wizard
+        // (runas) and wait for it.  Download failures throw (caller opens the
+        // official download page); installer exit codes are returned in res.ExitCode.
+        public static RadminOutcome ManualInstallRadmin(ToolDef tool, Action<int, string> report)
+        {
+            if (tool == null) throw new Exception("缺少 Radmin VPN 工具数据（presets/tools.json）。");
+            string tmp = Path.Combine(Path.GetTempPath(), "SteamLAN_radmin_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            string exeName = ToolClient.AssetName(tool.Url);
+            if (string.IsNullOrEmpty(exeName)) exeName = "Radmin_VPN_Setup.exe";
+            string exePath = Path.Combine(tmp, exeName);
+            string logPath = Path.Combine(tmp, "radmin-install.log");
+            RadminOutcome res = new RadminOutcome();
+            res.InstallerPath = exePath;
+            res.LogPath = logPath;
+            try
+            {
+                Report(report, 1, "准备下载 Radmin VPN…");
+                DownloadRadminInstaller(tool, exePath, delegate(int p, string msg) { Report(report, p * 74 / 100, msg); }, out res.UsedUrl, out res.UsedMirror);
+                Report(report, 76, "下载完成，正在打开 Radmin VPN 安装向导（如弹出 UAC 请点「是」，在向导里完成安装）…");
+                res.ExitCode = RunRadminInstaller(exePath, null, false, logPath);
+                Report(report, 92, "安装向导已关闭，正在重新检测 Radmin VPN…");
+                res.After = DetectRadminRaw();
+                if (res.After.Installed)
+                {
+                    Report(report, 100, "Radmin VPN 已安装：" + res.After.VersionText());
+                    DeleteDirRetry(tmp);
+                }
+                else if (res.ExitCode == 2 || res.ExitCode == 5)
+                {
+                    DeleteDirRetry(tmp); // user cancelled the wizard: drop the 52.8 MB temp copy
+                }
+                return res;
+            }
+            catch
+            {
+                throw;
+            }
         }
 
         static string ReadReg(RegistryKey hive, string sub, string name)
@@ -1584,7 +2172,7 @@ namespace SteamLAN
     class MainForm : Form
     {
         const int LOGIC_W = 800;
-        const int LOGIC_H = 540;
+        const int LOGIC_H = 600;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -1608,13 +2196,28 @@ namespace SteamLAN
         bool _confirmAll;
         int _hoverCard = -1;
 
+        // Radmin VPN strip state
+        List<ToolDef> _toolsList = new List<ToolDef>();
+        bool _toolsLoading;
+        bool _toolsLoaded;
+        string _toolsError = "";
+        string _toolsSource = "";
+        ToolDef _radminTool;
+        RadminInfo _radmin;
+        bool _radminChecking;
+        bool _radminBusy;
+        int _radminProgress = -1;
+        string _radminMsg = "";
+        Color _radminMsgColor = P.Sub;
+
         GameList _list;
         FlatButton _btnScan, _btnClose, _btnPick, _btnInstall, _btnUnAll, _btnCloseBottom;
+        FlatButton _btnRadminRefresh, _btnRadminInstall;
         FlatButton[] _btnCardUn = new FlatButton[6];
 
-        Font _fTitle, _fSub, _fCaption, _fBody, _fSmall, _fButton, _fLogo, _fClose, _fListName, _fCardName, _fTiny, _fCheck, _fGameTitle;
+        Font _fTitle, _fSub, _fCaption, _fBody, _fSmall, _fButton, _fLogo, _fClose, _fListName, _fCardName, _fTiny, _fCheck, _fGameTitle, _fMiniButton;
 
-        RectangleF _rLeftPanel, _rRightPanel;
+        RectangleF _rLeftPanel, _rRightPanel, _rRadminStrip;
         Rectangle _rCardArea;
 
         public MainForm()
@@ -1648,6 +2251,7 @@ namespace SteamLAN
             _fTiny = new Font("Microsoft YaHei UI", 8f);
             _fCheck = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
             _fGameTitle = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            _fMiniButton = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
 
             _list = new GameList();
             _list.SelChanged += delegate(object s, EventArgs e) { OnSelectionChanged(); };
@@ -1660,20 +2264,26 @@ namespace SteamLAN
             _btnInstall = MakeButton("安装所选", _fButton, true);
             _btnUnAll = MakeButton("全部卸载", _fButton, false);
             _btnCloseBottom = MakeButton("关闭", _fButton, false);
+            _btnRadminRefresh = MakeButton("刷新", _fMiniButton, false);
+            _btnRadminInstall = MakeButton("安装 Radmin VPN…", _fMiniButton, true);
             Controls.Add(_btnScan);
             Controls.Add(_btnClose);
             Controls.Add(_btnPick);
             Controls.Add(_btnInstall);
             Controls.Add(_btnUnAll);
             Controls.Add(_btnCloseBottom);
+            Controls.Add(_btnRadminRefresh);
+            Controls.Add(_btnRadminInstall);
             for (int i = 0; i < _btnCardUn.Length; i++) _btnCardUn[i] = MakeMiniUninstall(i);
 
             _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
-            _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy) Close(); };
-            _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy) Close(); };
+            _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy) Close(); };
+            _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy) Close(); };
             _btnPick.Click += delegate(object s, EventArgs e) { OnPickDir(); };
             _btnInstall.Click += delegate(object s, EventArgs e) { OnPrimary(); };
             _btnUnAll.Click += delegate(object s, EventArgs e) { OnUninstallAll(); };
+            _btnRadminRefresh.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_radminChecking) StartRadminCheck(); };
+            _btnRadminInstall.Click += delegate(object s, EventArgs e) { OnRadminInstallClick(); };
 
             _btnScan.Radius = 8f;
             _btnClose.Radius = 8f;
@@ -1681,7 +2291,10 @@ namespace SteamLAN
             _btnInstall.Radius = 11f;
             _btnUnAll.Radius = 11f;
             _btnCloseBottom.Radius = 11f;
+            _btnRadminRefresh.Radius = 8f;
+            _btnRadminInstall.Radius = 8f;
             _btnInstall.Accent = true;
+            _btnRadminInstall.Accent = true;
 
             RefreshLocal(true);
             StartPresetFetch(true);
@@ -1689,6 +2302,8 @@ namespace SteamLAN
             this.Shown += delegate(object s, EventArgs e)
             {
                 try { _list.Focus(); } catch { }
+                StartToolsFetch();
+                StartRadminCheck();
             };
         }
 
@@ -1720,9 +2335,299 @@ namespace SteamLAN
         // -------------------------------------------------------- scan/fetch
         void OnRescan()
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             RefreshLocal(false);
             StartPresetFetch(false);
+            StartToolsFetch();
+            if (!_radminChecking) StartRadminCheck();
+        }
+
+        // -------------------------------------------------------- Radmin VPN
+        void StartToolsFetch()
+        {
+            _toolsLoading = true;
+            _toolsError = "";
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                string src, err;
+                List<ToolDef> list = ToolClient.Load(out src, out err);
+                UiInvoke(delegate { ToolsFetchFinished(list, src, err); });
+            });
+        }
+
+        void ToolsFetchFinished(List<ToolDef> list, string src, string err)
+        {
+            if (IsDisposed) return;
+            _toolsLoading = false;
+            if (err != null)
+            {
+                _toolsLoaded = false;
+                _toolsError = err;
+                _toolsSource = "";
+                _toolsList = new List<ToolDef>();
+                _radminTool = null;
+            }
+            else
+            {
+                _toolsLoaded = true;
+                _toolsError = "";
+                _toolsSource = src;
+                _toolsList = list;
+                _radminTool = ToolClient.Find(list, "radmin-vpn");
+                if (_radminTool == null) _toolsError = "工具列表里没有 radmin-vpn";
+            }
+            UpdateUi();
+        }
+
+        void StartRadminCheck()
+        {
+            if (_radminBusy) return;
+            _radminChecking = true;
+            _radminMsg = "正在检测 Radmin VPN…";
+            _radminMsgColor = P.Sub;
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                RadminInfo info = null;
+                Exception err = null;
+                try { info = Core.DetectRadmin(); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { RadminCheckFinished(info, err); });
+            });
+        }
+
+        void RadminCheckFinished(RadminInfo info, Exception err)
+        {
+            if (IsDisposed) return;
+            _radminChecking = false;
+            _radminMsg = "";
+            if (err != null)
+            {
+                _radmin = new RadminInfo();
+                _radminMsg = "检测失败：" + err.Message;
+                _radminMsgColor = P.Err;
+            }
+            else
+            {
+                _radmin = info;
+            }
+            UpdateUi();
+        }
+
+        void RadminProgress(int p, string msg)
+        {
+            UiInvoke(delegate
+            {
+                if (IsDisposed) return;
+                _radminProgress = p;
+                _radminMsg = msg;
+                _radminMsgColor = P.Sub;
+                UpdateUi();
+            });
+        }
+
+        void OnRadminInstallClick()
+        {
+            if (_busy || _radminBusy || _radminChecking) return;
+            if (_radmin != null && _radmin.Installed) return;
+            if (!_toolsLoaded || _radminTool == null)
+            {
+                _radminMsg = "没有可用的 Radmin VPN 工具数据（" + (_toolsError ?? "presets/tools.json 未加载") + "）。点「刷新」重试。";
+                _radminMsgColor = P.Err;
+                UpdateUi();
+                return;
+            }
+            using (RadminInstallDialog dlg = new RadminInstallDialog(_radminTool))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (dlg.Choice == 2) StartRadminManual();
+                else if (dlg.Choice == 1) StartRadminSilent(dlg.ChosenDir);
+            }
+        }
+
+        void StartRadminSilent(string installDir)
+        {
+            ToolDef tool = _radminTool;
+            _radminBusy = true;
+            _radminProgress = 1;
+            _radminMsg = "准备下载 Radmin VPN…";
+            _radminMsgColor = P.Sub;
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                RadminOutcome res = null;
+                try { res = Core.InstallRadmin(tool, installDir, true, RadminProgress); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { FinishRadminInstall(res, err, installDir, false); });
+            });
+        }
+
+        void StartRadminManual()
+        {
+            ToolDef tool = _radminTool;
+            _radminBusy = true;
+            _radminProgress = 1;
+            _radminMsg = "准备下载 Radmin VPN…";
+            _radminMsgColor = P.Sub;
+            UpdateUi();
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                RadminOutcome res = null;
+                try { res = Core.ManualInstallRadmin(tool, RadminProgress); }
+                catch (Exception ex) { err = ex; }
+                UiInvoke(delegate { FinishRadminInstall(res, err, null, true); });
+            });
+        }
+
+        void FinishRadminInstall(RadminOutcome res, Exception err, string dir, bool manual)
+        {
+            if (IsDisposed) return;
+            _radminBusy = false;
+            _radminProgress = -1;
+            if (err != null)
+            {
+                if (manual)
+                {
+                    // download failed before the wizard could start: open the official page
+                    string page = _radminTool != null ? (_radminTool.DownloadPage ?? _radminTool.Homepage) : null;
+                    bool opened = false;
+                    if (!string.IsNullOrEmpty(page))
+                    {
+                        try { Process.Start(new ProcessStartInfo(page) { UseShellExecute = true }); opened = true; } catch { }
+                    }
+                    _radminMsg = (opened ? "下载失败（" : "下载失败：") + err.Message + (opened ? "）；已打开官方下载页，装好后点「刷新」。" : "");
+                    _radminMsgColor = P.Err;
+                }
+                else
+                {
+                    _radminMsg = "✗ 安装失败：" + err.Message;
+                    _radminMsgColor = P.Err;
+                }
+                UpdateUi();
+                return;
+            }
+            RadminInfo after = res != null && res.After != null ? res.After : Core.DetectRadminRaw();
+            _radmin = after ?? new RadminInfo();
+            if (after != null && after.Installed)
+            {
+                string where = string.IsNullOrEmpty(after.InstallDir) ? (dir ?? "") : after.InstallDir;
+                _radminMsg = "✓ Radmin VPN 已安装" + (string.IsNullOrEmpty(after.VersionText()) ? "" : " " + after.VersionText()) +
+                             (where.Length > 0 ? "（" + where + "）" : "");
+                _radminMsgColor = P.Good;
+            }
+            else if (manual)
+            {
+                int rc = res != null ? res.ExitCode : -1;
+                if (rc == 2 || rc == 5) { _radminMsg = "已取消手动安装。"; _radminMsgColor = P.Warn; }
+                else { _radminMsg = "手动安装未完成（退出码 " + rc + "）；装好后点「刷新」。"; _radminMsgColor = P.Warn; }
+            }
+            else
+            {
+                _radminMsg = "安装器已结束，但没有检测到 Radmin VPN；请查看日志：" + (res != null ? res.LogPath : "");
+                _radminMsgColor = P.Err;
+            }
+            UpdateUi();
+        }
+
+        void PaintRadminStrip(Graphics g)
+        {
+            using (GraphicsPath sp = P.RoundRect(_rRadminStrip, SF(12f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Panel)) g.FillPath(b, sp);
+                using (Pen pen = new Pen(P.PanelBorder, Math.Max(1f, _s))) g.DrawPath(pen, sp);
+            }
+            int x = (int)_rRadminStrip.X + S(16);
+            int y = (int)_rRadminStrip.Y;
+            bool installed = _radmin != null && _radmin.Installed;
+            string state = "";
+            Color stateCol = P.Sub;
+            if (_radminChecking) { state = "正在检测…"; stateCol = P.Sub; }
+            else if (_radmin != null)
+            {
+                if (installed)
+                {
+                    state = "已安装" + (string.IsNullOrEmpty(_radmin.VersionText()) ? "" : " · " + _radmin.VersionText());
+                    stateCol = P.Good;
+                }
+                else { state = "未安装"; stateCol = P.Warn; }
+            }
+            Size ts = TextRenderer.MeasureText(g, "Radmin VPN", _fCardName);
+            DrawOne(g, "Radmin VPN", _fCardName, new Rectangle(x, y + S(7), ts.Width + S(4), S(20)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            if (state.Length > 0)
+                DrawOne(g, state, _fSmall, new Rectangle(x + ts.Width + S(10), y + S(8), S(340), S(18)), stateCol,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+            string detail = "";
+            Color dc = P.Faint;
+            if (_radminBusy)
+            {
+                detail = _radminMsg;
+                dc = P.Sub;
+            }
+            else if (!string.IsNullOrEmpty(_radminMsg))
+            {
+                detail = _radminMsg;
+                dc = _radminMsgColor;
+            }
+            else if (_radminChecking)
+            {
+                detail = "";
+            }
+            else if (!_toolsLoaded)
+            {
+                if (_toolsLoading) { detail = "正在读取工具列表（presets/tools.json）…"; dc = P.Sub; }
+                else if (!string.IsNullOrEmpty(_toolsError)) { detail = "✗ 读取工具列表失败：" + _toolsError; dc = P.Err; }
+            }
+            else if (installed)
+            {
+                RadminInfo r = _radmin;
+                StringBuilder sb = new StringBuilder();
+                if (!string.IsNullOrEmpty(r.InstallDir)) sb.Append("位置：" + r.InstallDir);
+                if (r.Service) sb.Append(sb.Length > 0 ? " · " : "").Append("服务 " + Core.RadminServiceName + " 已注册");
+                if (r.Adapter) sb.Append(sb.Length > 0 ? " · " : "").Append("虚拟网卡已存在");
+                detail = sb.ToString();
+                dc = P.Faint;
+            }
+            else if (_radminTool != null)
+            {
+                string ver = _radminTool.Version;
+                if (!string.IsNullOrEmpty(_radminTool.Build) && !string.Equals(_radminTool.Build, _radminTool.Version, StringComparison.OrdinalIgnoreCase))
+                    ver += "（" + _radminTool.Build + "）";
+                detail = "异地好友组虚拟局域网 · 版本 " + ver +
+                         (_radminTool.Size > 0 ? " · " + Core.SizeText(_radminTool.Size) : "") +
+                         " · 官网下载（失败回退 GitHub 镜像）";
+                dc = P.Faint;
+            }
+            else if (!_toolsLoading)
+            {
+                detail = "没有可用的 Radmin VPN 工具数据";
+                dc = P.Warn;
+            }
+            if (detail.Length > 0)
+            {
+                int reserve = installed ? S(112) : S(232);
+                int maxW = (int)_rRadminStrip.Width - S(16) - S(16) - reserve;
+                DrawOne(g, detail, _fTiny, new Rectangle(x, y + S(28), maxW, S(16)), dc,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
+            if (_radminBusy && _radminProgress >= 0)
+            {
+                RectangleF bar = new RectangleF(_rRadminStrip.X + SF(16f), _rRadminStrip.Y + _rRadminStrip.Height - SF(9f), _rRadminStrip.Width - SF(32f), SF(3f));
+                using (GraphicsPath bp = P.RoundRect(bar, SF(1.5f)))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(44, 44, 54))) g.FillPath(b, bp);
+                int p = _radminProgress; if (p > 100) p = 100;
+                if (p > 0)
+                {
+                    float fw = bar.Width * p / 100f;
+                    if (fw < SF(3f)) fw = SF(3f);
+                    using (GraphicsPath fp = P.RoundRect(new RectangleF(bar.X, bar.Y, fw, bar.Height), SF(1.5f)))
+                    using (SolidBrush b = new SolidBrush(P.Accent)) g.FillPath(b, fp);
+                }
+            }
         }
 
         void RefreshLocal(bool initial)
@@ -1906,30 +2811,38 @@ namespace SteamLAN
         {
             GameItem it = Selected;
             bool busy = _busy;
+            bool rbusy = _radminBusy;
+            bool locked = busy || rbusy;
             bool supported = it != null && it.Preset != null && it.Preset.IsSupported;
             int n = supported ? it.Preset.Components.Count : 0;
             int cn = CheckedCount();
 
-            _btnScan.Enabled = !busy;
-            _btnClose.Enabled = !busy;
-            _btnPick.Enabled = !busy;
-            _btnCloseBottom.Enabled = !busy;
-            _list.Enabled = !busy;
-            _btnInstall.Enabled = !busy && cn > 0;
+            _btnScan.Enabled = !locked;
+            _btnClose.Enabled = !locked;
+            _btnPick.Enabled = !locked;
+            _btnCloseBottom.Enabled = !locked;
+            _list.Enabled = !locked;
+            _btnInstall.Enabled = !locked && cn > 0;
             _btnInstall.Accent = true;
             _btnInstall.Danger = false;
             _btnInstall.Caption = busy ? _busyText : (cn > 0 ? ("安装所选（" + cn + "）") : "安装所选");
 
             bool anyInst = SelectedAnyInstalled();
             _btnUnAll.Visible = anyInst;
-            _btnUnAll.Enabled = anyInst && !busy;
+            _btnUnAll.Enabled = anyInst && !locked;
             _btnUnAll.Accent = _confirmAll;
             _btnUnAll.Danger = _confirmAll;
             _btnUnAll.Caption = _confirmAll ? "确认全部卸载" : "全部卸载";
 
+            bool rInstalled = _radmin != null && _radmin.Installed;
+            _btnRadminRefresh.Enabled = !locked && !_radminChecking;
+            _btnRadminInstall.Visible = !rInstalled;
+            _btnRadminInstall.Enabled = !locked && !_radminChecking && _toolsLoaded && _radminTool != null && !rInstalled;
+            _btnRadminInstall.Accent = true;
+
             for (int i = 0; i < _btnCardUn.Length; i++)
             {
-                bool show = supported && i < n && !busy && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
+                bool show = supported && i < n && !locked && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
                 _btnCardUn[i].Visible = show;
                 if (show)
                 {
@@ -1944,7 +2857,7 @@ namespace SteamLAN
         // -------------------------------------------------------- operations
         void OnPickDir()
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
                 dlg.Description = "选择游戏目录（含游戏 exe 的文件夹）";
@@ -1992,7 +2905,7 @@ namespace SteamLAN
 
         void OnCardToggle(int i)
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (i < 0 || i >= it.Preset.Components.Count || i >= _checked.Length) return;
@@ -2003,7 +2916,7 @@ namespace SteamLAN
 
         void StartInstallSelected()
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             List<ComponentDef> comps = new List<ComponentDef>();
@@ -2045,7 +2958,7 @@ namespace SteamLAN
 
         void OnUninstallComponent(int idx)
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             if (idx < 0 || idx >= it.Preset.Components.Count) return;
@@ -2069,7 +2982,7 @@ namespace SteamLAN
 
         void OnUninstallAll()
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
             List<string> ids = new List<string>();
@@ -2110,7 +3023,7 @@ namespace SteamLAN
 
         void OnPrimary()
         {
-            if (_busy) return;
+            if (_busy || _radminBusy) return;
             if (_confirmAll) { _confirmAll = false; UpdateUi(); }
             StartInstallSelected();
         }
@@ -2136,13 +3049,13 @@ namespace SteamLAN
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
-            if (_confirmAll && !_busy)
+            if (_confirmAll && !_busy && !_radminBusy)
             {
                 bool onUnAll = _btnUnAll.Bounds.Contains(e.Location);
                 if (!onUnAll) { _confirmAll = false; UpdateUi(); }
             }
             GameItem it = Selected;
-            if (!_busy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
+            if (!_busy && !_radminBusy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
             {
                 int n = it.Preset.Components.Count;
                 for (int i = 0; i < n; i++)
@@ -2150,7 +3063,7 @@ namespace SteamLAN
                     if (GetCardRect(i, n).Contains(e.Location)) { OnCardToggle(i); return; }
                 }
             }
-            if (!_busy)
+            if (!_busy && !_radminBusy)
             {
                 ReleaseCapture();
                 SendMessage(Handle, 0xA1, 0x2, 0);
@@ -2162,7 +3075,7 @@ namespace SteamLAN
             base.OnMouseMove(e);
             int h = -1;
             GameItem it = Selected;
-            if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy)
+            if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy && !_radminBusy)
             {
                 int n = it.Preset.Components.Count;
                 for (int i = 0; i < n; i++)
@@ -2176,13 +3089,13 @@ namespace SteamLAN
             if (e.KeyCode == Keys.Escape)
             {
                 if (_confirmAll) { _confirmAll = false; SetDefaultStatus(); UpdateUi(); e.Handled = true; return; }
-                if (!_busy) Close();
+                if (!_busy && !_radminBusy) Close();
                 e.Handled = true;
                 return;
             }
             if (e.KeyCode == Keys.Enter)
             {
-                if (!_busy && _btnInstall.Enabled) OnPrimary();
+                if (!_busy && !_radminBusy && _btnInstall.Enabled) OnPrimary();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
@@ -2245,9 +3158,13 @@ namespace SteamLAN
             _btnPick.Bounds = new Rectangle(S(40), S(420), S(108), S(28));
             _rCardArea = new Rectangle(S(356), S(188), S(404), S(180));
 
-            _btnInstall.Bounds = new Rectangle(S(24), S(484), S(176), S(40));
-            _btnUnAll.Bounds = new Rectangle(S(210), S(484), S(116), S(40));
-            _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(484), S(92), S(40));
+            _rRadminStrip = new RectangleF(S(24), S(470), S(752), S(54));
+            _btnRadminRefresh.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64), S(483), S(64), S(28));
+            _btnRadminInstall.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64 - 8 - 156), S(483), S(156), S(28));
+
+            _btnInstall.Bounds = new Rectangle(S(24), S(538), S(176), S(40));
+            _btnUnAll.Bounds = new Rectangle(S(210), S(538), S(116), S(40));
+            _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(538), S(92), S(40));
             ResumeLayout(false);
             UpdateUi();
             Invalidate();
@@ -2334,6 +3251,7 @@ namespace SteamLAN
                 using (SolidBrush b = new SolidBrush(P.Panel)) g.FillPath(b, rp);
                 using (Pen pen = new Pen(P.PanelBorder, Math.Max(1f, _s))) g.DrawPath(pen, rp);
             }
+            PaintRadminStrip(g);
 
             DrawOne(g, "游戏（" + _items.Count + "）", _fCaption, new Rectangle(S(40), S(108), S(200), S(18)), P.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             DrawOne(g, "非 Steam 目录 / 扫不到时", _fTiny, new Rectangle(S(156), S(424), S(160), S(20)), P.Faint, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -2451,6 +3369,263 @@ namespace SteamLAN
             int n = 0;
             foreach (Preset p in _presets) if (p.IsSupported) n++;
             return n;
+        }
+    }
+
+    // --------------------------------------------------- Radmin install dialog
+    // Modal dark dialog shown before installing Radmin VPN: tool info (version,
+    // build, size, download source, sha256), install directory (default
+    // C:\Program Files\Radmin VPN, "浏览…" = FolderBrowserDialog), then
+    // "开始静默安装" (/VERYSILENT /DIR=…) or "手动安装…" (interactive wizard).
+    class RadminInstallDialog : Form
+    {
+        const int LOGIC_W = 560;
+        const int LOGIC_H = 360;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        ToolDef _tool;
+        float _s = 1f;
+        TextBox _txtDir;
+        FlatButton _btnBrowse, _btnInstall, _btnManual, _btnCancel;
+        Font _fTitle, _fBody, _fSmall, _fTiny, _fButton;
+        string _err = "";
+
+        public string ChosenDir = "";
+        public int Choice; // 1 = silent install to ChosenDir, 2 = manual interactive install
+
+        public RadminInstallDialog(ToolDef tool)
+        {
+            _tool = tool;
+            Text = "安装 Radmin VPN";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f);
+            _fTiny = new Font("Microsoft YaHei UI", 8f);
+            _fButton = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+
+            _txtDir = new TextBox();
+            _txtDir.BorderStyle = BorderStyle.None;
+            _txtDir.BackColor = P.Field;
+            _txtDir.ForeColor = P.Text;
+            _txtDir.Font = new Font("Microsoft YaHei UI", 9.5f);
+            _txtDir.AutoSize = false;
+            _txtDir.Text = Core.DefaultRadminDir();
+            Controls.Add(_txtDir);
+
+            _btnBrowse = Make("浏览…", false);
+            _btnInstall = Make("开始静默安装", true);
+            _btnManual = Make("手动安装…", false);
+            _btnCancel = Make("取消", false);
+            Controls.Add(_btnBrowse);
+            Controls.Add(_btnInstall);
+            Controls.Add(_btnManual);
+            Controls.Add(_btnCancel);
+
+            _btnBrowse.Click += delegate(object s, EventArgs e) { OnBrowse(); };
+            _btnInstall.Click += delegate(object s, EventArgs e) { AcceptInstall(); };
+            _btnManual.Click += delegate(object s, EventArgs e) { Choice = 2; DialogResult = DialogResult.OK; Close(); };
+            _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
+            _txtDir.TextChanged += delegate(object s, EventArgs e) { if (_err.Length > 0) { _err = ""; Invalidate(); } };
+        }
+
+        FlatButton Make(string caption, bool accent)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = caption;
+            b.Font = _fButton;
+            b.Accent = accent;
+            b.Radius = 9f;
+            return b;
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+            _txtDir.Bounds = new Rectangle(S(34), S(142), S(406), S(24));
+            _btnBrowse.Bounds = new Rectangle(S(456), S(137), S(80), S(32));
+            _btnInstall.Bounds = new Rectangle(S(24), S(300), S(152), S(38));
+            _btnManual.Bounds = new Rectangle(S(184), S(300), S(124), S(38));
+            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(300), S(90), S(38));
+            ResumeLayout(false);
+            Invalidate();
+        }
+
+        void OnBrowse()
+        {
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "选择 Radmin VPN 安装目录";
+                dlg.ShowNewFolderButton = true;
+                try
+                {
+                    string cur = (_txtDir.Text ?? "").Trim().Trim('"');
+                    if (cur.Length > 0)
+                    {
+                        if (Directory.Exists(cur)) dlg.SelectedPath = cur;
+                        else
+                        {
+                            string parent = Path.GetDirectoryName(cur.TrimEnd('\\'));
+                            if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent)) dlg.SelectedPath = parent;
+                        }
+                    }
+                }
+                catch { }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                string picked = dlg.SelectedPath;
+                if (!string.IsNullOrEmpty(picked)) _txtDir.Text = picked;
+            }
+        }
+
+        void AcceptInstall()
+        {
+            string raw = (_txtDir.Text ?? "").Trim().Trim('"');
+            if (raw.Length == 0) { _err = "请填写安装位置，或点「浏览…」选择文件夹。"; Invalidate(); return; }
+            if (!Path.IsPathRooted(raw)) { _err = "请填写完整的绝对路径，例如 C:\\Program Files\\Radmin VPN。"; Invalidate(); return; }
+            string full;
+            try { full = Path.GetFullPath(raw); } catch { _err = "安装位置不是有效的路径。"; Invalidate(); return; }
+            string root = null;
+            try { root = Path.GetPathRoot(full); } catch { }
+            if (!string.IsNullOrEmpty(root) && string.Equals(full.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            { _err = "不能安装到磁盘根目录，请选择一个子目录。"; Invalidate(); return; }
+            try
+            {
+                foreach (char ch in Path.GetInvalidPathChars())
+                    if (full.IndexOf(ch) >= 0) { _err = "安装位置包含无效字符。"; Invalidate(); return; }
+                string rest = (root != null && full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) ? full.Substring(root.Length) : full;
+                foreach (string part in rest.Split(new char[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    { _err = "安装位置包含无效的文件夹名。"; Invalidate(); return; }
+                }
+            }
+            catch { }
+            ChosenDir = full.TrimEnd('\\');
+            Choice = 1;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1, 0x2, 0);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); e.Handled = true; return; }
+            if (e.KeyCode == Keys.Enter) { AcceptInstall(); e.Handled = true; e.SuppressKeyPress = true; return; }
+            base.OnKeyDown(e);
+        }
+
+        void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        void DrawWrapped(Graphics g, string text, Font font, Rectangle rect, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] paras = text.Replace("\r", "").Split('\n');
+            int y = rect.Y;
+            int lineH = TextRenderer.MeasureText(g, "Ag国", font).Height;
+            foreach (string para in paras)
+            {
+                if (y + lineH > rect.Bottom + 2) break;
+                Rectangle r = new Rectangle(rect.X, y, rect.Width, rect.Bottom - y);
+                TextRenderer.DrawText(g, para, font, r, color, TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Size sz = TextRenderer.MeasureText(g, para, font, new Size(rect.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                int h = sz.Height;
+                if (h < lineH) h = lineH;
+                y += h;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+
+            DrawOne(g, "安装 Radmin VPN（Radmin LAN）", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            string ver = _tool != null ? _tool.Version : "";
+            if (_tool != null && !string.IsNullOrEmpty(_tool.Build) && !string.Equals(_tool.Build, _tool.Version, StringComparison.OrdinalIgnoreCase))
+                ver += "（build " + _tool.Build + "）";
+            string l1 = "版本 " + ver + (_tool != null && _tool.Size > 0 ? " · 大小 " + Core.SizeText(_tool.Size) : "") + " · Inno Setup（/VERYSILENT /DIR）";
+            DrawOne(g, l1, _fBody, new Rectangle(S(24), S(50), S(512), S(20)), P.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+            string host = "";
+            try { if (_tool != null && !string.IsNullOrEmpty(_tool.Url)) host = new Uri(_tool.Url).Host; } catch { }
+            string l2 = "下载来源：官网" + (host.Length > 0 ? " " + host : "") + "（失败回退 GitHub 镜像；校验 sha256）";
+            DrawOne(g, l2, _fSmall, new Rectangle(S(24), S(72), S(512), S(18)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+
+            string sha = _tool != null ? (_tool.Sha256 ?? "") : "";
+            if (sha.Length > 24) sha = sha.Substring(0, 24) + "…";
+            DrawOne(g, "sha256 " + sha, _fTiny, new Rectangle(S(24), S(91), S(512), S(16)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            DrawOne(g, "安装位置（静默安装到这个目录，可改）：", _fBody, new Rectangle(S(24), S(114), S(430), S(20)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(136f), SF(424f), SF(32f)), SF(8f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+            }
+
+            string hint = "安装到 Program Files 需要管理员权限：点「开始静默安装」后会弹出 UAC 确认（Radmin VPN Setup，发布者 Famatech），点「是」继续。\n想自己点安装向导？点「手动安装…」：下载后打开官方安装包（下载失败时改为打开官方下载页）；装完回到管理器点「刷新」即可。";
+            DrawWrapped(g, hint, _fSmall, new Rectangle(S(24), S(180), S(512), S(86)), P.Sub);
+
+            if (_err.Length > 0)
+                DrawOne(g, "✗ " + _err, _fSmall, new Rectangle(S(24), S(268), S(512), S(20)), P.Err,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 }
