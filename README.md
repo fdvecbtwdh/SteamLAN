@@ -11,7 +11,7 @@
 
 ## 下载 · SteamLAN 管理器（Windows，v1.4）
 
-管理器是个**薄客户端**（约 151 KB 的 C# WinForms 单文件 EXE，不内嵌任何 payload）：
+管理器是个**薄客户端**（约 154 KB 的 C# WinForms 单文件 EXE，不内嵌任何 payload）：
 
 - **支持哪些游戏 / 每个游戏有哪些组件**：来自本仓库 [`presets/`](presets/)（`presets/index.json` → `presets/<id>.json`）。
 - **组件本体**（联机补丁、汉化、mod 等 zip）：**带 Nexus 配置的 mod（DefiladeSE、Cheat & Sandbox Menu）优先从 Nexus Mods 下载**（需要在「设置」里填 Nexus API Key，且 Nexus API 取下载链接仅 Premium 账号可用）；没有 Key / 超时 / 失败 / 校验不过自动回退 GitHub **Release 附件**（`components-v1` tag）。

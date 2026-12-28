@@ -502,51 +502,91 @@ namespace SteamLAN
             return DefaultTimeoutMs;
         }
 
-        static string HttpGet(string url, string apiKey, int timeoutMs)
+        static HttpWebRequest MakeApiRequest(string url, string apiKey, int timeoutMs)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = PresetClient.UserAgent();
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
-            req.AllowAutoRedirect = true;
+            req.AllowAutoRedirect = false;
             req.Accept = "application/json";
-            req.Headers["apikey"] = apiKey;
+            if (!string.IsNullOrEmpty(apiKey)) req.Headers["apikey"] = apiKey;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             PresetClient.ApplyProxy(req);
-            try
+            return req;
+        }
+
+        static bool SameOrigin(Uri a, Uri b)
+        {
+            return a != null && b != null &&
+                string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) &&
+                a.Port == b.Port;
+        }
+
+        // API calls carry the apikey header. Redirects are followed manually (max 3)
+        // and the header is dropped when the target is a different origin, so the key
+        // never leaks to e.g. a download CDN.
+        static string HttpGet(string url, string apiKey, int timeoutMs)
+        {
+            string curUrl = url;
+            string curKey = apiKey;
+            for (int hop = 0; hop <= 3; hop++)
             {
-                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                using (Stream s = resp.GetResponseStream())
-                using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
-                    return sr.ReadToEnd();
-            }
-            catch (WebException ex)
-            {
-                HttpWebResponse hr = ex.Response as HttpWebResponse;
-                if (hr != null)
+                HttpWebRequest req = MakeApiRequest(curUrl, curKey, timeoutMs);
+                try
                 {
-                    int code = (int)hr.StatusCode;
-                    string body = "";
-                    try { using (Stream s = hr.GetResponseStream()) using (StreamReader sr = new StreamReader(s, Encoding.UTF8)) body = sr.ReadToEnd(); } catch { }
-                    string msg = body ?? "";
-                    try
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     {
-                        JavaScriptSerializer ser = new JavaScriptSerializer();
-                        Dictionary<string, object> d = ser.DeserializeObject(body) as Dictionary<string, object>;
-                        if (d != null && d.ContainsKey("message") && d["message"] != null) msg = d["message"].ToString();
+                        int sc = (int)resp.StatusCode;
+                        if (sc == 301 || sc == 302 || sc == 303 || sc == 307 || sc == 308)
+                        {
+                            if (hop == 3) throw new Exception("Nexus API 重定向次数过多");
+                            string loc = resp.Headers["Location"];
+                            if (string.IsNullOrEmpty(loc)) throw new Exception("Nexus API HTTP " + sc + "（重定向缺少 Location）");
+                            Uri from, to;
+                            if (!Uri.TryCreate(curUrl, UriKind.Absolute, out from) || !Uri.TryCreate(from, loc, out to))
+                                throw new Exception("Nexus API HTTP " + sc + "（重定向地址无效）");
+                            if (!SameOrigin(from, to)) curKey = null;
+                            curUrl = to.AbsoluteUri;
+                            continue;
+                        }
+                        using (Stream s = resp.GetResponseStream())
+                        using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                            return sr.ReadToEnd();
                     }
-                    catch { }
-                    msg = Regex.Replace(msg, @"\s+", " ").Trim();
-                    if (msg.Length > 140) msg = msg.Substring(0, 140) + "…";
-                    if (code == 401) throw new Exception("Nexus API 401：API Key 无效或未生效" + (msg.Length > 0 ? "（" + msg + "）" : ""));
-                    if (code == 403) throw new Exception("Nexus API 403：没有下载权限" + (msg.Length > 0 ? "（" + msg + "）" : "") + "；免费账号不能用 API 取下载链接，需要 Nexus Premium");
-                    if (code == 404) throw new Exception("Nexus API 404：找不到 mod / 文件" + (msg.Length > 0 ? "（" + msg + "）" : ""));
-                    if (code == 429) throw new Exception("Nexus API 429：请求过于频繁" + (msg.Length > 0 ? "（" + msg + "）" : ""));
-                    throw new Exception("Nexus API HTTP " + code + (msg.Length > 0 ? "（" + msg + "）" : ""));
                 }
-                if (ex.Status == WebExceptionStatus.Timeout) throw new Exception("Nexus 请求超时（" + timeoutMs + " ms）");
-                throw new Exception("Nexus 连接失败：" + ex.Message);
+                catch (WebException ex)
+                {
+                    using (HttpWebResponse hr = ex.Response as HttpWebResponse)
+                    {
+                        if (hr != null)
+                        {
+                            int code = (int)hr.StatusCode;
+                            string body = "";
+                            try { using (Stream s = hr.GetResponseStream()) using (StreamReader sr = new StreamReader(s, Encoding.UTF8)) body = sr.ReadToEnd(); } catch { }
+                            string msg = body ?? "";
+                            try
+                            {
+                                JavaScriptSerializer ser = new JavaScriptSerializer();
+                                Dictionary<string, object> d = ser.DeserializeObject(body) as Dictionary<string, object>;
+                                if (d != null && d.ContainsKey("message") && d["message"] != null) msg = d["message"].ToString();
+                            }
+                            catch { }
+                            msg = Regex.Replace(msg, @"\s+", " ").Trim();
+                            if (msg.Length > 140) msg = msg.Substring(0, 140) + "…";
+                            if (code == 401) throw new Exception("Nexus API 401：API Key 无效或未生效" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                            if (code == 403) throw new Exception("Nexus API 403：没有下载权限" + (msg.Length > 0 ? "（" + msg + "）" : "") + "；免费账号不能用 API 取下载链接，需要 Nexus Premium");
+                            if (code == 404) throw new Exception("Nexus API 404：找不到 mod / 文件" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                            if (code == 429) throw new Exception("Nexus API 429：请求过于频繁" + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                            throw new Exception("Nexus API HTTP " + code + (msg.Length > 0 ? "（" + msg + "）" : ""));
+                        }
+                    }
+                    if (ex.Status == WebExceptionStatus.Timeout) throw new Exception("Nexus 请求超时（" + timeoutMs + " ms）");
+                    throw new Exception("Nexus 连接失败：" + ex.Message);
+                }
             }
+            throw new Exception("Nexus API 重定向次数过多");
         }
 
         // Pick the requested file_id, or the latest MAIN file from files.json, then
@@ -561,6 +601,7 @@ namespace SteamLAN
             int modId = c.Nexus.ModId;
             int fileId = c.Nexus.FileId;
             JavaScriptSerializer ser = new JavaScriptSerializer();
+            ser.MaxJsonLength = 16 * 1024 * 1024;
             string fileVersion = "", fileName = "", displayName = "";
             if (fileId <= 0)
             {
@@ -569,7 +610,6 @@ namespace SteamLAN
                 if (d == null) throw new Exception("Nexus files.json 返回格式错误");
                 Dictionary<string, object> best = null;
                 long bestTs = -1, bestId = -1;
-                bool bestMain = false;
                 foreach (object o in JsonHelp.ListAt(d, "files"))
                 {
                     Dictionary<string, object> f = o as Dictionary<string, object>;
@@ -577,16 +617,18 @@ namespace SteamLAN
                     long fid = JsonHelp.Long(f, "file_id");
                     if (fid <= 0) continue;
                     string cat = (JsonHelp.Str(f, "category_name") ?? "").Trim().ToUpperInvariant();
-                    bool isMain = cat == "MAIN" || JsonHelp.Long(f, "category_id") == 1;
+                    // Only MAIN files are eligible; OLD_VERSION / ARCHIVED are never picked
+                    // (even if they also carry category_id 1), and without a MAIN file the
+                    // whole Nexus attempt fails and falls back to GitHub.
                     bool archived = cat == "OLD_VERSION" || cat == "ARCHIVED";
-                    if (!isMain && archived) continue;
+                    bool isMain = cat == "MAIN" || JsonHelp.Long(f, "category_id") == 1;
+                    if (archived || !isMain) continue;
                     long ts = JsonHelp.Long(f, "uploaded_timestamp");
                     bool better;
                     if (best == null) better = true;
-                    else if (isMain != bestMain) better = isMain;
                     else if (ts != bestTs) better = ts > bestTs;
                     else better = fid > bestId;
-                    if (better) { best = f; bestTs = ts; bestId = fid; bestMain = isMain; }
+                    if (better) { best = f; bestTs = ts; bestId = fid; }
                 }
                 if (best == null) throw new Exception("Nexus mod " + modId + " 没有可用文件");
                 fileId = (int)bestId;
@@ -769,6 +811,8 @@ namespace SteamLAN
                     u.Page = JsonHelp.Str(d, "page") ?? "";
                     if (u.Version.Length == 0) throw new Exception("manager/latest.json 缺少 version");
                     if (u.Url.Length == 0) throw new Exception("manager/latest.json 缺少 url");
+                    if (u.Size <= 0) throw new Exception("manager/latest.json 缺少有效的 size");
+                    if (!IsSha256Hex(u.Sha256)) throw new Exception("manager/latest.json 缺少有效的 sha256（64 位十六进制）");
                     sourceUsed = b;
                     return u;
                 }
@@ -781,11 +825,24 @@ namespace SteamLAN
             return null;
         }
 
+        static bool IsSha256Hex(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length != 64) return false;
+            foreach (char ch in s)
+            {
+                bool ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
         public static void DownloadVerified(UpdateInfo u, string destPath, Action<long, long> progress, out string usedUrl, out bool usedMirror)
         {
             usedUrl = null;
             usedMirror = false;
             if (u == null) throw new Exception("缺少更新信息");
+            if (u.Size <= 0 || !IsSha256Hex(u.Sha256))
+                throw new Exception("更新信息缺少有效的 size / sha256，拒绝下载");
             List<string> urls = new List<string>();
             if (!string.IsNullOrEmpty(u.Url)) urls.Add(u.Url);
             if (!string.IsNullOrEmpty(u.MirrorUrl) && !string.Equals(u.MirrorUrl, u.Url, StringComparison.OrdinalIgnoreCase)) urls.Add(u.MirrorUrl);
@@ -797,17 +854,11 @@ namespace SteamLAN
                 try
                 {
                     PresetClient.DownloadToFile(url, destPath, u.Size, progress);
-                    if (u.Size > 0)
-                    {
-                        long actual = new FileInfo(destPath).Length;
-                        if (actual != u.Size) throw new Exception("大小不符（期望 " + u.Size + "，实际 " + actual + "）");
-                    }
-                    if (!string.IsNullOrEmpty(u.Sha256))
-                    {
-                        string sha = Core.Sha256Hex(destPath);
-                        if (!string.Equals(sha, u.Sha256, StringComparison.OrdinalIgnoreCase))
-                            throw new Exception("sha256 不一致（期望 " + u.Sha256 + "，实际 " + sha + "）");
-                    }
+                    long actual = new FileInfo(destPath).Length;
+                    if (actual != u.Size) throw new Exception("大小不符（期望 " + u.Size + "，实际 " + actual + "）");
+                    string sha = Core.Sha256Hex(destPath);
+                    if (!string.Equals(sha, u.Sha256, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("sha256 不一致（期望 " + u.Sha256 + "，实际 " + sha + "）");
                     usedUrl = url;
                     usedMirror = i > 0;
                     return;
@@ -1398,17 +1449,39 @@ namespace SteamLAN
 
         // v1.4 auto-update: the old exe is renamed to "<exe>.old" while the new
         // one takes its place; the new process deletes the leftover on startup.
+        // A named mutex serialises cleanup vs. another instance's self-update so a
+        // freshly started instance can never delete the ".old" it needs to roll back.
+        public static Mutex SelfUpdateMutex()
+        {
+            try { return new Mutex(false, "SteamLAN_Manager_SelfUpdate"); }
+            catch { return null; }
+        }
+
         public static void CleanupOldExe()
         {
+            Mutex mx = SelfUpdateMutex();
+            bool owned = false;
             try
             {
+                if (mx != null)
+                {
+                    try { owned = mx.WaitOne(3000); }
+                    catch (AbandonedMutexException) { owned = true; }
+                    if (!owned) return; // another instance is updating right now; leave its files alone
+                }
                 string p = ExePath();
                 string old = p + ".old";
+                if (!File.Exists(p))
+                {
+                    // interrupted swap: the leftover .old is the only working exe
+                    if (File.Exists(old)) { try { File.Move(old, p); } catch { } }
+                    return;
+                }
                 if (File.Exists(old)) File.Delete(old);
                 string fresh = p + ".new";
                 if (File.Exists(fresh)) File.Delete(fresh);
                 string dir = Path.GetDirectoryName(p);
-                if (!string.IsNullOrEmpty(dir) && File.Exists(p))
+                if (!string.IsNullOrEmpty(dir))
                 {
                     foreach (string f in Directory.GetFiles(dir, Path.GetFileName(p) + ".old-*"))
                     {
@@ -1417,6 +1490,36 @@ namespace SteamLAN
                 }
             }
             catch { }
+            finally
+            {
+                if (owned) { try { mx.ReleaseMutex(); } catch { } }
+                if (mx != null) { try { mx.Dispose(); } catch { } }
+            }
+        }
+
+        // Extract a zip while refusing entries that would land outside destDir
+        // (zip-slip: "..", absolute paths, drive letters).
+        public static void ExtractZipSafe(string zipPath, string destDir)
+        {
+            string root = Path.GetFullPath(destDir);
+            Directory.CreateDirectory(root);
+            using (ZipArchive za = ZipFile.OpenRead(zipPath))
+            {
+                foreach (ZipArchiveEntry e in za.Entries)
+                {
+                    string name = e.FullName ?? "";
+                    if (name.Length == 0) continue;
+                    string full = SafePath(root, name);
+                    if (name.EndsWith("/") || name.EndsWith("\\") || e.Name.Length == 0)
+                    {
+                        Directory.CreateDirectory(full);
+                        continue;
+                    }
+                    string dd = Path.GetDirectoryName(full);
+                    if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
+                    e.ExtractToFile(full, true);
+                }
+            }
         }
 
         public static string DefaultNick()
@@ -2175,6 +2278,18 @@ namespace SteamLAN
             return (rel ?? "").Replace('/', '\\').TrimStart('\\');
         }
 
+        // Resolve a manifest / preset relative path under baseDir and refuse anything
+        // that would escape it (absolute path, drive letter, ".." segments).
+        public static string SafePath(string baseDir, string rel)
+        {
+            string root = Path.GetFullPath(baseDir);
+            string full = Path.GetFullPath(Path.Combine(root, NormalizeRel(rel)));
+            string rootSlash = root.TrimEnd('\\') + "\\";
+            if (!full.StartsWith(rootSlash, StringComparison.OrdinalIgnoreCase))
+                throw new Exception("组件路径越界（拒绝访问）：" + rel);
+            return full;
+        }
+
         public static string ComponentFile(string id)
         {
             return "SteamLAN_" + id + ".json";
@@ -2265,11 +2380,21 @@ namespace SteamLAN
         public static List<string> ApplyInstall(string gameDir, string extractDir, ComponentManifest m, string nick, string sid)
         {
             List<string> done = new List<string>();
+            // Validate every path / payload file before touching the game dir, so a bad
+            // manifest (e.g. ".." in a remap target) cannot leave a half-installed mess
+            // behind when the caller falls back to the other source.
+            foreach (BackupRule b in m.Backup) { SafePath(gameDir, b.File); SafePath(gameDir, b.To); SafePath(extractDir, b.File); }
+            foreach (FileMap f in m.Files)
+            {
+                SafePath(gameDir, f.To);
+                if (!File.Exists(SafePath(extractDir, f.From))) throw new Exception("组件包缺少文件：" + f.From);
+            }
+            foreach (GenFile g in m.Generate) SafePath(gameDir, g.To);
             foreach (BackupRule b in m.Backup)
             {
-                string target = Path.Combine(gameDir, NormalizeRel(b.File));
-                string bak = Path.Combine(gameDir, NormalizeRel(b.To));
-                string payloadFile = Path.Combine(extractDir, NormalizeRel(b.File));
+                string target = SafePath(gameDir, b.File);
+                string bak = SafePath(gameDir, b.To);
+                string payloadFile = SafePath(extractDir, b.File);
                 if (!File.Exists(bak) && File.Exists(target) && File.Exists(payloadFile))
                 {
                     if (!string.Equals(Sha256Hex(target), Sha256Hex(payloadFile), StringComparison.OrdinalIgnoreCase))
@@ -2282,8 +2407,8 @@ namespace SteamLAN
             m.InstalledFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (FileMap f in m.Files)
             {
-                string src = Path.Combine(extractDir, NormalizeRel(f.From));
-                string dst = Path.Combine(gameDir, NormalizeRel(f.To));
+                string src = SafePath(extractDir, f.From);
+                string dst = SafePath(gameDir, f.To);
                 if (!File.Exists(src)) throw new Exception("组件包缺少文件：" + f.From);
                 string dd = Path.GetDirectoryName(dst);
                 if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
@@ -2293,7 +2418,7 @@ namespace SteamLAN
             foreach (GenFile g in m.Generate)
             {
                 string txt = (g.Template ?? "").Replace("${NICK}", nick).Replace("${STEAMID}", sid).Replace("${ACCOUNT_NAME}", nick);
-                string dst = Path.Combine(gameDir, NormalizeRel(g.To));
+                string dst = SafePath(gameDir, g.To);
                 string dd = Path.GetDirectoryName(dst);
                 if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
                 File.WriteAllText(dst, txt, new UTF8Encoding(false));
@@ -2308,8 +2433,8 @@ namespace SteamLAN
             List<string> done = new List<string>();
             foreach (RestoreRule r in m.Restore)
             {
-                string target = Path.Combine(gameDir, NormalizeRel(r.To));
-                string bak = Path.Combine(gameDir, NormalizeRel(r.From));
+                string target = SafePath(gameDir, r.To);
+                string bak = SafePath(gameDir, r.From);
                 if (File.Exists(bak))
                 {
                     File.Copy(bak, target, true);
@@ -2334,7 +2459,7 @@ namespace SteamLAN
             }
             foreach (string rel in m.Remove)
             {
-                string p = Path.Combine(gameDir, NormalizeRel(rel));
+                string p = SafePath(gameDir, rel);
                 if (File.Exists(p)) { File.Delete(p); done.Add("已删除 " + rel); DeleteEmptyParents(gameDir, p); }
                 else if (Directory.Exists(p)) { Directory.Delete(p, true); done.Add("已删除 " + rel + "\\"); DeleteEmptyParents(gameDir, p); }
             }
@@ -2461,7 +2586,7 @@ namespace SteamLAN
             {
                 try
                 {
-                    string p = Path.Combine(root, NormalizeRel(e));
+                    string p = SafePath(root, e);
                     if (!File.Exists(p) && !Directory.Exists(p)) return false;
                 }
                 catch { return false; }
@@ -2484,8 +2609,9 @@ namespace SteamLAN
             {
                 foreach (string e in nx.Expect)
                 {
-                    string p = Path.Combine(xdir, NormalizeRel(e));
-                    if (!File.Exists(p) && !Directory.Exists(p)) { miss = e; break; }
+                    bool present = false;
+                    try { present = File.Exists(SafePath(xdir, e)) || Directory.Exists(SafePath(xdir, e)); } catch { }
+                    if (!present) { miss = e; break; }
                 }
             }
             throw new Exception("Nexus 包缺少预期文件（校验不过）" + (miss.Length > 0 ? "：" + miss : "（空压缩包？）"));
@@ -2595,7 +2721,7 @@ namespace SteamLAN
                                 Report(report, p0 + (int)(span * 0.62), "解压（Nexus）：" + c.Name + "…");
                                 string nxdir = Path.Combine(tmp, "nx_" + c.Id);
                                 Directory.CreateDirectory(nxdir);
-                                ZipFile.ExtractToDirectory(nzip, nxdir);
+                                ExtractZipSafe(nzip, nxdir);
                                 string nxroot = ResolveNexusRoot(nxdir, c.Nexus);
                                 ComponentManifest nm = BuildNexusManifest(preset, c, nxroot, nr);
                                 Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：Nexus）…");
@@ -2638,7 +2764,7 @@ namespace SteamLAN
                     Report(report, p0 + (int)(span * 0.62), "解压：" + c.Name + "…");
                     string xdir = Path.Combine(tmp, "x_" + c.Id);
                     Directory.CreateDirectory(xdir);
-                    ZipFile.ExtractToDirectory(zip, xdir);
+                    ExtractZipSafe(zip, xdir);
                     string mpath = Path.Combine(xdir, "manifest.json");
                     if (!File.Exists(mpath)) throw new Exception("组件包缺少 manifest.json：" + c.Name);
                     ComponentManifest m = ComponentManifest.FromJson(File.ReadAllText(mpath, Encoding.UTF8));
@@ -3590,6 +3716,27 @@ namespace SteamLAN
         // it, then exit this process.  On failure the old exe is left/restored intact.
         static void ApplySelfUpdate(string stagedPath)
         {
+            Mutex mx = Core.SelfUpdateMutex();
+            bool owned = false;
+            try
+            {
+                if (mx != null)
+                {
+                    try { owned = mx.WaitOne(5000); }
+                    catch (AbandonedMutexException) { owned = true; }
+                    if (!owned) throw new Exception("另一个管理器实例正在更新，请稍后重试");
+                }
+                ApplySelfUpdateLocked(stagedPath);
+            }
+            finally
+            {
+                if (owned) { try { mx.ReleaseMutex(); } catch { } }
+                if (mx != null) { try { mx.Dispose(); } catch { } }
+            }
+        }
+
+        static void ApplySelfUpdateLocked(string stagedPath)
+        {
             string cur = Core.ExePath();
             string old = cur + ".old";
             try
@@ -3628,13 +3775,29 @@ namespace SteamLAN
                     try { if (File.Exists(incoming)) File.Delete(incoming); } catch { }
                     throw new Exception("写入新版本失败（可能没有目录写入权限）：" + ex2.Message);
                 }
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = cur;
-                string wd = "";
-                try { wd = Path.GetDirectoryName(cur); } catch { }
-                if (!string.IsNullOrEmpty(wd)) psi.WorkingDirectory = wd;
-                psi.UseShellExecute = true;
-                Process.Start(psi);
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = cur;
+                    string wd = "";
+                    try { wd = Path.GetDirectoryName(cur); } catch { }
+                    if (!string.IsNullOrEmpty(wd)) psi.WorkingDirectory = wd;
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
+                }
+                catch (Exception ex3)
+                {
+                    // the new exe could not be started: put the old one back so the
+                    // caller's "failed, current version intact" message stays true.
+                    try
+                    {
+                        if (File.Exists(cur)) File.Delete(cur);
+                        File.Move(old, cur);
+                        movedOld = false;
+                    }
+                    catch { }
+                    throw new Exception("启动新版本失败（已尝试还原当前版本）：" + ex3.Message);
+                }
                 Environment.Exit(0);
             }
             catch (Exception)
