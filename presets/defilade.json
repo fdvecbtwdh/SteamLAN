@@ -14,7 +14,7 @@
     {
       "id": "lan",
       "name": "联机补丁（SteamLAN）",
-      "description": "SteamLAN 代理 + gbe_fork 局域网大厅 / P2P；自动备份原版 steam_api64.dll，写入 steam_settings（昵称 / 机器 SteamID）。",
+      "description": "gbe_fork 局域网大厅 / P2P；自动备份原版 DLL。",
       "version": "1",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip",
       "size": 3730702,
@@ -30,7 +30,7 @@
     {
       "id": "zh",
       "name": "完整汉化 + 字体加粗（Defilade_zh v0.5.2）",
-      "description": "hid.dll 加载器 + defilade_zh\\：界面文本简体中文化、思源黑体加粗。",
+      "description": "界面完整汉化 + 思源黑体加粗。",
       "version": "0.5.2",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.2.zip",
       "size": 23933236,
@@ -46,7 +46,7 @@
     {
       "id": "defiladese",
       "name": "DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器）",
-      "description": "F9 Mod 菜单 / Mod 加载器；替换 libsentry；其他 mod 前置。",
+      "description": "F9 Mod 菜单 / 加载器；其他 mod 的前置。",
       "version": "1.3.0",
       "author": "P3LAY（P3LAYModding）",
       "page": "https://github.com/P3LAYModding/DefiladeSE",
