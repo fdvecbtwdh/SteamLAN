@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.4",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.4/SteamLAN-Manager-v1.4.exe",
+  "version": "1.5",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.5/SteamLAN-Manager-v1.5.exe",
   "mirror_url": "",
-  "size": 157696,
-  "sha256": "a2beaba52ed9b7e2c531c9e6e497023494da73687b07cf9f9ceabaac912c525d",
-  "notes": "v1.4：组件 Nexus 优先下载（失败/超时自动回退 GitHub 仓库）+ 管理器自动更新 + 设置（Nexus API Key）",
+  "size": 159744,
+  "sha256": "25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1",
+  "notes": "v1.5：窗口基本功能（最小化/最大化/还原、双击标题栏、任务栏还原）",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

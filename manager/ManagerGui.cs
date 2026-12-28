@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.4  (thin client)
+// SteamLAN Manager v1.5  (thin client)
 // -----------------------------------------------------------------------------
 // Small standalone C# WinForms exe (no payload embedded).  Every start it:
 //   1. scans the local Steam libraries (registry + libraryfolders.vdf +
@@ -24,14 +24,14 @@
 // lives in presets/tools.json (fetched from the same mirrors as the presets).
 //
 // Command line (scripts / tests):
-//   SteamLAN-Manager-v1.4.exe --scan
-//   SteamLAN-Manager-v1.4.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
-//   SteamLAN-Manager-v1.4.exe --uninstall [--dir <gameDir>] [--components a,b]
-//   SteamLAN-Manager-v1.4.exe --radmin-status
-//   SteamLAN-Manager-v1.4.exe --radmin-download [--out <file>]
-//   SteamLAN-Manager-v1.4.exe --radmin-install  [--dir <installDir>]
-//   SteamLAN-Manager-v1.4.exe --version
-//   SteamLAN-Manager-v1.4.exe --check-update
+//   SteamLAN-Manager-v1.5.exe --scan
+//   SteamLAN-Manager-v1.5.exe --install   [--dir <gameDir>] [--game <presetId>] [--components a,b] [--nick N]
+//   SteamLAN-Manager-v1.5.exe --uninstall [--dir <gameDir>] [--components a,b]
+//   SteamLAN-Manager-v1.5.exe --radmin-status
+//   SteamLAN-Manager-v1.5.exe --radmin-download [--out <file>]
+//   SteamLAN-Manager-v1.5.exe --radmin-install  [--dir <installDir>]
+//   SteamLAN-Manager-v1.5.exe --version
+//   SteamLAN-Manager-v1.5.exe --check-update
 // Environment:
 //   STEAMLAN_GAME_DIR      custom game directory (listed first and selected)
 //   STEAMLAN_PRESETS_BASE  base URL or local directory with presets/index.json (and presets/tools.json)
@@ -1438,7 +1438,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.4";
+        public const string Version = "1.5";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -3012,6 +3012,7 @@ namespace SteamLAN
         int _hover = -1;
         bool _drag;
         int _dragY, _dragScroll;
+        public float FontFactor = 1f;
 
         public GameList()
         {
@@ -3150,10 +3151,10 @@ namespace SteamLAN
             using (SolidBrush bb = new SolidBrush(P.Panel)) g.FillRectangle(bb, 0, 0, Width, Height);
             int rowH = RowH;
             int rightLimit = MaxScroll > 0 ? Width - Sx(12f) : Width;
-            Font fName = new Font("Microsoft YaHei UI", 10f);
-            Font fNameBold = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
-            Font fSub = new Font("Microsoft YaHei UI", 8f);
-            Font fBadge = new Font("Microsoft YaHei UI", 8.5f);
+            Font fName = new Font("Microsoft YaHei UI", 10f * FontFactor);
+            Font fNameBold = new Font("Microsoft YaHei UI", 10f * FontFactor, FontStyle.Bold);
+            Font fSub = new Font("Microsoft YaHei UI", 8f * FontFactor);
+            Font fBadge = new Font("Microsoft YaHei UI", 8.5f * FontFactor);
             try
             {
                 int first = Math.Max(0, _scroll / rowH);
@@ -3279,6 +3280,12 @@ namespace SteamLAN
         GameList _list;
         FlatButton _btnScan, _btnClose, _btnPick, _btnInstall, _btnUnAll, _btnCloseBottom;
         FlatButton _btnSettings, _btnUpdate;
+        // v1.5 window controls: minimize (taskbar) + maximize/restore (zoomed = scaled up
+        // to the largest size that fits the working area, keeping the 800:690 aspect)
+        FlatButton _btnMin, _btnMax;
+        bool _zoomed;
+        float _baseS = 1f;
+        Rectangle _zoomRestoreBounds;
         FlatButton _btnRadminRefresh, _btnRadminInstall, _btnRadminRun;
         FlatButton[] _btnCardUn = new FlatButton[6];
         FlatButton[] _btnCardDetail = new FlatButton[6];
@@ -3305,6 +3312,7 @@ namespace SteamLAN
 
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
             if (_s < 1f) _s = 1f;
+            _baseS = _s;
 
             _fTitle = new Font("Microsoft YaHei UI", 18f, FontStyle.Bold);
             _fSub = new Font("Microsoft YaHei UI", 9f);
@@ -3328,6 +3336,8 @@ namespace SteamLAN
 
             _btnScan = MakeButton("重新扫描", _fButton, false);
             _btnClose = MakeButton("×", _fClose, false);
+            _btnMax = MakeButton("□", _fClose, false);
+            _btnMin = MakeButton("—", _fClose, false);
             _btnPick = MakeButton("选择目录…", _fButton, false);
             _btnInstall = MakeButton("安装所选", _fButton, true);
             _btnUnAll = MakeButton("全部卸载", _fButton, false);
@@ -3340,6 +3350,8 @@ namespace SteamLAN
             _btnUpdate.Visible = false;
             Controls.Add(_btnScan);
             Controls.Add(_btnClose);
+            Controls.Add(_btnMax);
+            Controls.Add(_btnMin);
             Controls.Add(_btnPick);
             Controls.Add(_btnInstall);
             Controls.Add(_btnUnAll);
@@ -3357,6 +3369,8 @@ namespace SteamLAN
 
             _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
             _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
+            _btnMin.Click += delegate(object s, EventArgs e) { WindowState = FormWindowState.Minimized; };
+            _btnMax.Click += delegate(object s, EventArgs e) { ToggleZoom(); };
             _btnCloseBottom.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
             _btnPick.Click += delegate(object s, EventArgs e) { OnPickDir(); };
             _btnInstall.Click += delegate(object s, EventArgs e) { OnPrimary(); };
@@ -3369,6 +3383,8 @@ namespace SteamLAN
 
             _btnScan.Radius = 8f;
             _btnClose.Radius = 8f;
+            _btnMax.Radius = 8f;
+            _btnMin.Radius = 8f;
             _btnPick.Radius = 8f;
             _btnInstall.Radius = 11f;
             _btnUnAll.Radius = 11f;
@@ -3432,6 +3448,47 @@ namespace SteamLAN
 
         int S(int v) { return (int)Math.Round(v * _s); }
         float SF(float v) { return v * _s; }
+
+        // v1.5: rebuild fonts when the layout scale changes (zoomed / restored)
+        void RebuildFonts()
+        {
+            float f = _s / _baseS;
+            if (f < 0.1f) f = 1f;
+            _fTitle = new Font("Microsoft YaHei UI", 18f * f, FontStyle.Bold);
+            _fSub = new Font("Microsoft YaHei UI", 9f * f);
+            _fCaption = new Font("Microsoft YaHei UI", 9f * f);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f * f);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f * f);
+            _fButton = new Font("Microsoft YaHei UI", 10f * f, FontStyle.Bold);
+            _fLogo = new Font("Microsoft YaHei UI", 11.5f * f, FontStyle.Bold);
+            _fClose = new Font("Microsoft YaHei UI", 12f * f);
+            _fListName = new Font("Microsoft YaHei UI", 10f * f);
+            _fCardName = new Font("Microsoft YaHei UI", 10f * f, FontStyle.Bold);
+            _fTiny = new Font("Microsoft YaHei UI", 8f * f);
+            _fCheck = new Font("Microsoft YaHei UI", 10f * f, FontStyle.Bold);
+            _fGameTitle = new Font("Microsoft YaHei UI", 13f * f, FontStyle.Bold);
+            _fMiniButton = new Font("Microsoft YaHei UI", 9f * f, FontStyle.Bold);
+            _btnScan.Font = _fButton;
+            _btnClose.Font = _fClose;
+            _btnMax.Font = _fClose;
+            _btnMin.Font = _fClose;
+            _btnPick.Font = _fButton;
+            _btnInstall.Font = _fButton;
+            _btnUnAll.Font = _fButton;
+            _btnCloseBottom.Font = _fButton;
+            _btnRadminRefresh.Font = _fMiniButton;
+            _btnRadminInstall.Font = _fMiniButton;
+            _btnRadminRun.Font = _fMiniButton;
+            _btnSettings.Font = _fMiniButton;
+            _btnUpdate.Font = _fMiniButton;
+            Font fMini = new Font("Microsoft YaHei UI", 8.5f * f);
+            for (int i = 0; i < _btnCardUn.Length; i++)
+            {
+                _btnCardUn[i].Font = fMini;
+                _btnCardDetail[i].Font = fMini;
+            }
+            if (_list != null) { _list.FontFactor = f; _list.Invalidate(); }
+        }
 
         // -------------------------------------------------------- scan/fetch
         void OnRescan()
@@ -4554,10 +4611,12 @@ namespace SteamLAN
         }
 
         // -------------------------------------------------------------- input
+        // v1.5: double-click the title bar toggles the maximized (zoomed) state.
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            if (e.Clicks >= 2 && e.Y >= 0 && e.Y < S(74)) { ToggleZoom(); return; }
             if (_confirmAll && !_busy && !_radminBusy && !_updateBusy)
             {
                 bool onUnAll = _btnUnAll.Bounds.Contains(e.Location);
@@ -4648,12 +4707,29 @@ namespace SteamLAN
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x00A3) // WM_NCLBUTTONDBLCLK on our (custom) caption
+            {
+                try { if ((int)m.WParam.ToInt64() == 2) { ToggleZoom(); return; } } catch { }
+            }
             if (m.Msg == 0x02E0)
             {
                 try
                 {
                     int nd = (int)(m.WParam.ToInt64() & 0xFFFF);
-                    if (nd >= 72) _s = nd / 96f;
+                    if (nd >= 72)
+                    {
+                        _baseS = nd / 96f;
+                        if (!_zoomed) { _s = _baseS; RebuildFonts(); }
+                        else
+                        {
+                            Rectangle wa = Screen.FromControl(this).WorkingArea;
+                            float zs = Math.Min(wa.Width / (float)LOGIC_W, wa.Height / (float)LOGIC_H);
+                            if (zs < _baseS) zs = _baseS;
+                            if (zs > _baseS * 3f) zs = _baseS * 3f;
+                            _s = zs;
+                            RebuildFonts();
+                        }
+                    }
                 }
                 catch { }
                 base.WndProc(ref m);
@@ -4667,8 +4743,56 @@ namespace SteamLAN
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) { _baseS = d; _s = d; } } } catch { }
+            if (!_zoomed) RebuildFonts();
             ApplyLayout();
+        }
+
+        // v1.5: maximize/restore = zoom to the largest size that fits the working area
+        // (keeps the 800:690 aspect; layout + fonts are rebuilt at the new scale).
+        void ToggleZoom()
+        {
+            try
+            {
+                Rectangle wa = Screen.FromControl(this).WorkingArea;
+                if (!_zoomed)
+                {
+                    _zoomRestoreBounds = Bounds;
+                    float zs = Math.Min(wa.Width / (float)LOGIC_W, wa.Height / (float)LOGIC_H);
+                    if (zs < _baseS) zs = _baseS;
+                    if (zs > _baseS * 3f) zs = _baseS * 3f;
+                    _zoomed = true;
+                    _s = zs;
+                    RebuildFonts();
+                    UpdateZoomButton();
+                    ApplyLayout();
+                    int cw = Width, ch = Height;
+                    Location = new Point(wa.X + Math.Max(0, (wa.Width - cw) / 2), wa.Y + Math.Max(0, (wa.Height - ch) / 2));
+                }
+                else
+                {
+                    _zoomed = false;
+                    _s = _baseS;
+                    RebuildFonts();
+                    UpdateZoomButton();
+                    ApplyLayout();
+                    if (!_zoomRestoreBounds.IsEmpty) { try { Bounds = _zoomRestoreBounds; } catch { } }
+                }
+            }
+            catch { }
+        }
+
+        void UpdateZoomButton()
+        {
+            try
+            {
+                if (_btnMax != null)
+                {
+                    _btnMax.Caption = _zoomed ? "▣" : "□";
+                    _btnMax.Invalidate();
+                }
+            }
+            catch { }
         }
 
         void ApplyLayout()
@@ -4683,8 +4807,10 @@ namespace SteamLAN
             catch { }
 
             _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 30), S(19), S(30), S(30));
-            _btnScan.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92), S(19), S(92), S(30));
-            _btnSettings.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 92 - 8 - 60), S(19), S(60), S(30));
+            _btnMax.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 30), S(19), S(30), S(30));
+            _btnMin.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 30 - 8 - 30), S(19), S(30), S(30));
+            _btnScan.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 30 - 8 - 30 - 8 - 92), S(19), S(92), S(30));
+            _btnSettings.Bounds = new Rectangle(S(LOGIC_W - 24 - 30 - 8 - 30 - 8 - 30 - 8 - 92 - 8 - 60), S(19), S(60), S(30));
             _btnUpdate.Bounds = new Rectangle(S(LOGIC_W - 24 - 210), S(49), S(210), S(23));
 
             _rLeftPanel = new RectangleF(S(24), S(98), S(300), S(458));
@@ -4707,6 +4833,7 @@ namespace SteamLAN
             _btnInstall.Bounds = new Rectangle(S(24), S(630), S(176), S(40));
             _btnUnAll.Bounds = new Rectangle(S(210), S(630), S(116), S(40));
             _btnCloseBottom.Bounds = new Rectangle(S(LOGIC_W - 24 - 92), S(630), S(92), S(40));
+            UpdateZoomButton();
             ResumeLayout(false);
             UpdateUi();
             Invalidate();

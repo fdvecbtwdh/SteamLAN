@@ -1,10 +1,11 @@
-# SteamLAN 管理器（v1.4，薄客户端）
+# SteamLAN 管理器（v1.5，薄客户端）
 
-> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.4.exe`（157,696 字节，sha256 `a2beaba5…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 157,696 B）。
+> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.5.exe`（159,744 字节，sha256 `25dd78aa…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 159,744 B）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
 > v1.2 → v1.3：Defilade 新增 **DefiladeSE**（前置）与 **Cheat & Sandbox Menu**（依赖 DefiladeSE）两个 mod：组件卡片下方新增**可折叠 MOD 区块**（`MOD（2）▾`）、组件 **详情** 弹窗（作者/版本/大小/依赖/来源页/完整说明）、`requires` 依赖（自动勾选/先装/卸载拦截、全部卸载按依赖逆序）。详见 §9。Radmin VPN 状态区分 **运行中 / 未运行**，已装未运行时多一个「运行」按钮。详见 §8。
+> v1.4 → v1.5：标题栏在关闭 × 左边新增 **最小化「—」** 与 **最大化/还原「□/▣」** 两个按钮（FlatButton，hover/点击样式与其它按钮一致）；最小化 = WindowState = Minimized，点任务栏还原（ShowInTaskbar = true）；最大化 = **等比放大到工作区能放下的最大尺寸**（保持 800:690，布局与字体按 _s 同步重建 RebuildFonts()，窗口在工作区居中，再点按钮或双击标题栏还原；因为自绘布局是固定比例，不做拉伸变形）；双击标题栏（y < 74 逻辑像素、非按钮区域）切换最大化/还原（OnMouseDown e.Clicks>=2 + WM_NCLBUTTONDBLCLK/HTCAPTION）；Esc 关闭 / 拖动 / F5 / Enter 等原有行为不变。截图 docs/ui-manager-v1.5.png。
 > v1.3 → v1.4：**组件下载 Nexus 优先、失败/超时回退 GitHub 仓库**（可复用的 Nexus 客户端 + 标题栏「设置」里填 Nexus API Key，见 §10）；**管理器 EXE 自动更新**（启动时异步检查 `manager/latest.json`，标题栏右上角提示 `发现新版本 vX.Y · 立即更新`，下载校验后替换自身并重启，见 §11）。`--version` / `--check-update` CLI。
 > 面向玩家的使用说明：[`manager/README.md`](../manager/README.md)。
 
@@ -384,8 +385,8 @@ python manager\build_manager.py
 ```
 
 - 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；参数 `/target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:manager\app.manifest /win32icon:manager\assets\steamlan.ico`，引用 `System`、`System.Core`、`System.Drawing`、`System.Windows.Forms`、`System.IO.Compression`、`System.IO.Compression.FileSystem`、`System.Web.Extensions`。
-- 输出 `dist\SteamLAN-Manager-v1.4.exe`（157,696 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（本次记录 `a2beaba52ed9b7e2c531c9e6e497023494da73687b07cf9f9ceabaac912c525d`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
-- 源码：`manager/ManagerGui.cs`（约 5,220 行，C# 5）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
+- 输出 `dist\SteamLAN-Manager-v1.5.exe`（159,744 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（v1.5 记录 `25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
+- 源码：`manager/ManagerGui.cs`（约 5,510 行，C# 5）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
 
 ### 7.2 组件 zip（Defilade）
 
@@ -812,12 +813,12 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 ```json
 {
   "schema": 1,
-  "version": "1.4",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.4/SteamLAN-Manager-v1.4.exe",
+  "version": "1.5",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.5/SteamLAN-Manager-v1.5.exe",
   "mirror_url": "",
-  "size": 157696,
-  "sha256": "a2beaba52ed9b7e2c531c9e6e497023494da73687b07cf9f9ceabaac912c525d",
-  "notes": "v1.4：组件 Nexus 优先下载（失败/超时自动回退 GitHub 仓库）+ 管理器自动更新 + 设置（Nexus API Key）",
+  "size": 159744,
+  "sha256": "25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1",
+  "notes": "v1.5：窗口基本功能（最小化/最大化/还原、双击标题栏、任务栏还原）",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }
 ```
@@ -830,7 +831,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 | `size` / `sha256` | **必填**：新 EXE 的字节数（>0）/ sha256（64 位十六进制）。`Load()` 里校验格式（缺失/非法 → `[update] ERROR: manager/latest.json 缺少有效的 size` 或 `…sha256…`，rc=1，GUI 静默不提示）；下载后必须与实际文件完全一致，不符删掉临时文件并试下一个地址/报错，**绝不替换** |
 | `notes` / `page` | 备注 / 发布页（CLI `--check-update` 打印 notes；GUI 暂只显示版本号） |
 
-检查时机与行为：GUI 启动后 `Shown` 里异步拉取（不卡界面；失败静默）；有新版 → 标题栏右上角出现金色按钮 `发现新版本 vX.Y · 立即更新`（`_btnUpdate`，位置 566,49,210,23 逻辑像素）。`--check-update` CLI 打印结果；`--version` 打印 `SteamLAN Manager v1.4`。`STEAMLAN_UPDATE_DISABLE=1` 可关闭启动检查。`old exe` 清理：每次启动 `Core.CleanupOldExe()` 在命名互斥量（`SteamLAN_Manager_SelfUpdate`）保护下删除同目录 `<exe>.old` / `<exe>.old-*` / `<exe>.new`（上次自更新留下的）；如果另一个实例正在更新中（拿不到锁）就跳过清理；如果当前 EXE 缺失但 `.old` 在（替换中途崩溃），把 `.old` 改回原名。
+检查时机与行为：GUI 启动后 `Shown` 里异步拉取（不卡界面；失败静默）；有新版 → 标题栏右上角出现金色按钮 `发现新版本 vX.Y · 立即更新`（`_btnUpdate`，位置 566,49,210,23 逻辑像素）。`--check-update` CLI 打印结果；`--version` 打印 `SteamLAN Manager v1.5`。`STEAMLAN_UPDATE_DISABLE=1` 可关闭启动检查。`old exe` 清理：每次启动 `Core.CleanupOldExe()` 在命名互斥量（`SteamLAN_Manager_SelfUpdate`）保护下删除同目录 `<exe>.old` / `<exe>.old-*` / `<exe>.new`（上次自更新留下的）；如果另一个实例正在更新中（拿不到锁）就跳过清理；如果当前 EXE 缺失但 `.old` 在（替换中途崩溃），把 `.old` 改回原名。
 
 ### 11.2 更新流程（下载 → 校验 → 替换自身 → 重启）
 
@@ -855,9 +856,9 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 
 ### 11.4 验证记录（2026-12-28，v1.4）
 
-构建：`python manager\build_manager.py` → `[done] …\dist\SteamLAN-Manager-v1.4.exe` / `total = 157696 bytes  sha256=a2beaba52ed9b7e2c531c9e6e497023494da73687b07cf9f9ceabaac912c525d`。
+构建：`python manager\build_manager.py` → `[done] …\dist\SteamLAN-Manager-v1.5.exe` / `total = 159744 bytes  sha256=25dd78aa79f128620991a729eec5f91da0d07023da40c8b82e46c2ac2b8dd6c1`（v1.5 窗口按钮改动）。
 
-- `--version` → `SteamLAN Manager v1.4`。
+- `--version` → `SteamLAN Manager v1.5`。
 - 真实 GitHub：`--check-update` → `[update] source=https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main current=1.4 latest=1.4 newer=0` / `[update] OK` rc=0（`manager/latest.json` 已 push main；最终构建 hash 的提交）。
 - 本地假源：`STEAMLAN_UPDATE_BASE=<dir with manager/latest.json version=9.9 url=<fake exe> size sha256>` → `--check-update`：`[update] source=… current=1.4 latest=9.9 newer=1` + `url=… size=157696 sha256=84826a92… notes=本地测试用假版本 v9.9（自更新验证）` rc=0；不存在目录 → `[update] ERROR: 本地找不到文件：C:\no_such_dir_update\manager\latest.json` rc=1。
 - 假源缺 `size`/`sha256`：`latest.json` 写 `"size": 0, "sha256": ""` → `[update] ERROR: manager/latest.json 缺少有效的 size` rc=1（`Load()` 拒绝不合规的更新信息）。
