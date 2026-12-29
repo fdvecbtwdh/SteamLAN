@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.8",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.8/SteamLAN-Manager-v1.8.exe",
+  "version": "1.9",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.9/SteamLAN-Manager-v1.9.exe",
   "mirror_url": "",
-  "size": 215552,
-  "sha256": "322036d07a6ae45507ed43a6821c77432035c8593fbe1c07c2edf4a2d8cf80aa",
-  "notes": "v1.8：gbe_fork DLC 列表接入通用基座（预设 dlc / dlc_unlock_all → steam_settings/configs.app.ini [app::dlcs]；manifest 模板新增 ${DLC} / ${DLC_UNLOCK_ALL}）+ tools/fetch_dlc_list.py + HOI4 预设（65 个 DLC，离线 Active DLC 8→40）。",
+  "size": 242688,
+  "sha256": "edef01096901df25f6d6a7c55d6e880e2ffeba4aebab97d232462940748468d9",
+  "notes": "v1.9：管理器「未知游戏」流程——选未支持的游戏 → 分析这个游戏（S1–S7 + 推荐方法）→ 自动尝试（推荐）/ 手动尝试…（仅离线 / 离线+局域网 / EOS 基座 / 不装 / 自选 zip，可改 target_dir/AppID）→ 启动游戏 / 卸载还原 / 保存为预设草稿（%APPDATA%\\SteamLAN\\presets）；新增通用 EOS 基座 eos-base-v1.zip；CLI --try。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

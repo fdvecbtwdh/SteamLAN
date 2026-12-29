@@ -58,6 +58,12 @@ namespace SteamLAN
         public List<string> Candidates = new List<string>();
         public List<string> Evidence = new List<string>();
         public string Flags = "";
+        // v1.9: paths for the unknown-game "try" flow
+        public string SteamApiDir = "";   // relative dir of steam_api64.dll ("" = game root)
+        public string EosDir = "";        // relative dir of EOSSDK*.dll ("" = game root)
+        public string MainExe = "";       // relative path of the main game exe
+        public string Recommend = "none"; // steam | eos | offline | none
+        public string RecommendText = "";
         public string JsonText = null;
 
         public string ToText()
@@ -87,6 +93,10 @@ namespace SteamLAN
                 Line(sb, st);
             }
             if (Flags.Length > 0) Line(sb, "flags=" + Flags);
+            Line(sb, "steam_api_dir=" + (SteamApiDir.Length > 0 ? SteamApiDir : "(root)"));
+            Line(sb, "eos_dir=" + (EosDir.Length > 0 ? EosDir : "(root)"));
+            Line(sb, "main_exe=" + (MainExe.Length > 0 ? MainExe : "(unknown)"));
+            Line(sb, "recommend=" + Recommend + "  " + RecommendText);
             Line(sb, "verdict=" + Method + "  confidence=" + Confidence + "%");
             Line(sb, "reason=" + Reason);
             if (Candidates.Count > 0) Line(sb, "candidates=" + string.Join(" | ", Candidates.ToArray()));
@@ -127,6 +137,11 @@ namespace SteamLAN
             FieldS(sb, "reason", Reason, true);
             FieldA(sb, "candidates", Candidates, true);
             FieldS(sb, "flags", Flags, true);
+            FieldS(sb, "steam_api_dir", SteamApiDir, true);
+            FieldS(sb, "eos_dir", EosDir, true);
+            FieldS(sb, "main_exe", MainExe, true);
+            FieldS(sb, "recommend", Recommend, true);
+            FieldS(sb, "recommend_text", RecommendText, true);
             FieldA(sb, "evidence", Evidence, false);
             sb.Append("}\n");
             JsonText = sb.ToString();
@@ -380,6 +395,8 @@ namespace SteamLAN
 
             // ------------------------------------------------------ classify
             Classify(a, ifaces, markers, peMap);
+            DetectPaths(a, files);
+            Recommend(a);
             return a;
         }
 
@@ -1257,6 +1274,72 @@ namespace SteamLAN
             s = s.Replace("\r", " ").Replace("\n", " ");
             if (s.Length > max) s = s.Substring(0, max - 1) + "…";
             return s;
+        }
+
+        // ------------------------------------------------------------ paths (v1.9)
+        static string DirOfRel(string rel)
+        {
+            int k = (rel ?? "").LastIndexOf('/');
+            return k > 0 ? rel.Substring(0, k) : "";
+        }
+
+        static void DetectPaths(GameAnalysis a, List<FEntry> files)
+        {
+            // directory of the game's Steam DLL (where the base component goes)
+            string api = null, eos = null;
+            foreach (FEntry f in files)
+            {
+                if (api == null && (f.Name == "steam_api64.dll" || f.Name == "steam_api.dll")) api = f.Rel;
+                if (eos == null && f.Name.StartsWith("eossdk") && f.Name.EndsWith(".dll")) eos = f.Rel;
+            }
+            if (api != null) a.SteamApiDir = DirOfRel(api);
+            if (eos != null) a.EosDir = DirOfRel(eos);
+            // main exe: prefer a root-level non-helper exe, then *-Win64-Shipping.exe,
+            // then the largest exe that is not a crash/helper executable.
+            FEntry best = null; int bestScore = -1;
+            foreach (FEntry f in files)
+            {
+                if (!f.Name.EndsWith(".exe")) continue;
+                if (IsHelperExe(f.Name)) continue;
+                if (f.Name.StartsWith("unitycrashhandler") || f.Name.StartsWith("crashreport")) continue;
+                int score = 1;
+                if (IsRootFile(f.Rel)) score += 50;
+                if (f.Name.EndsWith("-win64-shipping.exe")) score += 40;
+                if (f.Name.Contains("crash") || f.Name.Contains("setup") || f.Name.Contains("report")) score -= 60;
+                if (score > bestScore || (score == bestScore && best != null && f.Size > best.Size)) { best = f; bestScore = score; }
+            }
+            if (best != null) a.MainExe = best.Rel;
+        }
+
+        // ------------------------------------------------------ recommendation (v1.9)
+        static void Recommend(GameAnalysis a)
+        {
+            string m = a.Method ?? "S7";
+            if (m == "S1" || m == "S2" || m == "S3")
+            {
+                a.Recommend = "steam";
+                a.RecommendText = "推荐：通用基座 steam-base（离线身份 + gbe_fork 局域网大厅/P2P）。备选：仅离线。";
+            }
+            else if (m == "S4")
+            {
+                a.Recommend = "eos";
+                a.RecommendText = "推荐：EOS 基座（EOS-Reimagined 分叉，EOSSDK-Win64-Shipping.dll 替换）；可另加 Steam 离线基座。";
+            }
+            else if (m == "S6")
+            {
+                a.Recommend = "offline";
+                a.RecommendText = "推荐：仅离线（通用基座做离线 Steam 身份）；游戏原生 LAN/IP 直连可直接用，不需要网络补丁。";
+            }
+            else if (m == "S5")
+            {
+                a.Recommend = "none";
+                a.RecommendText = "不建议：检测到第三方/厂商中继（S5）或服务器依赖，不在局域网改造范围。";
+            }
+            else
+            {
+                a.Recommend = "none";
+                a.RecommendText = "不建议：判为 S7（反作弊 / 单机无多人 / 无联机证据）。";
+            }
         }
 
         // ---------------------------------------------------------- classify

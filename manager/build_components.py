@@ -5,6 +5,8 @@ Outputs (default dist/):
   steam-base-v1.zip                 -> generic base component "lan" (game-agnostic: proxy + gbe_fork +
                                        steam_settings/steam_interfaces.txt + manifest; appid/nick/steamid
                                        are generated from templates via ${APPID}/${NICK}/${STEAMID})
+  eos-base-v1.zip                   -> generic EOS base component "eos" (EOS-Reimagined fork DLL +
+                                       eosr-version.txt; target_dir applied by the preset/UI; v1.9)
   defilade-lan-v1.zip               -> component "lan"        (SteamLAN proxy + gbe_fork + steam_settings bits)
   defilade-zh-v0.5.2.zip            -> component "zh"         (Defilade_zh: hid.dll + defilade_zh/...)
   defilade-defiladese-v1.3.0.zip    -> component "defiladese" (DefiladeSE: libsentry dll + mods/DefiladeSE + example mod)
@@ -169,6 +171,48 @@ def build_base(proxy_dll, gbe_dll, ifaces, out_dir):
     return out, size, sha
 
 
+def build_eos_base(eos_src_zip, out_dir):
+    """Game-agnostic EOS base component (v1.9): EOS-Reimagined fork DLL + eosr-version.txt
+    + manifest with backup/restore; the caller supplies target_dir (directory that
+    holds the game's EOSSDK-Win64-Shipping.dll)."""
+    need(eos_src_zip, 'bigwalk-eos-v1.zip (source of the EOS-Reimagined fork DLL)')
+    dll = ver = None
+    with zipfile.ZipFile(eos_src_zip) as z:
+        for n in z.namelist():
+            low = n.lower()
+            if low.endswith('eossdk-win64-shipping.dll'):
+                dll = z.read(n)
+            elif low.endswith('eosr-version.txt'):
+                ver = z.read(n)
+    if not dll:
+        sys.exit('eos source zip has no EOSSDK-Win64-Shipping.dll')
+    if not ver:
+        ver = b'SteamLAN EOS base (EOS-Reimagined fork)\n'
+    payload = [
+        ('EOSSDK-Win64-Shipping.dll', dll),
+        ('eosr-version.txt', ver),
+    ]
+    manifest = {
+        'schema': 1,
+        'id': 'eos',
+        'name': 'EOS \u5c40\u57df\u7f51\u8054\u673a\u57fa\u5ea7\uff08EOS-Reimagined \u5206\u53c9\uff09',
+        'version': '1',
+        'game': '*',
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'backup': [{'file': 'EOSSDK-Win64-Shipping.dll', 'to': 'EOSSDK-Win64-Shipping_valve_backup.dll'}],
+        'uninstall': {
+            'restore': [{'from': 'EOSSDK-Win64-Shipping_valve_backup.dll', 'to': 'EOSSDK-Win64-Shipping.dll'}],
+            'remove': ['eosr-version.txt'],
+        },
+        'installed_if': ['eosr-version.txt'],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'eos-base-v1.zip')
+    size, sha = write_zip(out, entries)
+    print('[eosbase] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
 def build_lan(proxy_dll, gbe_dll, appid, ifaces, uninst_cmd, uninst_ps1, out_dir):
     need(proxy_dll, 'proxy dll (run src/proxy/build.cmd first)')
     need(gbe_dll, 'gbe_fork dll')
@@ -308,7 +352,8 @@ def main():
     ap.add_argument('--zh-zip', default=os.environ.get('ZH_ZIP', DEFAULT_ZH_ZIP))
     ap.add_argument('--se-zip', default=os.environ.get('SE_ZIP', DEFAULT_SE_ZIP))
     ap.add_argument('--cheat-zip', default=os.environ.get('CHEAT_ZIP', DEFAULT_CHEAT_ZIP))
-    ap.add_argument('--only', default='', help='comma list of ids to build (base,lan,zh,defiladese,cheatmenu); default all')
+    ap.add_argument('--eos-zip', default=os.environ.get('EOS_ZIP', r'D:\SteamLANTest\dl\bigwalk-eos-v1.zip'))
+    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -328,6 +373,9 @@ def main():
     if want('base'):
         fn, size, sha = build_base(args.proxy_dll, args.gbe_dll, args.interfaces, args.out_dir)
         built['base'] = (os.path.basename(fn), size, sha)
+    if want('eosbase'):
+        fn, size, sha = build_eos_base(args.eos_zip, args.out_dir)
+        built['eosbase'] = (os.path.basename(fn), size, sha)
     if want('lan'):
         fn, size, sha = build_lan(args.proxy_dll, args.gbe_dll, args.appid, args.interfaces,
                                   args.uninst_cmd, args.uninst_ps1, args.out_dir)

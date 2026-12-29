@@ -1,6 +1,6 @@
 # SteamLAN 管理器（v1.7，薄客户端）
 
-> 日期：2026-12-29（v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
+> 日期：2026-12-29（v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
@@ -1142,3 +1142,58 @@ preset 顶层 v1.8 新增可选字段：
 - **DLC id 从哪来**：`python tools/fetch_dlc_list.py <appid>` → 调 Steam 商店 `appdetails?appids=<appid>&l=english` 取 `data.dlc` 数组，再逐个 `filters=basic` 取名字，输出 `["<id>=<Name>", …]`（7 天缓存，尊重 `HTTPS_PROXY`/`STEAMLAN_PROXY`；`--no-names` 只输出 id）。HOI4 的 store `dlc` 只有 29 个，游戏目录 `dlc/*/*.dlc` 里还有 `steam_id` 40 个（老 unit pack / preorder bonus），与已知 id 并集 → `presets/hoi4.json` 的 65 个。
 - **HOI4 复测（2026-12-29）**：副本 `hoi4_dlc_test` → `--install --game hoi4` → `configs.app.ini` 67 行（unlock_all=0 + 65 个）→ `Active DLC Count: 40`（原版 Juij 破解只有 8）、`error.log` 23 条 `Could not find DLC … in store backend` 消失；红色警告框仍在（原版破解上也有，根因是本地 DLC 文件 checksum 不符，见 pilot-hoi4.md）；`--uninstall` 还原原版 sha256 `F1EB58…`。
 - **未验证**：其它游戏用 `dlc` 的效果；`dlc_unlock_all=true` 分支（只测了默认与显式列表）；HOI4 联机（S1 大厅）未测。
+
+## 16. v1.9：管理器里的「未知游戏」流程（分析 → 推荐 → 自动/手动尝试 → 还原/草稿）
+
+> 2026-12-29。代码：`manager/TryFlow.cs`（新增，通用基座/临时预设/草稿/启动）、`manager/ManagerGui.cs`（AnalyseDialog 改成可交互面板 + 新增 ManualTryDialog + CLI `--try`）、`manager/GameAnalyzer.cs`（新增 `steam_api_dir` / `eos_dir` / `main_exe` / `recommend` / `recommend_text`）、`manager/build_components.py`（`--only eosbase` 生成 `eos-base-v1.zip`）。产物：`SteamLAN-Manager-v1.9.exe`（242,688 B，sha256 `edef01096901df25f6d6a7c55d6e880e2ffeba4aebab97d232462940748468d9`，Release `v1.9` + `manager/latest.json`）、`components-v1/eos-base-v1.zip`（704,220 B，sha256 `5d48c1117e6b4aaeba542328509a67ea60353b46f6ef9f83d05620eb10f14dc3`）。
+
+### 16.1 UI 入口与流程
+
+1. **左侧列表**：所有 Steam 库游戏一直都在列表里（已支持在前、带「已支持」徽章；没有预设的标「未支持」，也可用「选择目录…」/ `STEAMLAN_GAME_DIR` 加非 Steam 目录）。
+2. 选中**未知游戏** → 右栏提示「这个游戏还没有 SteamLAN 预设（未知 / 未支持）…点下方「分析这个游戏」…」→ 点底部 **「分析这个游戏」**（或对已支持游戏看只读报告）。
+3. **`AnalyseDialog`（v1.9 起是「分析 / 尝试」面板）**：
+   - 顶部：`分析 / 尝试未知游戏 — <名称> · <引擎>`、判型徽章（`S6 · 64%`）、一句话理由、绿色/黄色**推荐方法**行（`res.recommend_text`）；
+   - 中部：只读报告（文本分析全文，含 `steam_api_dir` / `eos_dir` / `main_exe` / `recommend`）；
+   - 按钮：**自动尝试（推荐）**、**手动尝试…**、**卸载 / 还原**（有已装 SteamLAN 组件时才出现）、**启动游戏**、**保存为预设草稿**、**关闭**；底部状态行显示进度/结果。
+   - 判型 → 推荐（`GameAnalyzer.Recommend`）：S1/S2/S3 → `steam`（通用基座 steam-base：离线 + gbe 局域网）；S4 → `eos`（EOS 基座）；S6 → `offline`（仅离线 steam-base；原生 LAN/IP 直连直接用）；S5/S7 → `none`（不建议，「自动尝试」置灰/提示原因）。
+4. **自动尝试（推荐）**：按推荐方法调用 `TryFlow.Install` —— 用静态侦察结果构造一个**临时 `Preset`**（`id=sanitize(目录名)`、`appid=Steam AppID`、`game_exe=main_exe`、单个组件 `lan`/`eos`、`target_dir = steam_api_dir`/`eos_dir`），然后走**现有** `Core.InstallComponents`（下载/校验 size+sha256 → 解压 → 读 manifest → backup 原文件 → 写文件/`generate` `${APPID}` `${DLC}` → 写 `SteamLAN_<id>.json`）。因此和正常安装一样：`steam_api64.dll` 自动备份为 `steam_api64_valve_backup.dll`、EOS 原版 `EOSSDK-Win64-Shipping.dll` 备份为 `EOSSDK-Win64-Shipping_valve_backup.dll`，可一键还原。
+   - 直接对**已安装的游戏目录**安装（用户要求：空间不足就在已下载文件上直接测）；未检测到 Steam AppID（自定义目录且无 `steam_appid.txt`）时自动尝试会提示改用「手动尝试…」填 AppID。
+   - 成功状态：`✓ 已安装基座（可一键「卸载 / 还原」回原版）。点「启动游戏」试试，成功后「保存为预设草稿」。`
+5. **手动尝试…（`ManualTryDialog`）**：单选 5 种：
+   - ① 仅离线（steam-base 离线身份；原生 LAN/IP 直连可直接用）
+   - ② 离线 + 局域网（steam-base：gbe_fork 离线身份 + 局域网大厅/P2P）
+   - ③ EOS 基座（EOS-Reimagined 分叉，替换 EOSSDK-Win64-Shipping.dll）
+   - ④ 不装，只看分析结论
+   - ⑤ 自行选择组件文件（带 `manifest.json` 的组件 zip，`浏览…`）
+   另可编辑 **组件落点 `target_dir`**（相对游戏目录，默认按方法填 `steam_api_dir`/`eos_dir`，可空=根目录）和 **Steam AppID**（写入 `steam_settings/steam_appid.txt`）。`安装 / 确定` → 与自动尝试同一安装/卸载机制。
+6. **卸载 / 还原**：`TryFlow.UninstallAll` → `Core.UninstallComponents`（恢复备份原文件、删 `steam_settings`/`eosr-version.txt`/`SteamLAN_*.json`）。**启动游戏**：`TryFlow.LaunchGame(dir, main_exe)`（`Process.Start`，工作目录=exe 目录）。
+7. **保存为预设草稿**：`TryFlow.SaveDraft` 写 `%APPDATA%\SteamLAN\presets\<id>.json`（v1.7 schema：`match.files/imports/tags`、`method`、`engine`、`tested_version`、`verified` 留空、`notes` 说明来自未知游戏流程、`components[0]` 指向 `steam-base-v1.zip`/`eos-base-v1.zip` + `target_dir` + `installed_if`）；下次启动 `PresetClient.Load` 会把本地草稿合并进预设列表（`TryFlow.MergeDrafts`，按 id 覆盖远程），列表里就显示为已支持（可直接用「安装所选 / 全部卸载」）。状态行提示把文件放到仓库 `presets/` + 登记 `presets/index.json` 即可贡献。
+8. 已支持游戏不受影响：安装/卸载/卡片/详情/Radix 等流程不变；`AnalyseDialog` 对已支持游戏只显示报告 + 关闭/启动（不显示尝试按钮）。
+
+### 16.2 通用 EOS 基座 `eos-base-v1.zip`
+
+- `python manager\build_components.py --only eosbase`（输入 `--eos-zip`，默认 `D:\SteamLANTest\dl\bigwalk-eos-v1.zip` 里的 EOS-Reimagined 分叉 DLL + `eosr-version.txt`）→ `eos-base-v1.zip`（704,220 B，sha256 `5d48c111…`，2 个 payload + manifest）。
+- manifest：`id: "eos"`、`game: "*"`；`files`: `EOSSDK-Win64-Shipping.dll` + `eosr-version.txt`；`backup`: `EOSSDK-Win64-Shipping.dll` → `EOSSDK-Win64-Shipping_valve_backup.dll`；`uninstall.restore` 还原；`remove`: `eosr-version.txt`；`installed_if`: `eosr-version.txt`。目标目录由临时预设/手动对话框的 `target_dir` 决定（检测到的 `eos_dir`）。已上传 `components-v1`（新资产，不动其它 7 个）。
+
+### 16.3 CLI `--try`
+
+```
+SteamLAN-Manager-v1.9.exe --try --dir <游戏目录> [--appid <id>] [--name <名称>]
+    --method recommended|s1|s2|s3|steam|s4|eos|offline|s6|manual|none
+    [--target-dir <相对目录>] [--component-zip <zip>] [--nick N]
+    [--dry-run] [--save-preset]
+```
+
+- 先跑静态侦察并打印 `[try] dir=… / method=… / recommend=… / steam_api_dir=… eos_dir=… main_exe=…`，再按 `--method` 执行：`recommended`（默认）= 分析器的推荐；`s1/s2/s3/steam` → steam-base；`s4/eos` → EOS 基座；`offline/s6` → steam-base（仅离线）；`manual` + `--component-zip <zip>` → 把任意带 `manifest.json` 的组件 zip 当临时预设安装；`none` → 不装；`--dry-run` 只打印 `[try] plan:`（`--save-preset` 也可只写草稿）；`--save-preset` 安装后写本地草稿（`[try] draft=<path>`）。
+- 退出码：0 成功（含 dry-run）；1 失败（`[try] ERROR: …`）；2 不建议（S5/S7，`[try] SKIPPED: …`）。
+- 资产来源：`STEAMLAN_ASSETS_BASE` 可指向本地 `dist`（离线测试）；否则从 GitHub Release `components-v1` 下载并校验 size/sha256。
+
+### 16.4 验证记录（2026-12-29）
+
+- 构建：`python manager\build_manager.py` rc=0 → `SteamLAN-Manager-v1.9.exe` 242,688 B / `edef01…`；`python manager\build_components.py --only eosbase` rc=0 → `eos-base-v1.zip` 704,220 B / `5d48c1…`；`--analyse` rc=0（新字段 `steam_api_dir=Worst Class Ever_Data/Plugins/x86_64`、`main_exe=Worst Class Ever.exe`、`recommend=offline`）。
+- CLI（Worst Class Ever 轻量副本 `F:\SteamLANTest\try_wce_test`，原版 `steam_api64.dll` sha256 `A44E5537…`）：`--try --method recommended --dry-run` rc=0（plan 仅离线 → target_dir=…/x86_64）；`--try --method recommended --appid 5175310` rc=0 → 装好 proxy 470,528 B / gbe 11,235,240 B / 备份原版 298,856 B / `steam_settings/steam_appid.txt=5175310` / `configs.app.ini`（`[app::dlcs] unlock_all=1`）；`--uninstall` rc=0 → sha256 回到 `A44E5537…`。
+- CLI 假 S4 目录（`fake_s4/Game.exe` + `Bin/EOSSDK-Win64-Shipping.dll` 17 字节哑文件）：`--try --method s4 --appid 999001` rc=0 → `Bin/` 里 `EOSSDK-Win64-Shipping.dll`=1,573,376 B + `eosr-version.txt` + 备份 17 B；`--uninstall` rc=0 → 哑文件 sha256 `D9AEE502…` 还原一致。
+- CLI 手动：`--try --method manual --component-zip dist\steam-base-v1.zip` rc=0（装到根目录，`SteamLAN_lan.json` 写入）→ `--uninstall` rc=0 清理干净。
+- GUI（`STEAMLAN_GAME_DIR=F:\SteamLANTest\try_wce_test` + 本地 presets/dist）：主窗口列出未支持的自定义目录 → 点「分析这个游戏」→ 弹窗显示 `S6 · 64%` / 推荐「仅离线」/ 证据（`docs/unknown-game-flow-analyse.png`）→ 点「自动尝试（推荐）」→ 8 s 内装好（proxy 470,528 / appid 5175310 / `SteamLAN_lan.json`，状态绿字，`docs/unknown-game-flow-installed.png`）→ 点「卸载 / 还原」→ `steam_api64.dll` sha256 回到 `A44E5537…`、`SteamLAN_lan.json` 删除 → 点「保存为预设草稿」→ `%APPDATA%\SteamLAN\presets\try-wce-test.json` 生成（`appid=5175310, method=S6, engine=Unity, target_dir=Worst Class Ever_Data/Plugins/x86_64`，`docs/unknown-game-flow-draft.png`）；「手动尝试…」弹窗打开正常（5 个选项 + `target_dir` + AppID + zip 浏览，`docs/unknown-game-flow-manual.png`）。
+- 截图：`docs/unknown-game-flow-analyse.png`、`unknown-game-flow-installed.png`、`unknown-game-flow-draft.png`、`unknown-game-flow-manual.png`（测试用副本与草稿已删；正版目录未动）。
+- **未验证**：`启动游戏` 按钮真启动（代码走 `Process.Start`，未点）；本地草稿合并后列表显示/用卡片安装（`--scan` 未单独看，`PresetClient.Load` 逻辑同远程 preset）；`EOS 基座` 在真实 S4 游戏上的效果（仅哑目录验证装/卸）；手动选 zip 安装的 GUI 路径（CLI 验证过同一 `TryFlow.InstallZip`）；`AnalyseDialog` 的 `ProcessCount/IsGameDir` 对无 root exe 的未知游戏会失败（提示 `找不到游戏主 exe`，属预期）。

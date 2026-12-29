@@ -114,3 +114,8 @@
 - **通用基座**：`steam-base-v1.zip` + `target_dir` 已覆盖根目录 DLL 与子目录 DLL（DRG / DST / WCE / Cosmoteer / ETS2 / Draw & Guess 的安装都验证过）；修了旧导出缺失（`SteamAPI_Init`）后对老 Steamworks 游戏（DST）也能 `SteamAPI_Init`。
 - **真正跑通联机的只有 Project Zomboid（S6，原生 IP 直连，走 `-nosteam`）**。S1 游戏（DRG/ETS2/HOI4/ASTRONEER）的「gbe 局域网大厅 + Host/加入」双开实测受时间与本机输入注入限制（DST 窗口点击失效、多级菜单/第二副本），留待下一轮；其中 DRG 已离线进游戏并写好 experimental 预设，ETS2/HOI4/ASTRONEER 各自还有 Steam 壳/DLC 校验/破解代理冲突要走通。
 - **本机输入注入结论**（给下一轮参考）：DPIAware 的 `SetCursorPos` + `mouse_event` 对 WinForms 与 UE 窗口（DRG）有效；对 PZ/GLFW 与 DST/Klei 窗口无效；`PostMessage` 对 WinForms 有效、对 PZ/DST 无效；键盘 `keybd_event` 对 WinForms/UE（DRG）有效。
+
+## 4. v1.9 补记：管理器「未知游戏」流程 + 通用 EOS 基座（2026-12-29）
+
+- v1.9 起不用手写 preset 也能在管理器里试：未知游戏 →「分析这个游戏」→ 推荐方法 →「自动尝试（推荐）」（S1/S2/S3 装 `steam-base-v1.zip`；S4 装新增的通用 `eos-base-v1.zip`；S6 仅离线 steam-base；S5/S7 不建议）→「启动游戏」/「卸载 / 还原」/「保存为预设草稿」；另有「手动尝试…」（5 种方法、可改 `target_dir`/AppID/自选组件 zip）。详见 `docs/manager.md` §16、`docs/universal-method.md` §10；截图 `docs/unknown-game-flow-*.png`。
+- 本机验证用的是 `Worst Class Ever` 轻量副本（S6）和假 S4 目录（EOS 哑文件）：装/卸后原版文件 sha256 一致；真实 S4 游戏（Ready Or Not / Subnautica 2）上的 EOS 效果留待后续。

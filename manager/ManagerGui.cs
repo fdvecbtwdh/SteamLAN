@@ -98,7 +98,9 @@ namespace SteamLAN
             bool scan = false, install = false, uninstall = false;
             bool radminStatus = false, radminInstall = false, radminDownload = false;
             bool showVersion = false, checkUpdate = false, analyse = false, json = false;
+            bool tryFlow = false, dryRun = false, savePreset = false;
             string dir = null, nick = null, game = null, comps = null, outPath = null, appid = null;
+            string method = null, componentZip = null, targetDir = null, gameName = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string al = args[i].ToLowerInvariant();
@@ -112,6 +114,13 @@ namespace SteamLAN
                 else if (al == "--version") showVersion = true;
                 else if (al == "--check-update") checkUpdate = true;
                 else if (al == "--analyse" || al == "--analyze") analyse = true;
+                else if (al == "--try") tryFlow = true;
+                else if (al == "--dry-run") dryRun = true;
+                else if (al == "--save-preset") savePreset = true;
+                else if (al == "--method" && i + 1 < args.Length) method = args[++i];
+                else if (al == "--component-zip" && i + 1 < args.Length) componentZip = args[++i];
+                else if (al == "--target-dir" && i + 1 < args.Length) targetDir = args[++i];
+                else if (al == "--name" && i + 1 < args.Length) gameName = args[++i];
                 else if (al == "--json") json = true;
                 else if (al == "--appid" && i + 1 < args.Length) appid = args[++i];
                 else if (al == "--dir" && i + 1 < args.Length) dir = args[++i];
@@ -231,6 +240,79 @@ namespace SteamLAN
                 {
                     if (json) Console.WriteLine("{\"ok\": false, \"error\": \"" + GameAnalysis.JsonEscape(ex.Message) + "\"}");
                     else Console.WriteLine("[analyse] ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+            if (tryFlow)
+            {
+                try
+                {
+                    string adir = dir;
+                    string aappid = appid;
+                    if (string.IsNullOrEmpty(adir) && !string.IsNullOrEmpty(aappid))
+                    {
+                        List<GameItem> all = Core.ScanGames(new List<Preset>());
+                        foreach (GameItem it in all)
+                            if (string.Equals(it.AppId, aappid, StringComparison.OrdinalIgnoreCase)) { adir = it.Dir; break; }
+                        if (string.IsNullOrEmpty(adir)) throw new Exception("Steam 库里找不到 AppID " + aappid + " 的游戏（可用 --dir 直接指定目录）");
+                    }
+                    if (string.IsNullOrEmpty(adir)) adir = Environment.GetEnvironmentVariable("STEAMLAN_GAME_DIR");
+                    if (string.IsNullOrEmpty(adir)) throw new Exception("请用 --dir <游戏目录> 指定（或 --appid <id> / 设 STEAMLAN_GAME_DIR）");
+                    if (!Directory.Exists(adir)) throw new Exception("目录不存在：" + adir);
+                    adir = Path.GetFullPath(adir);
+                    bool fetchStore = true;
+                    string nos = Environment.GetEnvironmentVariable("STEAMLAN_ANALYSE_NO_STORE");
+                    if (!string.IsNullOrEmpty(nos) && nos.Trim() == "1") fetchStore = false;
+                    string aname = gameName;
+                    if (string.IsNullOrEmpty(aname)) aname = Path.GetFileName(adir.TrimEnd('\\', '/'));
+                    GameAnalysis res = GameAnalyzer.Analyse(adir, aappid, fetchStore);
+                    Console.WriteLine("[try] dir=" + adir);
+                    Console.WriteLine("[try] method=" + res.Method + " confidence=" + res.Confidence + "% engine=" + res.Engine);
+                    Console.WriteLine("[try] recommend=" + res.Recommend + " " + res.RecommendText);
+                    Console.WriteLine("[try] steam_api_dir=" + (res.SteamApiDir.Length > 0 ? res.SteamApiDir : "(root)") +
+                                      " eos_dir=" + (res.EosDir.Length > 0 ? res.EosDir : "(root)") +
+                                      " main_exe=" + (res.MainExe.Length > 0 ? res.MainExe : "(unknown)"));
+                    string req = string.IsNullOrEmpty(method) ? "recommended" : method.Trim().ToLowerInvariant();
+                    if (req == "manual")
+                    {
+                        if (string.IsNullOrEmpty(componentZip)) throw new Exception("--method manual 需要 --component-zip <组件 zip 路径>");
+                        Console.WriteLine("[try] plan: manual component zip=" + componentZip);
+                        if (dryRun) { Console.WriteLine("[try] OK (dry-run)"); return 0; }
+                        TryFlow.InstallZip(res, adir, aname, componentZip, appid, nick, delegate(int p, string m) { Console.WriteLine("[try] " + m); });
+                        Console.WriteLine("[try] OK");
+                        return 0;
+                    }
+                    string mk = TryFlow.ResolveMethod(res, req);
+                    if (mk.Length == 0) throw new Exception("未知 --method：" + req + "（可用 recommended|s1|s2|s3|steam|s4|eos|offline|s6|manual|none）");
+                    if (mk == "none")
+                    {
+                        Console.WriteLine("[try] SKIPPED: " + res.RecommendText);
+                        return 2;
+                    }
+                    string tdir = targetDir ?? (mk == "eos" ? res.EosDir : res.SteamApiDir);
+                    Console.WriteLine("[try] plan: " + TryFlow.MethodLabel(mk) + " target_dir=" + (string.IsNullOrEmpty(tdir) ? "(root)" : tdir));
+                    if (dryRun)
+                    {
+                        if (savePreset)
+                        {
+                            string dd = TryFlow.SaveDraft(res, adir, aname);
+                            Console.WriteLine("[try] draft=" + dd);
+                        }
+                        Console.WriteLine("[try] OK (dry-run)");
+                        return 0;
+                    }
+                    TryFlow.Install(res, adir, aname, mk, targetDir, appid, nick, delegate(int p, string m) { Console.WriteLine("[try] " + m); });
+                    if (savePreset)
+                    {
+                        string dd = TryFlow.SaveDraft(res, adir, aname);
+                        Console.WriteLine("[try] draft=" + dd);
+                    }
+                    Console.WriteLine("[try] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[try] ERROR: " + ex.Message);
                     return 1;
                 }
             }
@@ -1546,6 +1628,7 @@ namespace SteamLAN
                 try
                 {
                     List<Preset> list = LoadFromBase(b);
+                    TryFlow.MergeDrafts(list);   // v1.9: local preset drafts (%APPDATA%\SteamLAN\presets)
                     sourceUsed = b;
                     SetLastGoodBase(b);
                     return list;
@@ -1560,6 +1643,8 @@ namespace SteamLAN
             if (error.Length > 260) error = error.Substring(0, 260) + "…";
             return new List<Preset>();
         }
+
+        public static Preset ParsePresetPublic(Dictionary<string, object> d) { return ParsePreset(d); }
 
         static Preset ParsePreset(Dictionary<string, object> d)
         {
@@ -1966,7 +2051,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.8";
+        public const string Version = "1.9";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -4253,17 +4338,20 @@ namespace SteamLAN
             UpdateUi();
             string adir = it.Dir;
             string aappid = it.AppId ?? "";
+            string aname = it.Name ?? "";
+            bool unknown = it.Preset == null || !it.Preset.IsSupported;
+            string knownExe = it.Preset != null ? (it.Preset.GameExe ?? "") : "";
             ThreadPool.QueueUserWorkItem(delegate(object st)
             {
                 GameAnalysis res = null;
                 Exception err = null;
                 try { res = GameAnalyzer.Analyse(adir, aappid, true); }
                 catch (Exception ex) { err = ex; }
-                UiInvoke(delegate { AnalyseFinished(res, err); });
+                UiInvoke(delegate { AnalyseFinished(res, err, adir, aname, aappid, unknown, knownExe); });
             });
         }
 
-        void AnalyseFinished(GameAnalysis res, Exception err)
+        void AnalyseFinished(GameAnalysis res, Exception err, string dir, string name, string appId, bool unknown, string knownExe)
         {
             if (IsDisposed) return;
             _analyseBusy = false;
@@ -4273,10 +4361,18 @@ namespace SteamLAN
                 UpdateUi();
                 return;
             }
-            SetStatus("✓ 分析完成：" + res.Method + "（" + res.Confidence + "%）—— 见弹窗", P.Good);
+            SetStatus("✓ 分析完成：" + res.Method + "（" + res.Confidence + "%）" +
+                      (unknown ? " · 推荐：" + TryFlow.MethodLabel(res.Recommend) : "") + " —— 见弹窗", P.Good);
             UpdateUi();
-            using (AnalyseDialog dlg = new AnalyseDialog(res))
+            bool changed = false, draft = false;
+            using (AnalyseDialog dlg = new AnalyseDialog(res, dir, name, appId, unknown, knownExe))
+            {
                 dlg.ShowDialog(this);
+                changed = dlg.Changed;
+                draft = dlg.DraftSaved;
+            }
+            if (draft) { OnRescan(); }
+            else if (changed) { UpdateUi(); }
         }
 
         // ------------------------------------------------- settings / update (v1.4)
@@ -5657,8 +5753,8 @@ namespace SteamLAN
                 }
                 else if (sel.Preset == null)
                 {
-                    DrawWrapped(g, "这个游戏还没有 SteamLAN 预设（未支持）。\n以后新增游戏 = 在仓库 presets/ 里加一个 <id>.json 并登记到 presets/index.json + 发布组件资产，管理器会自动识别。",
-                        _fSmall, new Rectangle(S(358), S(152), S(404), S(56)), P.Sub);
+                    DrawWrapped(g, "这个游戏还没有 SteamLAN 预设（未知 / 未支持）。\n点下方「分析这个游戏」→ 看引擎/联网库判型（S1–S7）与推荐方法 → 「自动尝试（推荐）」或「手动尝试…」一键装基座（可一键卸载还原）；成功后可存为本地预设草稿。\n（空间不够时可直接在已安装目录上试，装前自动备份、可还原。）",
+                        _fSmall, new Rectangle(S(358), S(152), S(404), S(86)), P.Sub);
                 }
                 else if (sel.Planned)
                 {
@@ -6221,11 +6317,13 @@ namespace SteamLAN
     }
 
     // ------------------------------------------------------------ analyse dialog
-    // v1.7: 静态侦察结果弹窗（只读报告：判型 + 置信度 + 证据清单 + 商店类别）。
+    // v1.9: 静态侦察结果 + 「未知游戏」尝试面板：
+    //   自动尝试（推荐方法）/ 手动尝试… / 卸载还原 / 启动游戏 / 保存为预设草稿。
+    // For a supported preset (unknownGame=false) it stays a read-only report.
     class AnalyseDialog : Form
     {
-        const int LOGIC_W = 640;
-        const int LOGIC_H = 560;
+        const int LOGIC_W = 680;
+        const int LOGIC_H = 660;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -6233,16 +6331,30 @@ namespace SteamLAN
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
         GameAnalysis _res;
+        string _dir, _name, _appId, _gameExe;
+        bool _unknown;
         float _s = 1f;
         TextBox _txt;
-        FlatButton _btnClose;
+        FlatButton _btnAuto, _btnManual, _btnUninstall, _btnLaunch, _btnSave, _btnClose;
         Font _fTitle, _fBody, _fSmall, _fButton, _fBadge;
         RectangleF _badgeRect;
+        bool _busy;
+        string _status = "";
+        Color _statusColor = P.Sub;
+        const string DefaultStatus = "";
 
-        public AnalyseDialog(GameAnalysis res)
+        public bool Changed;      // installed / uninstalled something
+        public bool DraftSaved;   // local preset draft written
+
+        public AnalyseDialog(GameAnalysis res, string dir, string name, string appId, bool unknownGame, string knownExe)
         {
             _res = res;
-            Text = "静态侦察结果";
+            _dir = dir ?? "";
+            _name = name ?? "";
+            _appId = appId ?? "";
+            _unknown = unknownGame;
+            _gameExe = unknownGame ? (res != null ? res.MainExe : "") : (knownExe ?? "");
+            Text = unknownGame ? "分析 / 尝试未知游戏" : "静态侦察结果";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
@@ -6279,23 +6391,88 @@ namespace SteamLAN
             _txt.Text = report;
             Controls.Add(_txt);
 
-            _btnClose = new FlatButton();
-            _btnClose.Caption = "关闭";
-            _btnClose.Font = _fButton;
-            _btnClose.Radius = 9f;
-            _btnClose.Accent = true;
+            _btnAuto = MakeBtn("自动尝试（推荐）", true);
+            _btnAuto.Click += delegate(object s, EventArgs e) { OnAuto(); };
+            _btnManual = MakeBtn("手动尝试…", false);
+            _btnManual.Click += delegate(object s, EventArgs e) { OnManual(); };
+            _btnUninstall = MakeBtn("卸载 / 还原", false);
+            _btnUninstall.Click += delegate(object s, EventArgs e) { OnUninstall(); };
+            _btnLaunch = MakeBtn("启动游戏", false);
+            _btnLaunch.Click += delegate(object s, EventArgs e) { OnLaunch(); };
+            _btnSave = MakeBtn("保存为预设草稿", false);
+            _btnSave.Click += delegate(object s, EventArgs e) { OnSave(); };
+            _btnClose = MakeBtn("关闭", true);
             _btnClose.Click += delegate(object s, EventArgs e) { Close(); };
-            Controls.Add(_btnClose);
+
+            if (_res != null) SetStatus(_res.RecommendText ?? "", P.Sub);
+        }
+
+        FlatButton MakeBtn(string caption, bool accent)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = caption;
+            b.Font = _fButton;
+            b.Radius = 9f;
+            if (accent) b.Accent = true;
+            Controls.Add(b);
+            return b;
         }
 
         int S(int v) { return (int)Math.Round(v * _s); }
         float SF(float v) { return v * _s; }
+
+        void InvokeUi(Action a)
+        {
+            try { if (!IsDisposed && IsHandleCreated) BeginInvoke(a); } catch { }
+        }
+
+        void SetStatus(string text, Color color)
+        {
+            _status = text ?? "";
+            _statusColor = color;
+            try { Invalidate(); } catch { }
+        }
+
+        bool IsInstalled()
+        {
+            try { return TryFlow.InstalledIds(_dir).Count > 0; } catch { return false; }
+        }
+
+        void RefreshState()
+        {
+            bool installed = IsInstalled();
+            if (_unknown)
+            {
+                bool canTry = _res != null && (_res.Recommend ?? "none") != "none";
+                _btnAuto.Visible = true;
+                _btnManual.Visible = true;
+                _btnUninstall.Visible = installed;
+                _btnSave.Visible = true;
+                _btnAuto.Enabled = !_busy && canTry && !string.IsNullOrEmpty(_res.MainExe);
+                _btnManual.Enabled = !_busy && !string.IsNullOrEmpty(_res.MainExe);
+                _btnUninstall.Enabled = !_busy && installed;
+                _btnSave.Enabled = !_busy;
+                _btnAuto.Caption = _busy ? "正在处理…" : (canTry ? "自动尝试（推荐）" : "自动尝试（不推荐）");
+            }
+            else
+            {
+                _btnAuto.Visible = false;
+                _btnManual.Visible = false;
+                _btnUninstall.Visible = false;
+                _btnSave.Visible = false;
+            }
+            _btnLaunch.Visible = !string.IsNullOrEmpty(_gameExe);
+            _btnLaunch.Enabled = !_busy && !string.IsNullOrEmpty(_gameExe);
+            _btnClose.Enabled = !_busy;
+            Invalidate();
+        }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
             ApplyLayout();
+            RefreshState();
         }
 
         void ApplyLayout()
@@ -6308,8 +6485,13 @@ namespace SteamLAN
                     Region = new Region(gp);
             }
             catch { }
-            _txt.Bounds = new Rectangle(S(24), S(126), S(592), S(370));
-            _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(508), S(90), S(36));
+            _txt.Bounds = new Rectangle(S(24), S(150), S(632), S(300));
+            _btnAuto.Bounds = new Rectangle(S(24), S(508), S(196), S(36));
+            _btnManual.Bounds = new Rectangle(S(228), S(508), S(120), S(36));
+            _btnUninstall.Bounds = new Rectangle(S(356), S(508), S(120), S(36));
+            _btnLaunch.Bounds = new Rectangle(S(484), S(508), S(120), S(36));
+            _btnSave.Bounds = new Rectangle(S(24), S(554), S(170), S(36));
+            _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(554), S(90), S(36));
             ResumeLayout(false);
             Invalidate();
         }
@@ -6328,12 +6510,166 @@ namespace SteamLAN
         {
             if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter)
             {
-                Close();
+                if (!_busy) Close();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
             }
             base.OnKeyDown(e);
+        }
+
+        // ------------------------------------------------------------ actions
+        void Progress(int p, string msg)
+        {
+            InvokeUi(delegate { if (!IsDisposed) SetStatus(msg, P.Sub); });
+        }
+
+        void FinishInstall(Exception err)
+        {
+            if (IsDisposed) return;
+            _busy = false;
+            if (err != null)
+            {
+                SetStatus("✗ 尝试失败：" + err.Message, P.Err);
+            }
+            else
+            {
+                Changed = true;
+                SetStatus("✓ 已安装基座（可一键「卸载 / 还原」回原版）。点「启动游戏」试试，成功后「保存为预设草稿」。", P.Good);
+            }
+            RefreshState();
+        }
+
+        void OnAuto()
+        {
+            if (_busy || _res == null) return;
+            string mk = _res.Recommend ?? "none";
+            if (mk == "none") { SetStatus(_res.RecommendText ?? "不建议尝试。", P.Warn); return; }
+            if (string.IsNullOrEmpty(_res.MainExe)) { SetStatus("✗ 找不到游戏主 exe（无法安装）。", P.Err); return; }
+            string autoApp = string.IsNullOrEmpty(_res.AppId) ? (_appId ?? "") : _res.AppId;
+            if (string.IsNullOrEmpty(autoApp)) { SetStatus("未检测到 Steam AppID：请点「手动尝试…」填写 AppID（或用 Steam 库里带 AppID 的条目）。", P.Warn); return; }
+            _busy = true;
+            SetStatus("正在安装：" + TryFlow.MethodLabel(mk) + "…", P.Sub);
+            RefreshState();
+            GameAnalysis res = _res;
+            string dir = _dir, name = _name;
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                try { TryFlow.Install(res, dir, name, mk, null, autoApp, Core.DefaultNick(), Progress); }
+                catch (Exception ex) { err = ex; }
+                InvokeUi(delegate { FinishInstall(err); });
+            });
+        }
+
+        void OnManual()
+        {
+            if (_busy || _res == null) return;
+            if (string.IsNullOrEmpty(_res.MainExe)) { SetStatus("✗ 找不到游戏主 exe（无法安装）。", P.Err); return; }
+            using (ManualTryDialog dlg = new ManualTryDialog(_res))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (dlg.Choice == 4) { SetStatus("已取消：不安装，只看分析结论。", P.Sub); return; }
+                if (dlg.Choice == 5)
+                {
+                    string zip = dlg.ZipPath;
+                    _busy = true;
+                    SetStatus("正在安装手动选择的组件包：" + zip + "…", P.Sub);
+                    RefreshState();
+                    GameAnalysis res = _res; string dir = _dir, name = _name; string dlgApp = dlg.AppId;
+                    ThreadPool.QueueUserWorkItem(delegate(object st)
+                    {
+                        Exception err = null;
+                        try { TryFlow.InstallZip(res, dir, name, zip, dlgApp, Core.DefaultNick(), Progress); }
+                        catch (Exception ex) { err = ex; }
+                        InvokeUi(delegate { FinishInstall(err); });
+                    });
+                    return;
+                }
+                string mk = dlg.Choice == 1 ? "offline" : (dlg.Choice == 2 ? "steam" : "eos");
+                string tdir = dlg.TargetDir;
+                string dlgApp2 = dlg.AppId;
+                _busy = true;
+                SetStatus("正在安装：" + TryFlow.MethodLabel(mk) + "…", P.Sub);
+                RefreshState();
+                GameAnalysis res2 = _res; string dir2 = _dir, name2 = _name;
+                ThreadPool.QueueUserWorkItem(delegate(object st)
+                {
+                    Exception err = null;
+                    try { TryFlow.Install(res2, dir2, name2, mk, tdir, dlgApp2, Core.DefaultNick(), Progress); }
+                    catch (Exception ex) { err = ex; }
+                    InvokeUi(delegate { FinishInstall(err); });
+                });
+            }
+        }
+
+        void OnUninstall()
+        {
+            if (_busy || !IsInstalled()) return;
+            _busy = true;
+            SetStatus("正在卸载 / 还原…", P.Sub);
+            RefreshState();
+            string dir = _dir;
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Exception err = null;
+                try { TryFlow.UninstallAll(dir, Progress); }
+                catch (Exception ex) { err = ex; }
+                InvokeUi(delegate
+                {
+                    if (IsDisposed) return;
+                    _busy = false;
+                    if (err != null) SetStatus("✗ 卸载失败：" + err.Message, P.Err);
+                    else { Changed = true; SetStatus("✓ 已卸载并还原原版文件（原版 steam_api64.dll 已恢复）。", P.Good); }
+                    RefreshState();
+                });
+            });
+        }
+
+        void OnLaunch()
+        {
+            if (_busy) return;
+            try
+            {
+                if (!TryFlow.LaunchGame(_dir, _gameExe))
+                {
+                    SetStatus("✗ 启动失败：找不到 " + _gameExe, P.Err);
+                    return;
+                }
+                SetStatus("已启动游戏：" + _gameExe + "（进去看看是否能离线进菜单 / 多人）", P.Sub);
+            }
+            catch (Exception ex) { SetStatus("✗ 启动失败：" + ex.Message, P.Err); }
+        }
+
+        void OnSave()
+        {
+            if (_busy) return;
+            try
+            {
+                string path = TryFlow.SaveDraft(_res, _dir, _name);
+                DraftSaved = true;
+                SetStatus("✓ 已保存本地预设草稿：\n" + path + "\n（把该文件放入仓库 presets/<id>.json 并登记 presets/index.json 即可贡献；下次启动生效）", P.Good);
+            }
+            catch (Exception ex) { SetStatus("✗ 保存草稿失败：" + ex.Message, P.Err); }
+        }
+
+        // -------------------------------------------------------------- paint
+        void DrawWrapped(Graphics g, string text, Font font, Rectangle rect, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string[] paras = text.Replace("\r", "").Split('\n');
+            int y = rect.Y;
+            int lineH = TextRenderer.MeasureText(g, "Ag国", font).Height;
+            foreach (string para in paras)
+            {
+                if (y + lineH > rect.Bottom + 2) break;
+                Rectangle r = new Rectangle(rect.X, y, rect.Width, rect.Bottom - y);
+                TextRenderer.DrawText(g, para, font, r, color, TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                Size sz = TextRenderer.MeasureText(g, para, font, new Size(rect.Width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                int h = sz.Height;
+                if (h < lineH) h = lineH;
+                y += h;
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -6345,9 +6681,10 @@ namespace SteamLAN
             using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
             using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
 
-            string title = "静态侦察（只读）";
-            if (_res != null && !string.IsNullOrEmpty(_res.Engine)) title += " · 引擎 " + _res.Engine;
-            TextRenderer.DrawText(g, title, _fTitle, new Rectangle(S(24), S(16), S(592), S(30)), P.Text,
+            string title = (_unknown ? "分析 / 尝试未知游戏" : "静态侦察（只读）");
+            if (!string.IsNullOrEmpty(_name)) title += " — " + _name;
+            if (_res != null && !string.IsNullOrEmpty(_res.Engine)) title += " · " + _res.Engine;
+            TextRenderer.DrawText(g, title, _fTitle, new Rectangle(S(24), S(14), S(632), S(30)), P.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
 
             // verdict badge
@@ -6358,16 +6695,267 @@ namespace SteamLAN
             else if (method == "S4") badgeCol = P.PlannedBlue;
             string badge = method + " · " + (_res != null ? _res.Confidence + "%" : "");
             Size bs = TextRenderer.MeasureText(g, badge, _fBadge);
-            _badgeRect = new RectangleF(SF(24f), SF(56f), bs.Width + SF(22f), SF(30f));
+            _badgeRect = new RectangleF(SF(24f), SF(50f), bs.Width + SF(22f), SF(28f));
             using (GraphicsPath bp = P.RoundRect(_badgeRect, SF(9f)))
             using (SolidBrush b = new SolidBrush(badgeCol)) g.FillPath(b, bp);
             TextRenderer.DrawText(g, badge, _fBadge, Rectangle.Round(_badgeRect), P.AccentText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
 
             string reason = _res != null ? (_res.Reason ?? "") : "";
-            Rectangle rr = new Rectangle(S(24) + (int)_badgeRect.Width + S(12), S(56), S(592) - (int)_badgeRect.Width - S(12), S(54));
-            TextRenderer.DrawText(g, reason, _fBody, rr, P.Sub,
-                TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            Rectangle rr = new Rectangle(S(24) + (int)_badgeRect.Width + S(12), S(48), S(632) - (int)_badgeRect.Width - S(12), S(50));
+            DrawWrapped(g, reason, _fSmall, rr, P.Sub);
+
+            // recommendation line
+            string rec = _res != null ? (_res.RecommendText ?? "") : "";
+            Color recCol = P.Good;
+            if (_res != null && (_res.Recommend == "none")) recCol = P.Warn;
+            if (_unknown) DrawWrapped(g, rec, _fBody, new Rectangle(S(24), S(104), S(632), S(40)), recCol);
+
+            // report field frame (the TextBox sits inside)
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(150f), SF(632f), SF(300f)), SF(10f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+            }
+            // status line
+            Color sc = _statusColor;
+            if (_status.Length > 0) DrawWrapped(g, _status, _fSmall, new Rectangle(S(24), S(456), S(632), S(46)), sc);
+        }
+    }
+
+    // ------------------------------------------------------- manual try dialog (v1.9)
+    // 手动尝试：自己选方法（仅离线 / 离线+局域网 / EOS 基座 / 不装 / 自行选组件 zip）
+    // 和落点 target_dir（相对游戏目录，可空 = 根目录）。
+    class ManualTryDialog : Form
+    {
+        const int LOGIC_W = 600;
+        const int LOGIC_H = 470;
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        GameAnalysis _res;
+        float _s = 1f;
+        RadioButton _rbOffline, _rbSteam, _rbEos, _rbNone, _rbZip;
+        TextBox _txtTarget, _txtZip, _txtAppId;
+        FlatButton _btnBrowse, _btnOk, _btnCancel;
+        Font _fTitle, _fBody, _fSmall, _fButton;
+        string _dirDefaultSteam, _dirDefaultEos;
+        int _targetLabelY;
+
+        public int Choice = 0;       // 1 offline, 2 steam, 3 eos, 4 none, 5 zip
+        public string TargetDir = "";
+        public string ZipPath = "";
+        public string AppId = "";
+        int _appIdLabelY;
+
+        public ManualTryDialog(GameAnalysis res)
+        {
+            _res = res;
+            _dirDefaultSteam = res != null ? (res.SteamApiDir ?? "") : "";
+            _dirDefaultEos = res != null ? (res.EosDir ?? "") : "";
+            Text = "手动尝试";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+            _fBody = new Font("Microsoft YaHei UI", 9.5f);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f);
+            _fButton = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+
+            _rbOffline = MakeRadio("仅离线（steam-base 离线身份；原生 LAN/IP 直连可直接用）", true);
+            _rbSteam = MakeRadio("离线 + 局域网（steam-base：gbe_fork 离线身份 + 局域网大厅/P2P）", false);
+            _rbEos = MakeRadio("EOS 基座（EOS-Reimagined 分叉，替换 EOSSDK-Win64-Shipping.dll）", false);
+            _rbNone = MakeRadio("不装，只看分析结论", false);
+            _rbZip = MakeRadio("自行选择组件文件（带 manifest.json 的组件 zip）", false);
+            _rbSteam.CheckedChanged += delegate(object s, EventArgs e) { if (_rbSteam.Checked) _txtTarget.Text = _dirDefaultSteam; };
+            _rbEos.CheckedChanged += delegate(object s, EventArgs e) { if (_rbEos.Checked) _txtTarget.Text = _dirDefaultEos; };
+            _rbOffline.CheckedChanged += delegate(object s, EventArgs e) { if (_rbOffline.Checked) _txtTarget.Text = _dirDefaultSteam; };
+
+            _txtTarget = new TextBox();
+            _txtTarget.BackColor = P.Field;
+            _txtTarget.ForeColor = P.Text;
+            _txtTarget.BorderStyle = BorderStyle.FixedSingle;
+            _txtTarget.Font = _fBody;
+            _txtTarget.Text = _dirDefaultSteam;
+            Controls.Add(_txtTarget);
+
+            _txtZip = new TextBox();
+            _txtZip.BackColor = P.Field;
+            _txtZip.ForeColor = P.Text;
+            _txtZip.BorderStyle = BorderStyle.FixedSingle;
+            _txtZip.Font = _fBody;
+            Controls.Add(_txtZip);
+
+            _txtAppId = new TextBox();
+            _txtAppId.BackColor = P.Field;
+            _txtAppId.ForeColor = P.Text;
+            _txtAppId.BorderStyle = BorderStyle.FixedSingle;
+            _txtAppId.Font = _fBody;
+            _txtAppId.Text = res != null ? (res.AppId ?? "") : "";
+            Controls.Add(_txtAppId);
+
+            _btnBrowse = new FlatButton();
+            _btnBrowse.Caption = "浏览…";
+            _btnBrowse.Font = _fButton;
+            _btnBrowse.Radius = 8f;
+            _btnBrowse.Click += delegate(object s, EventArgs e) { OnBrowse(); };
+            Controls.Add(_btnBrowse);
+
+            _btnOk = new FlatButton();
+            _btnOk.Caption = "安装 / 确定";
+            _btnOk.Font = _fButton;
+            _btnOk.Radius = 9f;
+            _btnOk.Accent = true;
+            _btnOk.Click += delegate(object s, EventArgs e) { OnOk(); };
+            Controls.Add(_btnOk);
+
+            _btnCancel = new FlatButton();
+            _btnCancel.Caption = "取消";
+            _btnCancel.Font = _fButton;
+            _btnCancel.Radius = 9f;
+            _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(_btnCancel);
+        }
+
+        RadioButton MakeRadio(string caption, bool checked_)
+        {
+            RadioButton r = new RadioButton();
+            r.Text = caption;
+            r.Checked = checked_;
+            r.AutoSize = true;
+            r.ForeColor = P.Text;
+            r.BackColor = P.Card;
+            r.Font = _fBody;
+            r.TabStop = true;
+            Controls.Add(r);
+            return r;
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        void OnBrowse()
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Filter = "组件 zip (*.zip)|*.zip|所有文件 (*.*)|*.*";
+                dlg.Title = "选择组件文件（zip，内含 manifest.json）";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                _txtZip.Text = dlg.FileName;
+                _rbZip.Checked = true;
+            }
+        }
+
+        void OnOk()
+        {
+            if (_rbNone.Checked) { Choice = 4; DialogResult = DialogResult.OK; Close(); return; }
+            if (_rbZip.Checked)
+            {
+                if (!File.Exists(_txtZip.Text.Trim())) { _btnOk.Caption = "请选择 zip 文件"; return; }
+                Choice = 5;
+                AppId = _txtAppId.Text.Trim();
+                ZipPath = _txtZip.Text.Trim();
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+            Choice = _rbOffline.Checked ? 1 : (_rbSteam.Checked ? 2 : 3);
+            AppId = _txtAppId.Text.Trim();
+            TargetDir = _txtTarget.Text.Trim().Replace('\\', '/').Trim('/');
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+            int x = S(30), y = S(64), w = S(540);
+            _rbOffline.Location = new Point(x, y); y += S(34);
+            _rbSteam.Location = new Point(x, y); y += S(34);
+            _rbEos.Location = new Point(x, y); y += S(34);
+            _rbNone.Location = new Point(x, y); y += S(34);
+            _rbZip.Location = new Point(x, y); y += S(32);
+            _txtZip.Location = new Point(x, y); _txtZip.Size = new Size(S(440), S(24));
+            _btnBrowse.Bounds = new Rectangle(S(LOGIC_W - 30 - 84), y - S(2), S(84), S(28));
+            y += S(38);
+            _targetLabelY = y;
+            _txtTarget.Location = new Point(x, y + S(20)); _txtTarget.Size = new Size(S(540), S(24));
+            _appIdLabelY = y + S(56);
+            _txtAppId.Location = new Point(x, y + S(76)); _txtAppId.Size = new Size(S(200), S(24));
+            _btnOk.Bounds = new Rectangle(S(LOGIC_W - 30 - 100 - 10 - 90), S(LOGIC_H - 26 - 36), S(100), S(36));
+            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 30 - 90), S(LOGIC_H - 26 - 36), S(90), S(36));
+            ResumeLayout(false);
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                // only drag when clicking a non-control area (labels are painted, controls handle themselves)
+                if (e.Y < S(50) || e.Y > S(LOGIC_H) - S(70))
+                {
+                    ReleaseCapture();
+                    SendMessage(Handle, 0xA1, 0x2, 0);
+                }
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); e.Handled = true; return; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+            TextRenderer.DrawText(g, "手动尝试 — 选择方法与落点（可选）", _fTitle, new Rectangle(S(28), S(16), S(540), S(30)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "组件落点 target_dir（相对游戏目录；可空 = 根目录）", _fSmall,
+                new Rectangle(S(30), _targetLabelY, S(540), S(18)), P.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "Steam AppID（可选，写入 steam_settings/steam_appid.txt）", _fSmall,
+                new Rectangle(S(30), _appIdLabelY, S(540), S(18)), P.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "装前会自动备份原版文件；之后可在结果面板「卸载 / 还原」。", _fSmall,
+                new Rectangle(S(30), S(LOGIC_H) - S(58), S(400), S(18)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
     }
 

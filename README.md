@@ -9,7 +9,7 @@
 | **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化 + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE；Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v1.4 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
-## 下载 · SteamLAN 管理器（Windows，v1.6）
+## 下载 · SteamLAN 管理器（Windows，v1.9）
 
 管理器是个**薄客户端**（约 166 KB 的 C# WinForms 单文件 EXE，不内嵌任何 payload）：
 
@@ -18,9 +18,11 @@
 - **Radmin VPN 安装包**：不内嵌，运行时从 Famatech 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像）；下载信息在 [`presets/tools.json`](presets/tools.json)。
 - **自动更新**：启动时读仓库 [`manager/latest.json`](manager/latest.json)，有新版本会提示 `发现新版本 vX.Y · 立即更新`，点一下下载校验后替换自身并重启。\n- **国内网络 / GitHub 镜像兜底（v1.6）**：直连 GitHub 拉不下 presets、组件 zip、更新 exe 或 Radmin 镜像时，自动按 [`manager/mirrors.json`](manager/mirrors.json) 里的镜像（`gh-proxy.com` 等前缀镜像 + jsDelivr 等 raw CDN）重试并校验 size/sha256；标题栏「设置」里可切「自动 / 关闭 / 自定义前缀」。
 
+**未知游戏也能在软件里直接试（v1.9）**：左侧列表里没被支持的游戏也列出来（标「未支持」）→ 选中点「分析这个游戏」→ 弹窗给出引擎 / 联网库 / 判型（S1–S7）和**推荐方法** → 点「自动尝试（推荐）」或「手动尝试…」（仅离线 / 离线+局域网 / EOS 基座 / 自选组件 zip，可改落点与 AppID）→ 可直接对已安装目录安装（先自动备份、可一键「卸载 / 还原」）→ 成功后「保存为预设草稿」（`%APPDATA%\SteamLAN\presets`）。详见 [`docs/universal-method.md`](docs/universal-method.md) §10 与 [`docs/manager.md`](docs/manager.md) §16；CLI：`SteamLAN-Manager-v1.9.exe --try --dir <dir> --method recommended`。
+
 用法：
 
-1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v1.6.exe`，双击。
+1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v1.9.exe`，双击。
 2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets（和 `presets/tools.json`、`manager/latest.json`）→ 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）→ 检查管理器更新（有新版时标题栏右上角提示）。
 3. 选中 `Defilade` → 右栏上方是**核心组件卡片**，下方是可折叠的 **`MOD（2）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片右侧有「详情」看完整信息（作者/版本/大小/依赖/来源链接/完整说明）→ 勾选 → 点「安装所选（N）」：
    - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；
