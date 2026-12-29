@@ -1,13 +1,13 @@
-# SteamLAN 管理器 v1.6（使用说明）
+# SteamLAN 管理器 v1.10（使用说明）
 
-一个 **约 166 KB 的单文件 EXE**（薄客户端，免安装，.NET Framework 4.x 系统自带）：打开时扫本机 Steam 库 → 从 GitHub 拉兼容列表（`presets/`）、工具数据（`presets/tools.json`）与更新信息（`manager/latest.json`）→ 列出所有已装游戏并标出哪些受支持 → 勾选组件 / mod → 安装 / 卸载；窗口底部还会检测本机 **Radmin VPN**（已装/未装、运行中/未运行，可一键安装/运行）；启动时会异步检查管理器新版本。组件本体：带 `nexus` 配置的 mod 优先从 Nexus Mods 下载（需 API Key；失败/超时自动回退 GitHub Release 附件，校验 size / sha256）；Radmin VPN 安装包从官网下载（失败回退 GitHub 镜像）；新版本管理器 EXE 从 `manager/latest.json` 的 url/镜像下载；**都不内嵌**。
+一个 **约 115 KB 的单文件 EXE**（v1.10 起为压缩加载壳 stub，薄客户端，免安装，.NET Framework 4.x 系统自带）：打开时扫本机 Steam 库 → 从 GitHub 拉兼容列表（`presets/`）、工具数据（`presets/tools.json`）与更新信息（`manager/latest.json`）→ 列出所有已装游戏并标出哪些受支持 → 勾选组件 / mod → 安装 / 卸载；窗口底部还会检测本机 **Radmin VPN**（已装/未装、运行中/未运行，可一键安装/运行）；启动时会异步检查管理器新版本。组件本体：带 `nexus` 配置的 mod 优先从 Nexus Mods 下载（需 API Key；失败/超时自动回退 GitHub Release 附件，校验 size / sha256）；Radmin VPN 安装包从官网下载（失败回退 GitHub 镜像）；新版本管理器 EXE 从 `manager/latest.json` 的 url/镜像下载；**都不内嵌**。
 
-产物：`dist\SteamLAN-Manager-v1.6.exe`（脚本生成，不提交到 git）。
+产物：`dist\SteamLAN-Manager-v1.10.exe`（脚本生成，不提交到 git）。
 技术细节（presets schema、组件 manifest、怎么加新游戏、验证记录）见 [`docs/manager.md`](../docs/manager.md)；v1.0 旧版记录见 [`docs/installer.md`](../docs/installer.md)。
 
 ## 怎么用
 
-1. 双击 `SteamLAN-Manager-v1.6.exe`（免安装）。
+1. 双击 `SteamLAN-Manager-v1.10.exe`（免安装）。
 2. 左边是 Steam 库里的游戏：**已支持**（金色，如 Defilade）、**即将支持**（蓝色）、**未支持**（灰色，只是让你看到以后会扩）。
    扫不到 / 非 Steam 目录可以点左下的「选择目录…」；测试时可用环境变量 `STEAMLAN_GAME_DIR=<目录>` 指定（会作为「自定义目录」排在最前）。
    每次打开都会联网拉最新兼容列表；拉不到时右栏黄字会提示原因，离线可设 `STEAMLAN_PRESETS_BASE` 指向本地 `presets` 目录。

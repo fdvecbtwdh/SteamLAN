@@ -1,6 +1,6 @@
 # SteamLAN 管理器（v1.7，薄客户端）
 
-> 日期：2026-12-29（v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
+> 日期：2026-12-29（v1.10：压缩加载壳 stub 打包——118,272 B / 约 115.5 KB（v1.9 242,688 B），功能不变，图标/清单在 stub，详见 §17。v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
@@ -381,13 +381,13 @@ SteamLAN-Manager-v1.4.exe --check-update                                    # �
 ### 7.1 管理器 EXE
 
 ```powershell
-python manager\build_manager.py
+python manager\build_manager.py              # 两段构建：inner.exe -> raw deflate -> stub（v1.10 起）
+python manager\build_manager.py --no-stub    # 调试用：直接构建未压缩的 inner.exe
 # 可选：--csc <csc.exe>  --out <输出路径>
 ```
 
-- 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；参数 `/target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:manager\app.manifest /win32icon:manager\assets\steamlan.ico`，引用 `System`、`System.Core`、`System.Drawing`、`System.Windows.Forms`、`System.IO.Compression`、`System.IO.Compression.FileSystem`、`System.Web.Extensions`。
-- 输出 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节）。csc 产物非确定性：同一份源码每次 sha256 不同（v1.6 记录 `7c331e2b0f637017b1bb1b74ba054cea32e3bf532ba5fb3ecc532011ab66ac76`；重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
-- 源码：`manager/ManagerGui.cs`（约 6,000 行，C# 5）、`manager/mirrors.json`（v1.6 镜像列表）、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
+- 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；v1.10 起是**两段构建**（先 `inner.exe` 再 deflate 再 `stub`，见 §17）：输出 `dist\SteamLAN-Manager-v1.10.exe` = **118,272 字节**（stub）。csc 产物非确定性：同一份源码每次 sha256 不同（重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
+- 源码：`manager/ManagerGui.cs`、`manager/GameAnalyzer.cs`、`manager/TryFlow.cs`（C# 5）、`manager/Loader.cs`（v1.10 加载壳 stub）、`manager/mirrors.json`、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
 
 ### 7.2 组件 zip（Defilade）
 
@@ -1197,3 +1197,45 @@ SteamLAN-Manager-v1.9.exe --try --dir <游戏目录> [--appid <id>] [--name <名
 - GUI（`STEAMLAN_GAME_DIR=F:\SteamLANTest\try_wce_test` + 本地 presets/dist）：主窗口列出未支持的自定义目录 → 点「分析这个游戏」→ 弹窗显示 `S6 · 64%` / 推荐「仅离线」/ 证据（`docs/unknown-game-flow-analyse.png`）→ 点「自动尝试（推荐）」→ 8 s 内装好（proxy 470,528 / appid 5175310 / `SteamLAN_lan.json`，状态绿字，`docs/unknown-game-flow-installed.png`）→ 点「卸载 / 还原」→ `steam_api64.dll` sha256 回到 `A44E5537…`、`SteamLAN_lan.json` 删除 → 点「保存为预设草稿」→ `%APPDATA%\SteamLAN\presets\try-wce-test.json` 生成（`appid=5175310, method=S6, engine=Unity, target_dir=Worst Class Ever_Data/Plugins/x86_64`，`docs/unknown-game-flow-draft.png`）；「手动尝试…」弹窗打开正常（5 个选项 + `target_dir` + AppID + zip 浏览，`docs/unknown-game-flow-manual.png`）。
 - 截图：`docs/unknown-game-flow-analyse.png`、`unknown-game-flow-installed.png`、`unknown-game-flow-draft.png`、`unknown-game-flow-manual.png`（测试用副本与草稿已删；正版目录未动）。
 - **未验证**：`启动游戏` 按钮真启动（代码走 `Process.Start`，未点）；本地草稿合并后列表显示/用卡片安装（`--scan` 未单独看，`PresetClient.Load` 逻辑同远程 preset）；`EOS 基座` 在真实 S4 游戏上的效果（仅哑目录验证装/卸）；手动选 zip 安装的 GUI 路径（CLI 验证过同一 `TryFlow.InstallZip`）；`AnalyseDialog` 的 `ProcessCount/IsGameDir` 对无 root exe 的未知游戏会失败（提示 `找不到游戏主 exe`，属预期）。
+
+## 17. v1.10：构建 = 压缩加载壳（stub）
+
+> 2026-12-29。体积 **242,688 B（v1.9）→ 118,272 B（v1.10，约 115.5 KB，-51%）**，功能不减。代码：`manager/Loader.cs`（新增）、`manager/build_manager.py`（两段构建 + `--no-stub`）；版本串 `Core.Version = "1.10"`。
+
+### 17.1 结构
+
+```
+dist\SteamLAN-Manager-v1.10.exe  = stub（118,272 B）
+├─ .text   Loader.Main：读自己的 manifest resource "payload.bin"
+│           → DeflateStream 解压 → Assembly.Load(byte[]) → invoke 内层 EntryPoint(string[] args) → 返回 int 退出码
+├─ .rsrc   win32icon = manager/assets/steamlan.ico（原 7 个尺寸不变）
+│          win32manifest = manager/app.manifest（DPI / UAC 清单）
+│          resource "payload.bin" = raw deflate（zlib wbits=-15, level 9）压缩的 inner.exe
+```
+
+`python manager\build_manager.py` 两步（中间文件在临时目录，构建完清理）：
+
+1. **inner.exe**：`csc /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:<tmp>\inner.exe` 编译 `ManagerGui.cs + GameAnalyzer.cs + TryFlow.cs`（**不带** `/win32icon`、`/win32manifest`）→ 219,136 B。
+2. **payload.bin**：Python 标准库 `zlib.compressobj(9, zlib.DEFLATED, -15)`（raw deflate，和 .NET `DeflateStream` 匹配）压缩 inner.exe → 90,545 B。
+3. **stub**：`csc /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32icon:manager\assets\steamlan.ico /win32manifest:manager\app.manifest /out:dist\SteamLAN-Manager-v1.10.exe /resource:<tmp>\payload.bin,payload.bin` 编译 `manager/Loader.cs`。
+
+`--no-stub`：跳过压缩/stub，直接产出未压缩 inner.exe（带图标/清单，~242 KB，仅供调试；发布不用）。
+
+### 17.2 为什么这样仍然正常
+
+- **图标放 stub**：资源管理器文件图标、窗口/对话框图标（`Icon.ExtractAssociatedIcon(Core.ExePath())`，`Core.ExePath()` = `Process.GetCurrentProcess().MainModule.FileName` → stub 路径）都从 stub 取；实测 `ExtractAssociatedIcon` 取出的 32×32 图标像素与 v1.9 完全一致。inner 里不重复放图标省 ~22 KB。
+- **清单在 stub**：DPI 感知 / UAC `asInvoker` 清单也在 stub 上（进程级，内层同样生效）。
+- **自更新仍可用**：`ApplySelfUpdate` 用 `Core.ExePath()`（stub 路径）改名 `.old` → 写入新 exe（下载的下一版也是 stub）→ 拉起 → 退出；`CleanupOldExe` 同理。代码里没有用 `Assembly.GetExecutingAssembly().Location` / `GetEntryAssembly()` / `Application.ExecutablePath`（已 grep 确认；`Core.ExePath()` 用 MainModule）。
+- **CLI 参数/退出码**：Loader 把 `args` 原样传给内层 `Main(string[] args)`，并把返回值作为进程退出码；`[STAThread]` 在 Loader.Main 上，WinForms 消息循环 / `Application.EnableVisualStyles()` 正常。
+- **风险**：单文件「压缩 + 内存加载 .NET 程序集」的形态更容易被杀软 / SmartScreen 误报（尤其未签名）；如被拦，可用 `--no-stub` 构建未压缩版临时替代，或加签名/白名单。功能逻辑与 v1.9 相同（同一份内层源码）。
+
+### 17.3 验证记录（2026-12-29，v1.10 = 118,272 B / sha256 `f6f2a754ba0af3e85b5c567e927a80c845c923db12a1e4de7b1f2330dec50e5b`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 219,136 B → payload 90,545 B → stub 118,272 B）；`--no-stub --out dist\nostub_test.exe` rc=0（242,688 B），`--version` → v1.10（临时文件已删）。
+- `dist\SteamLAN-Manager-v1.10.exe --version` rc=0 → `SteamLAN Manager v1.10`。
+- `--analyse --appid 322330 --json` rc=0，与 v1.9 的 JSON **逐字节相同**（`S1 66% / recommend=steam`）；`STEAMLAN_ANALYSE_NO_STORE=1` 下对比。
+- `--scan`（本地 `STEAMLAN_PRESETS_BASE=presets`）rc=0：5 个 preset + 全部游戏照常列出。
+- GUI：启动后窗口存活（`SteamLAN 管理器`，标题 `… · v1.10`，图标/组件卡片正常，截图 `docs/v1.10-gui.png`）。
+- 安装类 CLI：假 PZ 目录（dummy `ProjectZomboid64.exe`/`projectzomboid.jar`/`steam_api64.dll` 19 B，sha256 `4243FC56…`）：`--install --game pz --components lan --nick T110` rc=0（proxy 470,528 B / gbe / 备份 19 B / `steam_appid.txt=108600` / `configs.app.ini`）；`--uninstall` rc=0 → `steam_api64.dll` sha256 回到 `4243FC56…`、目录干净。
+- `--try --dir <Ready Or Not> --method recommended --dry-run` rc=0 → `S4 / recommend=eos / target_dir=ReadyOrNot/Binaries/Win64/RedpointEOS`（只读，不装）。
+- 未验证：SmartScreen/杀软对压缩 stub 的实际拦截情况；真实自更新从 v1.9 → v1.10（格式自洽，`latest.json` 已指到 v1.10）。
