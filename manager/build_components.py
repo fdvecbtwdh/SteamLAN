@@ -118,9 +118,10 @@ def build_zh(zh_zip, out_dir):
 
 
 def build_base(proxy_dll, gbe_dll, ifaces, out_dir):
-    """Game-agnostic Steam base component (v1.7): drop into any Steam game dir
+    """Game-agnostic Steam base component (v1.8): drop into any Steam game dir
     to get offline identity (gbe_fork) + LAN lobby/P2P, with appid/nick/steamid
-    generated from the preset's appid via manifest templates."""
+    and the optional DLC list generated from the preset via manifest templates
+    (${APPID} / ${NICK} / ${STEAMID} / ${DLC} / ${DLC_UNLOCK_ALL})."""
     need(proxy_dll, 'proxy dll (run src/proxy/build.cmd first)')
     need(gbe_dll, 'gbe_fork dll')
     need(ifaces, 'steam_interfaces.txt')
@@ -144,6 +145,14 @@ def build_base(proxy_dll, gbe_dll, ifaces, out_dir):
             {
                 'to': 'steam_settings/configs.user.ini',
                 'template': '[user::general]\r\naccount_name=${NICK}\r\naccount_steamid=${STEAMID}\r\nlanguage=schinese\r\n',
+            },
+            {
+                # gbe_fork DLC ownership list (release-2026_09_27: configs.app.ini
+                # [app::dlcs], NOT a DLC.txt): unlock_all=1 keeps gbe's default
+                # (all DLC reported owned); a preset `dlc` list makes the manager
+                # fill ${DLC} with "id=Name" lines and ${DLC_UNLOCK_ALL}=0.
+                'to': 'steam_settings/configs.app.ini',
+                'template': '[app::dlcs]\r\nunlock_all=${DLC_UNLOCK_ALL}\r\n${DLC}\r\n',
             },
         ],
         'backup': [{'file': 'steam_api64.dll', 'to': 'steam_api64_valve_backup.dll'}],

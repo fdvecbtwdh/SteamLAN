@@ -1,6 +1,6 @@
 # SteamLAN 管理器（v1.7，薄客户端）
 
-> 日期：2026-12-29（v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
+> 日期：2026-12-29（v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
@@ -1040,7 +1040,7 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 
 ## 15. v1.7：静态侦察器 + 通用基座 + 预设 schema 扩展（2026-12-29）
 
-> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（215,040 B，sha256 `62389ba6cda881b610b0314a00c2581d1f235018ab94c538a603dc6a021d1c31`，已发 Release `v1.7` 并更新 `manager/latest.json`）、`components-v1/steam-base-v1.zip`（3,734,577 B，sha256 `ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`）。
+> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`/`${DLC}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）+ `tools/fetch_dlc_list.py`。产物：`SteamLAN-Manager-v1.8.exe`（215,552 B，sha256 `322036d07a6ae45507ed43a6821c77432035c8593fbe1c07c2edf4a2d8cf80aa`，已发 Release `v1.8` 并更新 `manager/latest.json`；v1.7 为 215,040 B / `62389ba6…`）、`components-v1/steam-base-v1.zip`（3,734,627 B，sha256 `372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656`）。
 
 ### 15.1 静态侦察器（`--analyse`，只读）
 
@@ -1078,9 +1078,9 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 
 - 构建：`python manager\build_components.py --only base`（输入 `src/proxy/gen/steam_api64.dll` + gbe_fork + `installer/assets/steam_settings/steam_interfaces.txt`；zip 条目时间戳固定，字节可复现）。
 - 内容（3 个 payload + manifest）：`steam_api64.dll`（SteamLAN proxy，470,528 B——导出补齐到 1282 个：原 1064 个新版 Valve 导出 + gbe_fork 里额外的 218 个旧导出如 `SteamAPI_Init`，DST 这类老 Steamworks 游戏需要）、`steam_api64_orig.dll`（gbe_fork，11,235,240 B）、`steam_settings/steam_interfaces.txt`。
-- `manifest.json`：`id: "lan"`、`game: "*"`；`generate` 模板：`steam_settings/steam_appid.txt` = `${APPID}`、`steam_settings/configs.user.ini` = `account_name=${NICK}` / `account_steamid=${STEAMID}` / `language=schinese`；`backup`：`steam_api64.dll` → `steam_api64_valve_backup.dll`；`uninstall.restore` 还原；`uninstall.remove`：`steam_api64_orig.dll`、`steam_settings`（不含 Defilade 专属卸载脚本）。
+- `manifest.json`：`id: "lan"`、`game: "*"`；`generate` 模板：`steam_settings/steam_appid.txt` = `${APPID}`、`steam_settings/configs.user.ini` = `account_name=${NICK}` / `account_steamid=${STEAMID}` / `language=schinese`、`steam_settings/configs.app.ini` = `[app::dlcs]` + `unlock_all=${DLC_UNLOCK_ALL}` + `${DLC}`（v1.8，见 §15.5）；`backup`：`steam_api64.dll` → `steam_api64_valve_backup.dll`；`uninstall.restore` 还原；`uninstall.remove`：`steam_api64_orig.dll`、`steam_settings`（不含 Defilade 专属卸载脚本）。
 - 管理器新模板变量：`generate[].template` 里的 **`${APPID}`** 替换为当前预设的 `appid`（`ApplyInstall(..., preset.AppId)`）。
-- 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3734577`、`sha256: ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
+- 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3734627`、`sha256: 372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
 - **组件 `target_dir`（v1.7）**：如果游戏的 `steam_api64.dll` 不在根目录（Unreal: `Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64`；ETS2: `bin/win_x64`；Cosmoteer: `Bin`；Unity 插件目录 `*_Data/Plugins/x86_64`…），在预设组件里写 `"target_dir": "<相对游戏根目录>"`。安装时 manifest 的所有落点（`files[].to`、`generate[].to`、`backup`/`restore`/`remove`）都自动加这个前缀，并**以带前缀的路径写进 `SteamLAN_<id>.json`**（卸载不需要知道 target_dir）；`installed_if` 也要自己带前缀（如 `Engine/.../Win64/steam_api64_orig.dll`）。`target_dir` 同样经 `SafePath` 校验不能越界。
 - 旧的 `defilade-lan-v1.zip` 不动（Defilade 仍用它）；新游戏一律用基座。
 
@@ -1102,6 +1102,13 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 | `target_dir` | 组件文件/生成的子目录前缀（相对游戏根目录；基座装在非根目录的游戏用，见 §15.2）。`installed_if` 仍按带前缀的相对路径写；已用 DRG（`Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64`）验证装/卸（`--install --game drg` → 文件落点/备份/`steam_appid.txt=548430` 正确；`--uninstall` 还原原版 sha256 `CA1FA9A7…`） |
 | `verified`（preset 级） | 只有真正做完联机实测才写日期；只验证了离线启动的留空并在 `notes` 说明 |
 
+preset 顶层 v1.8 新增可选字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `dlc` | DLC 列表（数组）：每项 `"<appid>"` 或 `"<appid>=<Name>"`（见 §15.5）；生成 `steam_settings/configs.app.ini` 的 `ID=Name` 行 |
+| `dlc_unlock_all` | 布尔（可选）：`[app::dlcs] unlock_all`。省略时：无 `dlc` 列表 = `1`（gbe 默认，所有 DLC 都算拥有，保持旧行为）；有 `dlc` 列表 = `0`（只报列表里的 DLC） |
+
 - 示例：`presets/_template.json`（新游戏复制改字段；**不要**登记到 `presets/index.json`）。
 - `presets/pz.json` 为第一个按此 schema 写的新预设（PZ 试点，见 `docs/pilot-projectzomboid.md`）；`presets/index.json` 已加入 `pz`（`defilade`、`bigwalk`、`pz`）。
 
@@ -1111,7 +1118,27 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 - `SteamLAN-Manager-v1.7.exe --version` → `SteamLAN Manager v1.7`。
 - `--analyse --dir … --json`：`python -m json.tool` 可解析（Defilade → `S1 86%`、engine `Godot`；PZ → `S6 72%`、engine `Java`、`nosteam=true`）。
 - `--analyse --appid 108600`（不给 `--dir`，从 Steam 库解析）→ 与 `--dir` 结果一致。
-- 基座：`python manager\build_components.py --only base` → 3,734,577 B / sha256 `ddc4acfc…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件；初版 3,727,707 B / 7399… 后因 DST 旧导出缺失重建并 `--clobber` 覆盖自己这一份）；`gh release view components-v1` 列出 7 个资产。
-- 管理器 Release：`gh release create v1.7 dist\SteamLAN-Manager-v1.7.exe`（Latest，215,040 B，sha256 `62389ba6…`）；`manager/latest.json` 指到 `v1.7/SteamLAN-Manager-v1.7.exe`。
+- 基座：`python manager\build_components.py --only base` → 3,734,627 B / sha256 `ddc4acfc…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件；初版 3,727,707 B / 7399… 后因 DST 旧导出缺失重建并 `--clobber` 覆盖自己这一份）；`gh release view components-v1` 列出 7 个资产。
+- 管理器 Release：`gh release create v1.7 dist\SteamLAN-Manager-v1.7.exe`（215,040 B，sha256 `62389ba6…`）；v1.8 复测 DLC 时再发 `gh release create v1.8 dist\SteamLAN-Manager-v1.8.exe`（Latest，215,552 B，sha256 `322036d0…`），`manager/latest.json` 指到 `v1.8/SteamLAN-Manager-v1.8.exe`。
+- v1.8 基座 `steam-base-v1.zip`：新增 generate `steam_settings/configs.app.ini`（模板 `[app::dlcs]\r\nunlock_all=${DLC_UNLOCK_ALL}\r\n${DLC}\r\n`）；重新上传 `components-v1`（`--clobber` 只覆盖 `steam-base-v1.zip` 自己，其他 6 个资产没动）。
 - 管理器装/卸（本地 `STEAMLAN_PRESETS_BASE` + `STEAMLAN_ASSETS_BASE=dist`，作用于 `D:\SteamLANTest\pz_test` / `pz_test2` 轻量副本）：`--install --game pz --components lan --nick PZHost` → `OK`；`steam_settings/steam_appid.txt` 内容 `108600`（`${APPID}` 生效）；`--uninstall` → `OK` 且 `steam_api64.dll` sha256 还原为原版 `E082BF5C…`。
 - 未验证：UI「分析这个游戏」按钮/弹窗和 `AnalyseDialog` 只编译通过（合成鼠标点击在本机被拦截，GUI 自动化没跑）；`--analyse` 对未安装 / 无 appid 目录的表现只看代码；商店 API 失败分支未逐条模拟（`STEAMLAN_ANALYSE_NO_STORE=1` 可跳过）。
+
+### 15.5 v1.8：gbe_fork DLC 列表（preset `dlc` → `steam_settings/configs.app.ini`）
+
+> 试点记录：[`docs/pilot-hoi4.md`](pilot-hoi4.md)。代码：`ManagerGui.cs`（`Preset.Dlc`/`DlcUnlockAll`/`DlcLines()`/`DlcUnlockAllText()`、`ApplyInstall` 的 `${DLC}`/`${DLC_UNLOCK_ALL}`）、`build_components.py`（基座新增 generate）、`tools/fetch_dlc_list.py`、`presets/hoi4.json`。
+
+- **gbe_fork 文件与格式（release-2026_09_27，查证 + 实测）**：DLC 列表在 `steam_settings/configs.app.ini` 的 `[app::dlcs]` 段（**不存在** `DLC.txt` 支持；DLL 字符串含 `configs.app.ini`/`app::dlcs`/`unlock_all`，release 的 `steam_settings.EXAMPLE/configs.app.EXAMPLE.ini` 写明格式）：
+
+  ```ini
+  [app::dlcs]
+  unlock_all=0            ; 1=所有 DLC 都报已拥有（gbe 默认）；0=只报下面列出的
+  1234=DLCNAME            ; 每行 ID=name
+  ```
+
+  gbe 源码：`BIsDlcInstalled` → `settings->hasDLC()`（`unlock_all` 或列表里该项 `available`）；`GetDLCCount` = 列表条数；`BGetDLCDataByIndex` 返回 `ID`/`available`/`name`；`BIsSubscribedApp`/`BIsAppInstalled`/`GetEarliestPurchaseUnixTime` 也认列表里的 DLC。实测 probe：`GetDLCCount=65`、`BGetDLCDataByIndex` ok、`BIsDlcInstalled(460550/4758580)=True`、未列出的 id=False；只写 `unlock_all=0` 无列表时 `GetDLCCount=0` 且 HOI4 订阅文案变化。
+- **模板变量（`generate[].template`）**：`${DLC}` = preset `dlc` 拼成的 `ID=Name\r\n…`（Name 缺省 `DLC <id>`）；`${DLC_UNLOCK_ALL}` = `0`/`1`（规则见 §15.3）。管理器在 `ApplyInstall` 里按当前 preset 替换后再写入。
+- **基座**：`steam-base-v1.zip` 新 generate：`steam_settings/configs.app.ini` 模板 `[app::dlcs]\r\nunlock_all=${DLC_UNLOCK_ALL}\r\n${DLC}\r\n`。没有 `dlc` 字段的预设 → `unlock_all=1` + 空列表（= gbe 默认，行为与 v1.7 前一致）。
+- **DLC id 从哪来**：`python tools/fetch_dlc_list.py <appid>` → 调 Steam 商店 `appdetails?appids=<appid>&l=english` 取 `data.dlc` 数组，再逐个 `filters=basic` 取名字，输出 `["<id>=<Name>", …]`（7 天缓存，尊重 `HTTPS_PROXY`/`STEAMLAN_PROXY`；`--no-names` 只输出 id）。HOI4 的 store `dlc` 只有 29 个，游戏目录 `dlc/*/*.dlc` 里还有 `steam_id` 40 个（老 unit pack / preorder bonus），与已知 id 并集 → `presets/hoi4.json` 的 65 个。
+- **HOI4 复测（2026-12-29）**：副本 `hoi4_dlc_test` → `--install --game hoi4` → `configs.app.ini` 67 行（unlock_all=0 + 65 个）→ `Active DLC Count: 40`（原版 Juij 破解只有 8）、`error.log` 23 条 `Could not find DLC … in store backend` 消失；红色警告框仍在（原版破解上也有，根因是本地 DLC 文件 checksum 不符，见 pilot-hoi4.md）；`--uninstall` 还原原版 sha256 `F1EB58…`。
+- **未验证**：其它游戏用 `dlc` 的效果；`dlc_unlock_all=true` 分支（只测了默认与显式列表）；HOI4 联机（S1 大厅）未测。

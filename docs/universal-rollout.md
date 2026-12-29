@@ -64,7 +64,7 @@
 
 ### 2.3 Don't Starve Together（S1 66%，离线卡在 Klei 登录 → 不写 preset）
 
-- **发现并修复基座 bug**：原代理只导出新版 Valve 的 1064 个导出，缺 `SteamAPI_Init` 等 97 个旧导出（DST 弹「无法定位程序输入点 SteamAPI_Init」）。把 gbe_fork 的 1282 个导出并入 `src/exports/steam_api64_exports.txt` 重建代理（427,008 → 470,528 B）→ DST 正常过 `SteamAPI_Init`；`steam-base-v1.zip` 已重新上传 `components-v1`（size 3,734,577，sha256 `ddc4acfc…`）。
+- **发现并修复基座 bug**：原代理只导出新版 Valve 的 1064 个导出，缺 `SteamAPI_Init` 等 97 个旧导出（DST 弹「无法定位程序输入点 SteamAPI_Init」）。把 gbe_fork 的 1282 个导出并入 `src/exports/steam_api64_exports.txt` 重建代理（427,008 → 470,528 B）→ DST 正常过 `SteamAPI_Init`；`steam-base-v1.zip` 已重新上传 `components-v1`（size 3,734,627，sha256 `ddc4acfc…`）。
 - 实测（`F:\SteamLANTest\dst_test`，基座在 `bin64`）：proxy `resolved=1282/1282`，到 Klei 登录框「Logging in... / Play Offline / Cancel」；日志 `[Steam] Got Auth Session Ticket` → `[200] Account Failed (3): "E_INVALID_TICKET"`（gbe 假 ticket 过不了 Klei 账号校验）。
 - **受限**：合成鼠标（mouse_event/SendInput/PostMessage）点「Play Offline」对 DST 窗口不生效（WinForms 对照测试证明注入本身可用），无法进主菜单；未验证离线菜单/联机。结论：基座可装且离线身份 OK，但 DST 依赖 Klei 账号，点 Play Offline 后的行为未验证；不写 preset。
 
@@ -89,9 +89,11 @@
 
 - 基座装 `Worst Class Ever_Data/Plugins/x86_64/`；到主菜单（开始游戏/设置/开发人员名单/退出游戏/模组，`docs/rollout-wce.png`），proxy `resolved=1282/1282`，无 Steam 报错。商店带 LAN PvP 标签（Mirror + Telepathy，偏原生局域网）；未做双开/建房实测；不写 preset。
 
-### 2.9 Hearts of Iron IV（S1 66%，离线启动但 DLC 所有权校验失败）
+### 2.9 Hearts of Iron IV（S1 66%；v1.8 加 gbe_fork DLC 列表后复测 → `presets/hoi4.json`）
 
-- 基座装根目录；`hoi4.exe` → proxy `resolved=1282/1282` → 主菜单（`docs/rollout-hoi4.png`），右下角红字 **「COULDN'T VERIFY OWNERSHIP OF ITEM(S) / Please verify integrity of game files in steam」**（gbe 没伪造 DLC 所有权：需要 `steam_settings` 解锁 DLC 的配置，如 gbe 的 `DLC.txt`/`unlock_all`；未调）。联机（Steam 大厅）未测；不写 preset。
+- 首测（v1.7）：基座装根目录；`hoi4.exe` 离线到主菜单（`docs/rollout-hoi4.png`），右下角红字 **「COULDN'T VERIFY OWNERSHIP OF ITEM(S) / Please verify integrity of game files in steam」**。
+- v1.8 复测（详见 [`docs/pilot-hoi4.md`](pilot-hoi4.md)）：gbe_fork（release-2026_09_27）的 DLC 列表是 `steam_settings/configs.app.ini` 的 `[app::dlcs]`（`unlock_all=0` + `ID=Name` 行，**不是** `DLC.txt`）；管理器 preset 新增 `dlc` / `dlc_unlock_all` → 模板 `${DLC}` / `${DLC_UNLOCK_ALL}` → 基座生成该文件。HOI4 `presets/hoi4.json` 带 65 个 DLC（store `dlc` 29 + 游戏 `dlc/*/*.dlc` 的 `steam_id` 40 + 已知 id 并集）。
+- 复测结果：gbe probe `GetDLCCount=65 / BIsDlcInstalled=true`；HOI4 `system.log` **Active DLC Count 从 8（原版 Juij 破解）→ 40**（本地 40 个 DLC 内容全部激活）；`error.log` 23 条 `Could not find DLC … in store backend` 消失。**红色警告框仍在**——但原版 Juij 破解（不装基座）上同样显示，根因是本地 DLC 文件 checksum 不符（`incorrect checksum for DLC`/`dlc_signature`），不是 DLC 所有权列表。卸载还原原版 `steam_api64.dll` sha256 `F1EB58…`。截图 `docs/pilot-hoi4-main-menu.png`。联机（Steam 大厅）仍未测。
 
 ### 2.10 ASTRONEER（S1 66%，启动未成功）
 

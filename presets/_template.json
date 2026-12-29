@@ -28,6 +28,10 @@
   "engine": "Unity",
   "tested_version": "v1.0（2026-01-01，steam_api64.dll 123,456 B）",
   "verified": "2026-01-01",
+  "dlc": [
+    "000000=Example DLC Name"
+  ],
+  "dlc_unlock_all": false,
   "notes": "特殊处理写这里：例如需要 -nosteam、需要 steam_settings/offline.txt、需要改 steam_appid.txt、测试方法等。",
   "components": [
     {
@@ -39,8 +43,8 @@
       "page": "https://github.com/fdvecbtwdh/SteamLAN",
       "details": "通用基座 steam-base-v1：proxy + gbe_fork + steam_settings（steam_appid.txt=${APPID}、configs.user.ini）；卸载时还原原版 steam_api64.dll。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
-      "size": 3734577,
-      "sha256": "ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216",
+      "size": 3734627,
+      "sha256": "372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656",
       "installed_if": [
         "steam_api64_orig.dll",
         "steam_settings/steam_appid.txt"

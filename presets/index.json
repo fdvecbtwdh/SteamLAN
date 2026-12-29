@@ -1,5 +1,11 @@
 {
   "schema": 1,
   "updated": "2026-12-29",
-  "presets": ["defilade", "bigwalk", "pz", "drg"]
+  "presets": [
+    "defilade",
+    "bigwalk",
+    "pz",
+    "drg",
+    "hoi4"
+  ]
 }

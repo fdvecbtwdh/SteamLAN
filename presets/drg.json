@@ -40,8 +40,8 @@
       "page": "https://github.com/fdvecbtwdh/SteamLAN",
       "details": "通用基座 steam-base-v1（target_dir = Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64）：\n• steam_api64.dll = SteamLAN 代理（全量转发 + 修复补丁）\n• steam_api64_orig.dll = gbe_fork（LGPL-3.0）\n• steam_settings：steam_appid.txt=548430、steam_interfaces.txt、configs.user.ini（昵称/机器 SteamID/语言）\n• 卸载还原原版 steam_api64.dll。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
-      "size": 3734577,
-      "sha256": "ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216",
+      "size": 3734627,
+      "sha256": "372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656",
       "target_dir": "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64",
       "installed_if": [
         "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_api64_orig.dll",

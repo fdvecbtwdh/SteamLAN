@@ -129,8 +129,8 @@
 | 交付 | 状态 | 位置 / 命令 |
 | --- | --- | --- |
 | A. 静态侦察器（管理器 + CLI + UI） | ✅ | `manager/GameAnalyzer.cs`；`SteamLAN-Manager-v1.7.exe --analyse --dir <path> [--appid <id>] [--json]`；主窗口「分析这个游戏」按钮 → `AnalyseDialog`。判型规则与输出字段见 `docs/manager.md` §15.1。 |
-| B. 通用基座组件 | ✅ | `components-v1/steam-base-v1.zip`（3,727,707 B，sha256 `ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`）= proxy + gbe_fork + 通用 `steam_interfaces.txt` + `manifest.json`（`steam_appid.txt=${APPID}`）；管理器新增 `${APPID}` 模板变量；`build_components.py --only base`。 |
-| B. preset schema 扩展 | ✅ | `match` / `method` / `engine` / `tested_version` / `verified` / `notes`（`docs/manager.md` §15.3）；示例 `presets/_template.json`；首个新游戏预设 `presets/pz.json`（`presets/index.json` 已登记 `pz`）。 |
+| B. 通用基座组件 | ✅ | `components-v1/steam-base-v1.zip`（3,734,627 B，sha256 `372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656`）= proxy + gbe_fork + 通用 `steam_interfaces.txt` + `manifest.json`；模板变量 `${APPID}` / `${NICK}` / `${STEAMID}` / `${DLC}` / `${DLC_UNLOCK_ALL}`（`steam_settings/configs.app.ini [app::dlcs]` = gbe_fork DLC 列表，v1.8）；组件 `target_dir`；`build_components.py --only base`。 |
+| B. preset schema 扩展 | ✅ | `match` / `method` / `engine` / `tested_version` / `verified` / `notes` + v1.8 `dlc` / `dlc_unlock_all`（`docs/manager.md` §15.3、§15.5）；示例 `presets/_template.json`；已登记预设 `pz`、`drg`、`hoi4`（`presets/index.json`）。 |
 | C. 轻量测试副本 | ✅（脚本在测试目录，未进仓库） | hardlink 大目录/大文件 + 拷贝小文件（PZ：47,795 个 hardlink / 10.26 GB + 51 个拷贝 / 46 MB）；副本 `D:\SteamLANTest\pz_test\`、`pz_test2\`，测完已删。 |
 | E. 试点：Project Zomboid | ✅ | 判型 **S6（兼 S3）**；基座离线进主菜单；专用服务器（Host）+ 客户端直连 IP（双方 `-nosteam` / `-Dzomboid.steam=0`）登录成功并进到选出生点；详见 [`docs/pilot-projectzomboid.md`](pilot-projectzomboid.md)（截图 `docs/pz-main-menu.png`、`docs/pz-multiplayer-connect.png`）。 |
 | F. 管理器 UI 接入（未知游戏向导、生成 preset） | ⏳ 下一阶段 | 阶段 1 只有「分析这个游戏」按钮 + 结果弹窗；自动生成 preset / 一键装基座到副本 / 双开引导留到后面。 |
@@ -139,3 +139,4 @@
 
 - 基座 `lan` 装进游戏目录即可离线进主菜单（gbe_fork 假身份），**但 PZ 联机（IP 直连 / 专用服务器）要双方都 `-nosteam`**；Steam 模式下直连会走 Steam 服务器详情查询（gbe 下无响应），Steam 模式服务器也会拒绝非 Steam 客户端。所以 PZ 的 preset 里 `method: "S6"`，`notes` 写明 `-nosteam`。
 - 更多本机已装游戏的侦察/实测记录：见 [`docs/universal-rollout.md`](universal-rollout.md)。
+- DLC 解锁（v1.8）：gbe_fork 的 DLC 列表 = `steam_settings/configs.app.ini` `[app::dlcs]`（`unlock_all` + `ID=Name` 行）；preset 用 `dlc`（+ 可选 `dlc_unlock_all`）写 `ID=Name` 列表，基座模板生成该文件；`tools/fetch_dlc_list.py` 从 Steam store appdetails 拉 id/名字。HOI4 试点见 [`docs/pilot-hoi4.md`](pilot-hoi4.md)（Active DLC 8→40；红色警告框是本地 DLC 文件 checksum 问题，原版破解也有）。

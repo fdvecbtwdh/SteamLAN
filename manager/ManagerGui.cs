@@ -934,9 +934,43 @@ namespace SteamLAN
         public string Summary = "";
         public List<string> GameFiles = new List<string>();
         public List<ComponentDef> Components = new List<ComponentDef>();
+        // v1.8: optional DLC list for gbe_fork's steam_settings/configs.app.ini
+        // [app::dlcs]: entries "appid" or "appid=Name"; templates get ${DLC} and
+        // ${DLC_UNLOCK_ALL}.  With no list the gbe default (unlock_all=1) is kept.
+        public List<string> Dlc = new List<string>();
+        public bool DlcUnlockAllSet;
+        public bool DlcUnlockAll;
 
         public bool IsSupported { get { return Status == "supported"; } }
         public bool IsPlanned { get { return Status == "planned"; } }
+
+        // One "id=Name" line per DLC (Name defaults to "DLC <id>"); CRLF joined.
+        public string DlcLines()
+        {
+            StringBuilder sb = new StringBuilder();
+            foreach (string raw in Dlc)
+            {
+                string s = (raw ?? "").Trim();
+                if (s.Length == 0) continue;
+                int eq = s.IndexOf('=');
+                string id = eq >= 0 ? s.Substring(0, eq).Trim() : s;
+                string name = eq >= 0 ? s.Substring(eq + 1).Trim() : "";
+                if (id.Length == 0) continue;
+                if (name.Length == 0) name = "DLC " + id;
+                if (sb.Length > 0) sb.Append("\r\n");
+                sb.Append(id).Append("=").Append(name);
+            }
+            return sb.ToString();
+        }
+
+        // gbe_fork configs.app.ini [app::dlcs] unlock_all: explicit preset flag wins;
+        // otherwise keep gbe's default (1) when there is no DLC list, and use 0
+        // (only the listed DLCs) when the preset names a list.
+        public string DlcUnlockAllText()
+        {
+            bool v = DlcUnlockAllSet ? DlcUnlockAll : (Dlc.Count == 0);
+            return v ? "1" : "0";
+        }
 
         public string ComponentIds()
         {
@@ -1538,6 +1572,18 @@ namespace SteamLAN
             p.Version = JsonHelp.Str(d, "version") ?? "";
             p.Summary = JsonHelp.Str(d, "summary") ?? "";
             p.GameFiles = JsonHelp.StrListAt(d, "game_files");
+            p.Dlc = JsonHelp.StrListAt(d, "dlc");
+            object dlcAll;
+            if (d != null && d.TryGetValue("dlc_unlock_all", out dlcAll) && dlcAll != null)
+            {
+                if (dlcAll is bool) { p.DlcUnlockAll = (bool)dlcAll; p.DlcUnlockAllSet = true; }
+                else
+                {
+                    string sv = dlcAll.ToString().Trim().ToLowerInvariant();
+                    if (sv == "1" || sv == "true") { p.DlcUnlockAll = true; p.DlcUnlockAllSet = true; }
+                    else if (sv == "0" || sv == "false") { p.DlcUnlockAll = false; p.DlcUnlockAllSet = true; }
+                }
+            }
             foreach (object co in JsonHelp.ListAt(d, "components"))
             {
                 Dictionary<string, object> cd = co as Dictionary<string, object>;
@@ -1920,7 +1966,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.7";
+        public const string Version = "1.8";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -2867,7 +2913,7 @@ namespace SteamLAN
         }
 
         // ---- apply one component manifest (install) ----
-        public static List<string> ApplyInstall(string gameDir, string extractDir, ComponentManifest m, string nick, string sid, string appId)
+        public static List<string> ApplyInstall(string gameDir, string extractDir, ComponentManifest m, string nick, string sid, string appId, string dlcText, string dlcUnlockAll)
         {
             List<string> done = new List<string>();
             string prefix = (m.Prefix ?? "").Replace('/', '\\').Trim('\\');
@@ -2918,7 +2964,8 @@ namespace SteamLAN
             }
             foreach (GenFile g in m.Generate)
             {
-                string txt = (g.Template ?? "").Replace("${NICK}", nick).Replace("${STEAMID}", sid).Replace("${ACCOUNT_NAME}", nick).Replace("${APPID}", appId ?? "");
+                string txt = (g.Template ?? "").Replace("${NICK}", nick).Replace("${STEAMID}", sid).Replace("${ACCOUNT_NAME}", nick)
+                    .Replace("${APPID}", appId ?? "").Replace("${DLC_UNLOCK_ALL}", dlcUnlockAll ?? "1").Replace("${DLC}", dlcText ?? "");
                 string relTo = PrefixRel(prefix, g.To);
                 string dst = SafePath(gameDir, relTo);
                 string dd = Path.GetDirectoryName(dst);
@@ -3229,7 +3276,7 @@ namespace SteamLAN
                                 ComponentManifest nm = BuildNexusManifest(preset, c, nxroot, nr);
                                 nm.Prefix = c.TargetDir;
                                 Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：Nexus）…");
-                                ApplyInstall(gameDir, nxroot, nm, nick, sid, preset.AppId);
+                                ApplyInstall(gameDir, nxroot, nm, nick, sid, preset.AppId, preset.DlcLines(), preset.DlcUnlockAllText());
                                 Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：Nexus mod " + c.Nexus.ModId + "，file " + nr.FileId + "）");
                                 installedFromNexus = true;
                             }
@@ -3284,7 +3331,7 @@ namespace SteamLAN
                     m.Requires = new List<string>(c.Requires);
                     m.Prefix = c.TargetDir;
                     Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
-                    ApplyInstall(gameDir, xdir, m, nick, sid, preset.AppId);
+                    ApplyInstall(gameDir, xdir, m, nick, sid, preset.AppId, preset.DlcLines(), preset.DlcUnlockAllText());
                     Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：GitHub 仓库）");
                 }
                 List<string> instIds = new List<string>();

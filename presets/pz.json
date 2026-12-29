@@ -40,8 +40,8 @@
       "page": "https://github.com/fdvecbtwdh/SteamLAN",
       "details": "SteamLAN 通用基座 steam-base-v1（PZ 实测可用）：\n• steam_api64.dll = SteamLAN 代理（转发给 gbe_fork，修掉 ConvertPingLocationToString 栈溢出）\n• steam_api64_orig.dll = gbe_fork（LGPL-3.0，Detanup01）\n• steam_settings/steam_appid.txt 由预设 appid 自动生成（108600）；steam_interfaces.txt 通用接口表；configs.user.ini 写昵称 / 机器 SteamID / language=schinese\n• 首次安装自动把原版 steam_api64.dll 备份为 steam_api64_valve_backup.dll（卸载时还原）\n用法：所有人装好基座后直接启动游戏（无需 Steam 在线）；单人离线可用；多人用「Host」或「Join Server → 直连 IP:16261」。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
-      "size": 3734577,
-      "sha256": "ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216",
+      "size": 3734627,
+      "sha256": "372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656",
       "installed_if": [
         "steam_api64_orig.dll",
         "steam_settings/steam_appid.txt"
