@@ -1,22 +1,23 @@
-# SteamLAN 管理器 v2.0（使用说明）
+# SteamLAN 管理器 v2.1（使用说明）
 
-一个 **约 115 KB 的单文件 EXE**（v2.0 起为压缩加载壳 stub，薄客户端，免安装，.NET Framework 4.x 系统自带）：打开时扫本机 Steam 库 → 从 GitHub 拉兼容列表（`presets/`）、工具数据（`presets/tools.json`）与更新信息（`manager/latest.json`）→ 列出所有已装游戏并标出哪些受支持 → 勾选组件 / mod → 安装 / 卸载；窗口底部还会检测本机 **Radmin VPN**（已装/未装、运行中/未运行，可一键安装/运行）；启动时会异步检查管理器新版本。组件本体：带 `nexus` 配置的 mod 优先从 Nexus Mods 下载（需 API Key；失败/超时自动回退 GitHub Release 附件，校验 size / sha256）；Radmin VPN 安装包从官网下载（失败回退 GitHub 镜像）；新版本管理器 EXE 从 `manager/latest.json` 的 url/镜像下载；**都不内嵌**。
+一个 **约 116 KB 的单文件 EXE**（v2.0 起为压缩加载壳 stub，薄客户端，免安装，.NET Framework 4.x 系统自带）：打开时扫本机 Steam 库 → 从 GitHub 拉兼容列表（`presets/`）、工具数据（`presets/tools.json`）与更新信息（`manager/latest.json`）→ 列出所有已装游戏并标出哪些受支持 → 勾选组件 / mod → 安装 / 卸载；窗口底部还会检测本机 **Radmin VPN**（已装/未装、运行中/未运行，可一键安装/运行）；启动时会异步检查管理器新版本。组件本体：带 `nexus` 配置的 mod 优先从 Nexus Mods 下载（需 API Key；失败/超时自动回退 GitHub Release 附件，校验 size / sha256）；Radmin VPN 安装包从官网下载（失败回退 GitHub 镜像）；新版本管理器 EXE 从 `manager/latest.json` 的 url/镜像下载；**都不内嵌**。
 
-产物：`dist\SteamLAN-Manager-v2.0.exe`（脚本生成，不提交到 git）。
+产物：`dist\SteamLAN-Manager-v2.1.exe`（脚本生成，不提交到 git）。
 技术细节（presets schema、组件 manifest、怎么加新游戏、验证记录）见 [`docs/manager.md`](../docs/manager.md)；v1.0 旧版记录见 [`docs/installer.md`](../docs/installer.md)。
 
 ## 怎么用
 
-1. 双击 `SteamLAN-Manager-v2.0.exe`（免安装）。
+1. 双击 `SteamLAN-Manager-v2.1.exe`（免安装）。
 2. 左边是 Steam 库里的游戏：**已支持**（金色，如 Defilade）、**即将支持**（蓝色）、**未支持**（灰色，只是让你看到以后会扩）。
    扫不到 / 非 Steam 目录可以点左下的「选择目录…」；测试时可用环境变量 `STEAMLAN_GAME_DIR=<目录>` 指定（会作为「自定义目录」排在最前）。
    每次打开都会联网拉最新兼容列表；拉不到时右栏黄字会提示原因，离线可设 `STEAMLAN_PRESETS_BASE` 指向本地 `presets` 目录。
 3. 选中游戏 → 右栏上方是核心**组件卡片**，下方是可折叠的 **`MOD（n）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片：复选框、名字、小字 `已安装/未安装 · v版本 · 大小 · 作者 · 需要 前置`、一句说明、右侧「详情」按钮（已装时还有「卸载」）。「详情」弹窗可看状态/版本/大小/作者/依赖/来源链接 + 可滚动完整说明（有「打开来源页」）。点卡片（非按钮处）= 勾选/取消。
    - `联机补丁（SteamLAN）`：SteamLAN 代理 `steam_api64.dll` + gbe_fork `steam_api64_orig.dll` + `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口。
-   - `完整汉化 + 字体加粗（Defilade_zh v0.5.2）`：`hid.dll` + `defilade_zh\`。
+   - `完整汉化 + 字体加粗（Defilade_zh v0.5.3）`：`hid.dll` + `defilade_zh\`。
    - MOD 区（Defilade）：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / **前置**）：替换 `libsentry.windows.release.x86_64.dll`（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` + 示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板）：**依赖 DefiladeSE**，勾它自动勾上/先装 DefiladeSE（黄字提示 `需要前置：DefiladeSE（已自动勾选）`）；取消 DefiladeSE 会连带取消它；仅单人/沙盒生效，在线/LAN 多人自动禁用。
    - **v1.4 Nexus 优先**：这两个 mod 会先尝试从 Nexus Mods 下载（`设置` 里填 API Key，或环境变量 `NEXUS_API_KEY`；Nexus 取下载链接仅 Premium 账号可用）；没有 Key、超时（默认 10 秒）、失败、包校验不过都会自动回退 GitHub `components-v1`，日志/状态行会写 `来源：Nexus mod X，file Y` 或 `Nexus 失败（原因）→ 回退 GitHub 仓库…`。
 4. 点「安装所选（N）」→ 下载（带进度）→ 校验 → 先装前置（依赖按拓扑序）→ 安装 → `✓ 安装完成：… · Steam 切离线模式 → 启动游戏 → 多人游戏。`
+   - **更新（v2.1）**：已装组件版本（`SteamLAN_<id>.json` 的 `version`）比预设旧时，卡片状态变金色 `可更新 v0.5.2 → v0.5.3`、自动勾选、按钮变「更新所选（n）」；点击 = 先按旧 manifest 卸载/还原 → 再装新版（lan/zh/mod 都适用，版本按数字点分比较 `0.5.10 > 0.5.9`）。
    已安装的卡片有「卸载」（只卸该组件，lan 还原原版 `steam_api64.dll`、DefiladeSE 还原原版 `libsentry…dll`）；**前置还被别的组件依赖时不能单独卸**（红字提示先卸依赖它的）；「全部卸载」需点两次确认（第一次变红「确认全部卸载」），按依赖逆序卸载。
 5. 装好后直接运行游戏目录里的游戏 exe：`多人游戏` → 一人「创建房间」，同局域网（或 Radmin VPN / ZeroTier）的其他人列表里看到后加入。防火墙首次弹窗请点允许。**所有人 Steam 切离线模式**。
 6. **Radmin VPN（状态条在窗口底部）**：启动时自动检测本机是否已装 + 是否运行：`未安装` / `已装 · 未运行 · 2.1.2（2.1.4952.2）` / `已装 · 运行中 · 2.1.2（2.1.4952.2）`（+ 安装位置 / 服务 / 网卡）。
@@ -103,7 +104,7 @@ $env:STEAMLAN_GAME_DIR = 'D:\SteamLANTest\defilade_inst'
 ```powershell
 # 管理器 EXE（需要 .NET Framework 4.x csc：C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe）
 python manager\build_manager.py
-# → dist\SteamLAN-Manager-v1.6.exe
+# → dist\SteamLAN-Manager-v2.1.exe
 # 发版时把实际 size/sha256 填进 manager/latest.json（见 docs/manager.md §11.3）
 
 # 组件 zip（可选：先编 proxy）
@@ -113,6 +114,8 @@ python manager\build_components.py --update-presets
 #   默认取本机 gbe_fork / Defilade_zh / DefiladeSE / cheatmenu zip 路径，可 --gbe-dll / --zh-zip / --se-zip / --cheat-zip 覆盖
 #   没有 proxy dll 时用 --only defiladese,cheatmenu 只打两个 mod zip
 ```
+
+上游汉化同步：`python tools\sync_defilade_zh.py`（默认取上游最新；`--tag v0.5.3`、`--dry-run`、`--no-upload`、`--force`）；CI `.github/workflows/sync-defilade-zh.yml` 每日自动跑并提交 preset，详见 `docs/zh-update.md`。
 
 上传组件资产：`gh release create components-v1 dist\defilade-lan-v1.zip dist\defilade-zh-v0.5.2.zip --latest=false`（已存在则 `gh release upload components-v1 <zip> --clobber`；v1.3 另传 `defilade-defiladese-v1.3.0.zip`、`defilade-cheatmenu-v1.1.4.zip`）。
 

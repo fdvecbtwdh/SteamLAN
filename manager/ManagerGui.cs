@@ -2051,7 +2051,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.0";
+        public const string Version = "2.1";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -2878,6 +2878,62 @@ namespace SteamLAN
             catch { return false; }
         }
 
+        // ---- v2.1: component update detection ------------------------------
+        // Installed version = `version` in the game dir's SteamLAN_<id>.json
+        // (written at install time); preset version = ComponentDef.Version.
+        // Missing manifest / empty version => unknown, never report an update.
+        static string NormalizeVer(string v)
+        {
+            string s = (v ?? "").Trim();
+            if (s.Length > 0 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1).Trim();
+            return s;
+        }
+
+        // Numeric dot-segment comparison (0.5.10 > 0.5.9); strips a leading v;
+        // if any segment is not numeric, falls back to "strings differ".
+        public static bool IsNewerVersion(string candidate, string current)
+        {
+            string a = NormalizeVer(candidate), b = NormalizeVer(current);
+            if (a.Length == 0 || b.Length == 0) return false;
+            string[] pa = a.Split('.'), pb = b.Split('.');
+            int n = Math.Max(pa.Length, pb.Length);
+            bool allNum = true;
+            for (int i = 0; i < n; i++)
+            {
+                string sa = i < pa.Length ? pa[i].Trim() : "0";
+                string sb = i < pb.Length ? pb[i].Trim() : "0";
+                long va, vb;
+                if (!long.TryParse(sa, out va) || !long.TryParse(sb, out vb)) { allNum = false; break; }
+                if (va > vb) return true;
+                if (va < vb) return false;
+            }
+            if (allNum) return false; // numerically equal
+            return !string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string InstalledVersion(string dir, string compId)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(compId)) return "";
+                string cf = Path.Combine(dir, ComponentFile(compId));
+                if (!File.Exists(cf)) return "";
+                ComponentManifest m = ComponentManifest.FromJson(File.ReadAllText(cf, Encoding.UTF8));
+                return m != null ? (m.Version ?? "").Trim() : "";
+            }
+            catch { return ""; }
+        }
+
+        // True when the component is installed, its recorded version is known,
+        // and the preset offers a newer version.
+        public static bool HasUpdate(string dir, ComponentDef c)
+        {
+            if (c == null) return false;
+            if (!IsInstalled(dir, c)) return false;
+            string cur = InstalledVersion(dir, c.Id);
+            return IsNewerVersion(c.Version, cur);
+        }
+
         public static string SizeText(long size)
         {
             if (size <= 0) return "";
@@ -3292,6 +3348,28 @@ namespace SteamLAN
             return m;
         }
 
+        // v2.1: before installing a component that is already present (update or
+        // reinstall), run the old manifest's uninstall/restore first so removed
+        // files are cleaned up and backup-based components (lan/defiladese) get
+        // their original files back before the new payload is applied.
+        static void PrepareUpdate(string gameDir, ComponentDef c, Action<int, string> report, int p)
+        {
+            try
+            {
+                string cf = Path.Combine(gameDir, ComponentFile(c.Id));
+                if (!File.Exists(cf)) return;
+                ComponentManifest old = ComponentManifest.FromJson(File.ReadAllText(cf, Encoding.UTF8));
+                if (string.IsNullOrEmpty(old.Id)) old.Id = c.Id;
+                string ov = (old.Version ?? "").Trim();
+                Report(report, p, "更新：" + c.Name + "（已装 v" + (ov.Length > 0 ? ov : "?") + " → 新版 v" + (c.Version ?? "") + "），先卸载旧版本并还原…");
+                ApplyUninstall(gameDir, old);
+            }
+            catch (Exception ex)
+            {
+                Report(report, p, "旧版本卸载失败（" + ex.Message + "）→ 继续覆盖安装");
+            }
+        }
+
         // ---- install components (download per preset, apply manifest) ----
         public static void InstallComponents(string gameDir, Preset preset, List<ComponentDef> comps, string nick, Action<int, string> report)
         {
@@ -3360,6 +3438,7 @@ namespace SteamLAN
                                 string nxroot = ResolveNexusRoot(nxdir, c.Nexus);
                                 ComponentManifest nm = BuildNexusManifest(preset, c, nxroot, nr);
                                 nm.Prefix = c.TargetDir;
+                                PrepareUpdate(gameDir, c, report, p0 + (int)(span * 0.68));
                                 Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：Nexus）…");
                                 ApplyInstall(gameDir, nxroot, nm, nick, sid, preset.AppId, preset.DlcLines(), preset.DlcUnlockAllText());
                                 Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：Nexus mod " + c.Nexus.ModId + "，file " + nr.FileId + "）");
@@ -3415,6 +3494,7 @@ namespace SteamLAN
                     // saved manifest so uninstall can enforce them without the preset
                     m.Requires = new List<string>(c.Requires);
                     m.Prefix = c.TargetDir;
+                    PrepareUpdate(gameDir, c, report, p0 + (int)(span * 0.68));
                     Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
                     ApplyInstall(gameDir, xdir, m, nick, sid, preset.AppId, preset.DlcLines(), preset.DlcUnlockAllText());
                     Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：GitHub 仓库）");
@@ -4863,7 +4943,7 @@ namespace SteamLAN
             }
             int n = it.Preset.Components.Count;
             bool[] c = new bool[n];
-            for (int i = 0; i < n; i++) c[i] = !Core.IsInstalled(it.Dir, it.Preset.Components[i]);
+            for (int i = 0; i < n; i++) c[i] = !Core.IsInstalled(it.Dir, it.Preset.Components[i]) || Core.HasUpdate(it.Dir, it.Preset.Components[i]);
             _checked = c;
         }
 
@@ -4918,9 +4998,14 @@ namespace SteamLAN
             if (it.Preset == null) { SetStatus("", P.Sub); return; }
             if (it.Planned) { SetStatus("", P.Sub); return; }
             int total = it.Preset.Components.Count;
-            int inst = 0;
-            foreach (ComponentDef c in it.Preset.Components) if (Core.IsInstalled(it.Dir, c)) inst++;
+            int inst = 0, upd = 0;
+            foreach (ComponentDef c in it.Preset.Components)
+            {
+                if (Core.IsInstalled(it.Dir, c)) inst++;
+                if (Core.HasUpdate(it.Dir, c)) upd++;
+            }
             if (total == 0) SetStatus("这个预设没有可安装的组件。", P.Sub);
+            else if (upd > 0) SetStatus("有 " + upd + " 个组件可更新（已自动勾选）：点「更新所选」一键更新（先还原旧版再装新版）。", P.Accent);
             else if (inst == 0) SetStatus("勾选要安装的组件，点「安装所选」开始。", P.Sub);
             else if (inst >= total) SetStatus("已全部安装。Steam 切离线模式 → 启动游戏 → 多人游戏。", P.Sub);
             else SetStatus("已安装 " + inst + " / " + total + " 个组件，可继续勾选其余组件安装。", P.Sub);
@@ -4954,10 +5039,14 @@ namespace SteamLAN
                 else if (!string.IsNullOrEmpty(_updateError)) _btnUpdate.Caption = "重试更新 v" + _update.Version;
                 else _btnUpdate.Caption = "发现新版本 v" + _update.Version + " · 立即更新";
             }
+            int updChecked = 0;
+            if (supported && it != null)
+                for (int i = 0; i < it.Preset.Components.Count && i < _checked.Length; i++)
+                    if (_checked[i] && Core.HasUpdate(it.Dir, it.Preset.Components[i])) updChecked++;
             _btnInstall.Enabled = !locked && cn > 0;
             _btnInstall.Accent = true;
             _btnInstall.Danger = false;
-            _btnInstall.Caption = busy ? _busyText : (cn > 0 ? ("安装所选（" + cn + "）") : "安装所选");
+            _btnInstall.Caption = busy ? _busyText : (cn > 0 ? ((updChecked > 0 ? "更新所选（" : "安装所选（") + cn + "）") : "安装所选");
             _btnAnalyse.Enabled = !locked && it != null && !string.IsNullOrEmpty(it.Dir) && Directory.Exists(it.Dir);
             _btnAnalyse.Caption = _analyseBusy ? "正在分析…" : "分析这个游戏";
 
@@ -5644,9 +5733,20 @@ namespace SteamLAN
             // small meta line: status · version · size · author · requires
             int metaY = r.Y + S(22);
             int metaH = S(14);
-            string st = inst ? "已安装" : "未安装";
+            string st;
+            Color stCol;
+            if (inst && Core.HasUpdate(sel.Dir, c))
+            {
+                st = "可更新 v" + Core.InstalledVersion(sel.Dir, c.Id) + " → v" + c.Version;
+                stCol = P.Accent;
+            }
+            else
+            {
+                st = inst ? "已安装" : "未安装";
+                stCol = inst ? P.Good : P.Faint;
+            }
             Size sts = TextRenderer.MeasureText(g, st, _fTiny);
-            DrawOne(g, st, _fTiny, new Rectangle(r.X + S(44), metaY, sts.Width + S(2), metaH), inst ? P.Good : P.Faint,
+            DrawOne(g, st, _fTiny, new Rectangle(r.X + S(44), metaY, sts.Width + S(2), metaH), stCol,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             List<string> metas = new List<string>();
             if (!string.IsNullOrEmpty(c.Version)) metas.Add("v" + c.Version);
@@ -6093,6 +6193,7 @@ namespace SteamLAN
         Preset _preset;
         ComponentDef _comp;
         bool _installed;
+        bool _hasUpdate;
         string _gameDir = "";
         float _s = 1f;
         TextBox _txtDetails;
@@ -6108,6 +6209,7 @@ namespace SteamLAN
             _comp = comp;
             _installed = installed;
             _gameDir = gameDir ?? "";
+            _hasUpdate = installed && comp != null && Core.HasUpdate(_gameDir, comp);
             _rowCount = 6 + (comp != null && comp.Nexus != null ? 1 : 0);
             Text = comp != null && !string.IsNullOrEmpty(comp.Name) ? comp.Name : "组件详情";
             FormBorderStyle = FormBorderStyle.None;
@@ -6286,6 +6388,8 @@ namespace SteamLAN
             string pageShort = page;
             if (pageShort.Length > 64) pageShort = pageShort.Substring(0, 61) + "…";
             string st = _installed ? "已安装" : "未安装";
+            if (_hasUpdate && _comp != null)
+                st += " · 可更新 v" + Core.InstalledVersion(_gameDir, _comp.Id) + " → v" + _comp.Version;
             if (_installed && !string.IsNullOrEmpty(_gameDir)) st += " · " + _gameDir;
             List<string> labels = new List<string>(new string[] { "状态", "版本", "大小", "作者", "依赖", "来源" });
             List<string> values = new List<string>(new string[] { st, ver, size, author, _depsText, pageShort });
@@ -6300,7 +6404,7 @@ namespace SteamLAN
             {
                 DrawOne(g, labels[i], _fLabel, new Rectangle(S(24), rowY, S(54), rowH), P.Faint,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                Color vc = (i == 0 && _installed) ? P.Good : P.Text;
+                Color vc = (i == 0 && _installed) ? (_hasUpdate ? P.Accent : P.Good) : P.Text;
                 DrawOne(g, values[i], _fSmall, new Rectangle(S(84), rowY, S(452), rowH), vc,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
                 rowY += rowH;

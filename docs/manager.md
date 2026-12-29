@@ -1,5 +1,6 @@
-# SteamLAN 管理器（v1.7，薄客户端）
+# SteamLAN 管理器（v2.1，薄客户端）
 
+> 日期：2026-12-29（v2.1：**组件可更新检测 + 一键更新**——已装组件的 `SteamLAN_<id>.json` 里 `version` 对比预设 `version`（数字点分比较，`0.5.10 > 0.5.9`）；预设更新时卡片显示金色「**可更新 v0.5.2 → v0.5.3**」并自动勾选、主按钮变「更新所选（n）」，点击先按旧 manifest 卸载/还原再装新版；Defilade_zh 0.5.2 → 0.5.3；仓库端 `tools/sync_defilade_zh.py` + `.github/workflows/sync-defilade-zh.yml` 每日跟进上游，见 §18 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.0：压缩加载壳 stub 打包——118,272 B / 约 115.5 KB（v1.9 242,688 B），功能不变，图标/清单在 stub，详见 §17。v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
@@ -386,7 +387,7 @@ python manager\build_manager.py --no-stub    # 调试用：直接构建未压缩
 # 可选：--csc <csc.exe>  --out <输出路径>
 ```
 
-- 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；v2.0 起是**两段构建**（先 `inner.exe` 再 deflate 再 `stub`，见 §17）：输出 `dist\SteamLAN-Manager-v2.0.exe` = **118,272 字节**（stub）。csc 产物非确定性：同一份源码每次 sha256 不同（重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
+- 默认用 `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`；v2.0 起是**两段构建**（先 `inner.exe` 再 deflate 再 `stub`，见 §17）：输出 `dist\SteamLAN-Manager-v2.1.exe` = **119,296 字节**（stub）。csc 产物非确定性：同一份源码每次 sha256 不同（重建后要同步 `manager/latest.json` 的 `size`/`sha256`，见 §11.3）。
 - 源码：`manager/ManagerGui.cs`、`manager/GameAnalyzer.cs`、`manager/TryFlow.cs`（C# 5）、`manager/Loader.cs`（v2.0 加载壳 stub）、`manager/mirrors.json`、`manager/app.manifest`（version 1.4.0.0）、`manager/assets/steamlan.ico`、`manager/latest.json`（更新信息）。
 
 ### 7.2 组件 zip（Defilade）
@@ -1239,3 +1240,51 @@ dist\SteamLAN-Manager-v2.0.exe  = stub（118,272 B）
 - 安装类 CLI：假 PZ 目录（dummy `ProjectZomboid64.exe`/`projectzomboid.jar`/`steam_api64.dll` 19 B，sha256 `4243FC56…`）：`--install --game pz --components lan --nick T110` rc=0（proxy 470,528 B / gbe / 备份 19 B / `steam_appid.txt=108600` / `configs.app.ini`）；`--uninstall` rc=0 → `steam_api64.dll` sha256 回到 `4243FC56…`、目录干净。
 - `--try --dir <Ready Or Not> --method recommended --dry-run` rc=0 → `S4 / recommend=eos / target_dir=ReadyOrNot/Binaries/Win64/RedpointEOS`（只读，不装）。
 - 未验证：SmartScreen/杀软对压缩 stub 的实际拦截情况；真实自更新从 v1.9 → v2.0（格式自洽，`latest.json` 已指到 v2.0）。
+
+
+## 18. v2.1：组件「可更新」检测 + 一键更新
+
+> 2026-12-29。装的组件比预设旧时提示并一键更新（先还原/卸载旧版再装新版）；上游 Defilade_zh 从 0.5.2 更到 0.5.3，并在仓库端加了自动跟进工具与每日 CI。代码：`manager/ManagerGui.cs`（`Core.NormalizeVer` / `IsNewerVersion` / `InstalledVersion` / `HasUpdate` / `PrepareUpdate` + UI）；仓库端：`tools/sync_defilade_zh.py`、`.github/workflows/sync-defilade-zh.yml`、`docs/zh-update.md`。`Core.Version = "2.1"`、`build_manager.py VERSION = '2.1'`。
+
+### 18.1 检测：装的版本 vs 预设版本
+
+- **装的版本** = 游戏目录里 `SteamLAN_<id>.json`（`ComponentManifest`）的 `version` 字段（安装组件时写进去）。文件不存在 / 字段为空 → 当作不知道，不提示。
+- **预设版本** = `presets/<id>.json` 里组件的 `version`（`ComponentDef.Version`）。
+- `Core.IsNewerVersion(a, b)`：去前导 `v`/`V`，按 `.` 分段做**数字比较**（`0.5.10 > 0.5.9`，缺的段按 0）；任一段非数字时回退为「两串不相等」（不看大小）。**不用字符串比较**。
+- `Core.InstalledVersion(dir, id)` 读 manifest 的 version；`Core.HasUpdate(dir, c)` = `IsInstalled(dir, c)` 且 `IsNewerVersion(c.Version, installed)`。
+- 对**所有组件**通用（lan / zh / defiladese / cheatmenu / 以后新加的游戏组件），不针对 zh 写死。组件 manifest 的 `version` 由打包脚本写（`build_components.py` / `tools/sync_defilade_zh.py`）。**更新后 `SteamLAN_<id>.json` 的 `version` 来自新 zip 里的 manifest**，所以发新组件时 zip manifest 的 `version` 必须和 preset 的 `version` 一致（sync 工具两者同源）。
+
+### 18.2 UI
+
+- 卡片状态：已装且可更新 → 金色 `可更新 v<已装> → v<预设>`（其余情况还是 `已安装` / `未安装`）；
+- 组件「详情」弹窗：状态行 `已安装 · 可更新 vX → vY · <游戏目录>`（金色）；
+- 选中游戏（或重新扫描）时 `ResetChecked()` 把可更新的组件**自动勾选**；底部状态行 `有 N 个组件可更新（已自动勾选）：点「更新所选」一键更新（先还原旧版再装新版）。`；
+- 主按钮：勾选里含可更新组件时文案变 `更新所选（n）`（否则还是 `安装所选（n）`）；点它 = 同一套 `StartInstallSelected`，所以依赖（如 cheatmenu → defiladese）照常按拓扑序处理。
+- 截图：`docs/v2.1-update.png`（Defilade 副本：zh 已装 0.5.2、预设 0.5.3 → 卡片「可更新 v0.5.2 → v0.5.3」，按钮「更新所选（4）」）。
+
+### 18.3 执行：先卸载/还原旧版，再装新版
+
+`Core.InstallComponents` 在**每个组件写入前**调 `PrepareUpdate(gameDir, c, …)`：如果游戏目录里已有 `SteamLAN_<c.Id>.json`，按旧 manifest 跑 `ApplyUninstall(gameDir, old)`（restore 备份 → remove 文件 → 删 manifest），然后再走原来的下载 → size+sha256 校验 → 解压 → `ApplyInstall`（新 manifest 写新 `SteamLAN_<id>.json`、`installed_files`）。Nexus 与 GitHub 两个分支都插了这次调用。
+
+- zh（覆盖式：`hid.dll` + `defilade_zh/`）：旧 `remove` 删干净 → 新包解压 → 不会留旧版多出来的文件；
+- lan / defiladese（备份还原式）：旧 `restore` 先把原版 DLL 还原（`steam_api64_valve_backup.dll` → `steam_api64.dll`、`libsentry_orig.dll` → `libsentry…dll`）→ 新的 `ApplyInstall` 再备份+替换（备份文件保留）；
+- 卸载/还原逻辑本身没改（复用 `ApplyUninstall`）；普通「卸载」按钮 / `--uninstall` 行为同前。
+- 旧 manifest 卸载失败时只报一条日志（`旧版本卸载失败（…）→ 继续覆盖安装`）不中断安装。
+
+### 18.4 仓库端：上游 Defilade_zh 自动跟进
+
+- `tools/sync_defilade_zh.py`：查 `Minidoracat/Defilade_zh` 最新 release（`gh api …/releases/latest` 或 `--tag vX`）→ 下 `Defilade_zh-win64-<tag>.zip` + `SHA256SUMS.txt` → **校验 sha256** → 检查 zip 有 `hid.dll` + `defilade_zh/VERSION` → 按 `build_zh` 同样规则重打包 `dist/defilade-zh-v<ver>.zip`（manifest `version=<ver>`、name 带 ver、固定时间戳）→ `gh release upload components-v1 …`（新文件名，旧 zip 保留）→ 改 `presets/defilade.json` 的 zh 组件（name/version/url/size/sha256/details 版本号，其它字段不动）。`--dry-run` / `--no-upload` / `--force`；preset 已是最新或更新时直接退出 0。
+- `.github/workflows/sync-defilade-zh.yml`：每天 03:23 UTC（11:23 CST）+ `workflow_dispatch`（可填 tag / dry_run）；`permissions: contents: write`；跑脚本 → 只有 `presets/defilade.json` 变了才 commit `chore(zh): auto-sync Defilade_zh v<ver>` 并 push main（`github-actions[bot]`）。没更新就无操作。
+- 详见 `docs/zh-update.md`。
+
+### 18.5 验证记录（2026-12-29，v2.1 = 119,296 B / sha256 `84ecbd0891fa74ebe8b2b8d130109fe285f59310cb3031056a5a8119119bbe32`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 221,184 B → payload 91,456 B → stub 119,296 B / `84ecbd08…`）→ `dist\SteamLAN-Manager-v2.1.exe`。
+- `--version` rc=0 → `SteamLAN Manager v2.1`；`--analyse --appid 322330 --json` rc=0，JSON 与 v1.9 基线相同。
+- 更新（Defilade 轻量副本 `D:\SteamLANTest\def_zh_test`：`Defilade.exe`/`Defilade.pck` hardlink + 从正版复制的 zh 0.5.2 状态 `SteamLAN_zh.json` / `hid.dll` / `defilade_zh/`；正版目录未改）：GUI（`STEAMLAN_GAME_DIR` 指向副本 + 本地 presets/dist）→ 卡片金色 `可更新 v0.5.2 → v0.5.3`、底部 `有 1 个组件可更新（已自动勾选）：点「更新所选」一键更新…`、按钮 `更新所选（n）`（`docs/v2.1-update.png`）→ 只勾 zh → 点「更新所选（1）」→ `✓ 安装完成：完整汉化 + 字体加粗（Defilade_zh v0.5.3）…`，`defilade_zh\VERSION` = `v0.5.3`，`SteamLAN_zh.json` `version=0.5.3`（22 files），卡片回到 `已安装 v0.5.3`。
+- 卸载：`--uninstall --dir <副本> --components zh` rc=0 → `hid.dll`、`defilade_zh/`、`SteamLAN_zh.json` 全部删除（副本只剩 exe/pck）；副本、临时 presets/资产目录已删。
+- 数字版本比较：副本里放伪 manifest `version=0.5.9` + 预设 zh `0.5.10` → 卡片显示 `可更新 v0.5.9 → v0.5.10`（字符串比较会判反）；fake lan v1 → 预设 v2 显示 `可更新 v1 → v2`。
+- 备份还原式组件的更新路径（lan，临时把预设 lan version 改 2 触发 `PrepareUpdate`）：第 1 次装 lan rc=0（`SteamLAN_lan.json` version=1，`steam_api64_valve_backup.dll` = 原版），第 2 次 rc=0 → 日志 `更新：联机补丁（SteamLAN）（已装 v1 → 新版 v2），先卸载旧版本并还原…` → 装完 `steam_api64_orig.dll` / `steam_settings\` 在，`steam_api64_valve_backup.dll` 仍是原版 DLL（sha256 一致）。
+- 仓库端：`python tools\sync_defilade_zh.py --dry-run` rc=0（上游 v0.5.3 `Defilade_zh-win64-v0.5.3.zip` 23,784,266 B sha256 `ef1b51ef…` 校验通过；zip 内 `defilade_zh/VERSION` = `v0.5.3`；重打包 `defilade-zh-v0.5.3.zip` 23,923,091 B sha256 `72ca695a768ebd204d431cda6be2ebcc0bbb6fb88e452e7fe5c10ce56ef58408`）；正式跑 rc=0 → 上传 components-v1（资产 8 → 9，旧 `defilade-zh-v0.5.2.zip` 保留）+ `presets/defilade.json` zh 0.5.2 → 0.5.3（diff 只动 zh 字段 6 行）。
+- 未验证：真实 GitHub Actions 触发（工作流已提交 main，见 `docs/zh-update.md`）；Nexus 分支的更新（`PrepareUpdate` 在 Nexus 分支同样插入，逻辑相同，未跑真实 Nexus Premium 下载）；旧 manifest 卸载失败时的降级分支（代码有 try/catch，未造故障）。
+- 截图：`docs/v2.1-update.png`。

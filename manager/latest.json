@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.0",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.0/SteamLAN-Manager-v2.0.exe",
+  "version": "2.1",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.1/SteamLAN-Manager-v2.1.exe",
   "mirror_url": "",
-  "size": 118272,
-  "sha256": "6a5c3d870bd301b80041c83047c859abe34be05518b7abaac67f1f261f8d25a1",
-  "notes": "v2.0：体积压缩 237KB→115.5KB（压缩加载壳 stub：图标/清单在 stub，管理器本体 raw-deflate 后在内存加载；功能不变，自更新仍替换 stub）。",
+  "size": 119296,
+  "sha256": "84ecbd0891fa74ebe8b2b8d130109fe285f59310cb3031056a5a8119119bbe32",
+  "notes": "v2.1：组件「可更新」检测 + 一键更新——已装组件版本（SteamLAN_<id>.json 的 version）旧于预设时，卡片显示「可更新 vX → vY」并自动勾选，主按钮变「更新所选（n）」，点击先卸载/还原旧版再装新版（lan/zh/mod 通用）；Defilade_zh 0.5.2 → 0.5.3。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

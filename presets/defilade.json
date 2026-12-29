@@ -29,19 +29,19 @@
     },
     {
       "id": "zh",
-      "name": "完整汉化 + 字体加粗（Defilade_zh v0.5.2）",
+      "name": "完整汉化 + 字体加粗（Defilade_zh v0.5.3）",
       "description": "界面完整汉化 + 思源黑体加粗。",
-      "version": "0.5.2",
-      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.2.zip",
-      "size": 23933236,
-      "sha256": "2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0",
+      "version": "0.5.3",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.3.zip",
+      "size": 23923091,
+      "sha256": "72ca695a768ebd204d431cda6be2ebcc0bbb6fb88e452e7fe5c10ce56ef58408",
       "installed_if": [
         "hid.dll",
         "defilade_zh/VERSION"
       ],
       "author": "Minidoracat",
       "page": "https://github.com/Minidoracat/Defilade_zh",
-      "details": "Defilade_zh v0.5.2（MIT，作者 Minidoracat）：\n• hid.dll 加载器 + defilade_zh\\：界面文本简体中文化、思源黑体加粗\n• 与 lan / DefiladeSE 共存（启动日志自检 95 档）"
+      "details": "Defilade_zh v0.5.3（MIT，作者 Minidoracat）：\n• hid.dll 加载器 + defilade_zh\\：界面文本简体中文化、思源黑体加粗\n• 与 lan / DefiladeSE 共存（启动日志自检 95 档）"
     },
     {
       "id": "defiladese",
