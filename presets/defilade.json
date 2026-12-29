@@ -33,8 +33,8 @@
       "description": "界面完整汉化 + 思源黑体加粗。",
       "version": "0.5.3",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-zh-v0.5.3.zip",
-      "size": 23923091,
-      "sha256": "72ca695a768ebd204d431cda6be2ebcc0bbb6fb88e452e7fe5c10ce56ef58408",
+      "size": 23784898,
+      "sha256": "fd518f50972d67ccda22bf48d38a2dd8bf731cd7d3462d3e29bbb8b9c2b1efa7",
       "installed_if": [
         "hid.dll",
         "defilade_zh/VERSION"
