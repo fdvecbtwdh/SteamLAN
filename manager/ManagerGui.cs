@@ -340,6 +340,10 @@ namespace SteamLAN
         public string Details = "";
         public string Kind = "";   // "" / "component" = core component card; "mod" = third-party mod (collapsible MOD section)
         public List<string> Requires = new List<string>();
+        // v1.7: optional sub-directory prefix for the component manifest paths
+        // (e.g. "FSD/Binaries/Win64" for Unreal games whose steam_api64.dll
+        // lives next to the shipping exe). Relative to the game root.
+        public string TargetDir = "";
         // v1.4: Nexus-first download (null = GitHub repo zip only)
         public NexusConfig Nexus;
     }
@@ -1552,6 +1556,7 @@ namespace SteamLAN
                 c.Details = JsonHelp.Str(cd, "details") ?? "";
                 c.Kind = JsonHelp.Str(cd, "kind") ?? "";
                 c.Requires = JsonHelp.StrListAt(cd, "requires");
+                c.TargetDir = (JsonHelp.Str(cd, "target_dir") ?? "").Replace('\\', '/').Trim('/');
                 Dictionary<string, object> nx = JsonHelp.DictAt(cd, "nexus");
                 if (nx != null)
                 {
@@ -1755,6 +1760,8 @@ namespace SteamLAN
         public List<RestoreRule> Restore = new List<RestoreRule>();
         public List<string> Remove = new List<string>();
         public Dictionary<string, string> InstalledFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // v1.7: runtime-only sub-directory prefix (preset component target_dir); not serialized itself.
+        public string Prefix = "";
 
         public static ComponentManifest FromJson(string json)
         {
@@ -2851,53 +2858,74 @@ namespace SteamLAN
             if (report != null) report(p, msg);
         }
 
+        // v1.7: resolve a manifest path under the component's target_dir prefix.
+        static string PrefixRel(string prefix, string rel)
+        {
+            string r = NormalizeRel(rel);
+            if (string.IsNullOrEmpty(prefix)) return r;
+            return NormalizeRel(prefix).TrimEnd('\\') + "\\" + r;
+        }
+
         // ---- apply one component manifest (install) ----
         public static List<string> ApplyInstall(string gameDir, string extractDir, ComponentManifest m, string nick, string sid, string appId)
         {
             List<string> done = new List<string>();
+            string prefix = (m.Prefix ?? "").Replace('/', '\\').Trim('\\');
+            if (prefix.Length > 0) SafePath(gameDir, prefix);
             // Validate every path / payload file before touching the game dir, so a bad
             // manifest (e.g. ".." in a remap target) cannot leave a half-installed mess
             // behind when the caller falls back to the other source.
-            foreach (BackupRule b in m.Backup) { SafePath(gameDir, b.File); SafePath(gameDir, b.To); SafePath(extractDir, b.File); }
+            foreach (BackupRule b in m.Backup) { SafePath(gameDir, PrefixRel(prefix, b.File)); SafePath(gameDir, PrefixRel(prefix, b.To)); SafePath(extractDir, b.File); }
             foreach (FileMap f in m.Files)
             {
-                SafePath(gameDir, f.To);
+                SafePath(gameDir, PrefixRel(prefix, f.To));
                 if (!File.Exists(SafePath(extractDir, f.From))) throw new Exception("组件包缺少文件：" + f.From);
             }
-            foreach (GenFile g in m.Generate) SafePath(gameDir, g.To);
+            foreach (GenFile g in m.Generate) SafePath(gameDir, PrefixRel(prefix, g.To));
+            foreach (RestoreRule r in m.Restore) { SafePath(gameDir, PrefixRel(prefix, r.From)); SafePath(gameDir, PrefixRel(prefix, r.To)); }
+            foreach (string s in m.Remove) SafePath(gameDir, PrefixRel(prefix, s));
             foreach (BackupRule b in m.Backup)
             {
-                string target = SafePath(gameDir, b.File);
-                string bak = SafePath(gameDir, b.To);
+                string target = SafePath(gameDir, PrefixRel(prefix, b.File));
+                string bak = SafePath(gameDir, PrefixRel(prefix, b.To));
                 string payloadFile = SafePath(extractDir, b.File);
                 if (!File.Exists(bak) && File.Exists(target) && File.Exists(payloadFile))
                 {
                     if (!string.Equals(Sha256Hex(target), Sha256Hex(payloadFile), StringComparison.OrdinalIgnoreCase))
                     {
                         File.Copy(target, bak, true);
-                        done.Add("已备份原版 " + b.File + " → " + b.To);
+                        done.Add("已备份原版 " + PrefixRel(prefix, b.File) + " → " + PrefixRel(prefix, b.To));
                     }
                 }
             }
+            // from here on the manifest is rewritten with prefixed paths so the saved
+            // SteamLAN_<id>.json uninstalls correctly without knowing target_dir.
+            foreach (BackupRule b in m.Backup) { b.File = PrefixRel(prefix, b.File); b.To = PrefixRel(prefix, b.To); }
+            foreach (RestoreRule r in m.Restore) { r.From = PrefixRel(prefix, r.From); r.To = PrefixRel(prefix, r.To); }
+            for (int i = 0; i < m.Remove.Count; i++) m.Remove[i] = PrefixRel(prefix, m.Remove[i]);
             m.InstalledFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (FileMap f in m.Files)
             {
                 string src = SafePath(extractDir, f.From);
-                string dst = SafePath(gameDir, f.To);
+                string relTo = PrefixRel(prefix, f.To);
+                string dst = SafePath(gameDir, relTo);
                 if (!File.Exists(src)) throw new Exception("组件包缺少文件：" + f.From);
                 string dd = Path.GetDirectoryName(dst);
                 if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
                 File.Copy(src, dst, true);
-                m.InstalledFiles[NormalizeRel(f.To)] = Sha256Hex(dst);
+                f.To = relTo;
+                m.InstalledFiles[relTo] = Sha256Hex(dst);
             }
             foreach (GenFile g in m.Generate)
             {
                 string txt = (g.Template ?? "").Replace("${NICK}", nick).Replace("${STEAMID}", sid).Replace("${ACCOUNT_NAME}", nick).Replace("${APPID}", appId ?? "");
-                string dst = SafePath(gameDir, g.To);
+                string relTo = PrefixRel(prefix, g.To);
+                string dst = SafePath(gameDir, relTo);
                 string dd = Path.GetDirectoryName(dst);
                 if (!string.IsNullOrEmpty(dd)) Directory.CreateDirectory(dd);
                 File.WriteAllText(dst, txt, new UTF8Encoding(false));
-                m.InstalledFiles[NormalizeRel(g.To)] = Sha256Hex(dst);
+                g.To = relTo;
+                m.InstalledFiles[relTo] = Sha256Hex(dst);
             }
             File.WriteAllText(Path.Combine(gameDir, ComponentFile(m.Id)), m.ToJson(), new UTF8Encoding(false));
             return done;
@@ -3199,6 +3227,7 @@ namespace SteamLAN
                                 ExtractZipSafe(nzip, nxdir);
                                 string nxroot = ResolveNexusRoot(nxdir, c.Nexus);
                                 ComponentManifest nm = BuildNexusManifest(preset, c, nxroot, nr);
+                                nm.Prefix = c.TargetDir;
                                 Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：Nexus）…");
                                 ApplyInstall(gameDir, nxroot, nm, nick, sid, preset.AppId);
                                 Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：Nexus mod " + c.Nexus.ModId + "，file " + nr.FileId + "）");
@@ -3253,6 +3282,7 @@ namespace SteamLAN
                     // the preset is authoritative for dependencies; record them in the
                     // saved manifest so uninstall can enforce them without the preset
                     m.Requires = new List<string>(c.Requires);
+                    m.Prefix = c.TargetDir;
                     Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "…");
                     ApplyInstall(gameDir, xdir, m, nick, sid, preset.AppId);
                     Report(report, p0 + span - 1, "已安装：" + c.Name + "（来源：GitHub 仓库）");

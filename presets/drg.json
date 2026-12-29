@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "drg",
+  "name": "Deep Rock Galactic",
+  "appid": "548430",
+  "status": "supported",
+  "game_exe": "FSD.exe",
+  "game_files": [
+    "FSD/Binaries/Win64/FSD-Win64-Shipping.exe"
+  ],
+  "version": "v1.40.172636.0（2026-12-29 实测离线启动）",
+  "summary": "Unreal Engine 4；Steam 大厅 + Steam 网络接口（S1 候选）。基座装到 Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64 后离线可进游戏；联机未实测（experimental）。",
+  "match": {
+    "files": [
+      "FSD.exe",
+      "FSD/Binaries/Win64/FSD-Win64-Shipping.exe",
+      "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_api64.dll"
+    ],
+    "imports": [
+      "steam_api64.dll"
+    ],
+    "tags": [
+      "Multi-player",
+      "Co-op",
+      "Online Co-op"
+    ]
+  },
+  "method": "S1",
+  "engine": "Unreal Engine",
+  "tested_version": "v1.40.172636.0（2026-12-29，原版 steam_api64.dll 265,504 B）",
+  "verified": "",
+  "notes": "离线启动实测通过：基座放在 Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64（预设组件 target_dir），SteamAPI_Init 走 gbe_fork，主菜单/季节新闻/教程/太空站均正常（无 Steam 报错）。Host/加入（gbe 局域网大厅）未实测，标 experimental。",
+  "components": [
+    {
+      "id": "lan",
+      "name": "Steam 离线身份 + 局域网基座（SteamLAN）",
+      "description": "gbe_fork 离线身份 + 局域网大厅/P2P 基座（装到 Engine/.../Steamv151/Win64；appid 自动填写 548430）；自动备份原版 DLL。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "通用基座 steam-base-v1（target_dir = Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64）：\n• steam_api64.dll = SteamLAN 代理（全量转发 + 修复补丁）\n• steam_api64_orig.dll = gbe_fork（LGPL-3.0）\n• steam_settings：steam_appid.txt=548430、steam_interfaces.txt、configs.user.ini（昵称/机器 SteamID/语言）\n• 卸载还原原版 steam_api64.dll。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
+      "size": 3734577,
+      "sha256": "ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216",
+      "target_dir": "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64",
+      "installed_if": [
+        "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_api64_orig.dll",
+        "Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_settings/steam_appid.txt"
+      ]
+    }
+  ]
+}

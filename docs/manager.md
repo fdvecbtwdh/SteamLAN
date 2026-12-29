@@ -1040,7 +1040,7 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 
 ## 15. v1.7：静态侦察器 + 通用基座 + 预设 schema 扩展（2026-12-29）
 
-> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（约 212 KB）、`components-v1/steam-base-v1.zip`（3,727,707 B，sha256 `7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df`）。
+> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（约 212 KB）、`components-v1/steam-base-v1.zip`（3,727,707 B，sha256 `ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`）。
 
 ### 15.1 静态侦察器（`--analyse`，只读）
 
@@ -1071,7 +1071,8 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
      - 什么都没有：商店仅单人 → **S7**（60）；商店有在线多人/合作 → S3（42，需动态侦察）；否则 S7（42）。
   5. 无 Steam/EOS/Photon：有自有传输库 → **S6**（60，有在线标签时 S5 候选）；有在线多人标签无库 → S5（45）；否则 S7（52）。
 - **UI**：主窗口底部新增按钮 **「分析这个游戏」**（`FlatButton _btnAnalyse`，位于「全部卸载」与「关闭」之间；分析中显示「正在分析…」并锁住其它操作）→ 后台线程跑 `GameAnalyzer.Analyse`（带商店查询）→ 弹窗 `AnalyseDialog`（标题 + 引擎、类型徽章 `S6 · 72%`、判型理由、可滚动只读报告全文；Esc/Enter/关闭按钮关闭）。
-- 实测（2026-12-29）：PZ → `Java / S6 72%`（S3 候选 72%）；Defilade（本机已装副本，无 pck、259 MB exe）→ `Godot / S1 86%`；批量扫本机 34 个已装游戏见 `docs/universal-rollout.md`（follow-up）。
+- 反误报处理（2026-12-29 批量扫本机后加固）：① 不扫 `steam_api64.dll` 本体；② 识别「Steam API 实现/模拟器 DLL」（导出表里 `SteamAPI_*`/`SteamInternal_*` ≥ 20 个，或文件名是 `version.dll`/`winmm.dll`/`dinput8.dll`/`Juij_Steam.dll`/`*steam_api*`/`*goldberg*` 等代理名）→ 跳过它的字符串（这类 DLL 导出表天然含所有 Steam 接口名，本机 ETS2 目录里就有 `Juij_Steam.dll`/`version.dll`/`winmm.dll`）；③ Unity 托管 DLL（`Assembly-CSharp.dll`、`*/managed/*`）不做接口/标记/反作弊字符串判定（Steamworks.NET 的 NativeMethods 全表会让所有 Unity+Steam 游戏看起来都调了 Matchmaking）；④ 大文件全量分块扫描（16 MB/块，根 exe/`*-Win64-Shipping.exe` 上限 450 MB）——DRG 的 `FSD-Win64-Shipping.exe`（110 MB）里的 `SteamMatchMaking009`/`SteamNetworking006` 在文件中间，旧的头+尾窗口会漏；⑤ 反作弊文件名模式收紧（`nprotect` 误中 `spawnprotectionbuff.zip`、`vanguard` 误中 `ENG_vanguard_*.txt`）；⑥ `.pak` 只在 `Content/Paks/` 下才算 Unreal（`cef.pak` 不再把 HOI4 判成 Unreal）。
+- 实测（2026-12-29）：PZ → `Java / S6 72%`（S3 候选 72%）；Defilade → `Godot / S1 86%`；DRG → `Unreal Engine / S1 66%`；Barotrauma → `Native / S6 64%`（Facepunch.Steamworks + Lidgren）；Ready Or Not / Subnautica2 / Big Walk → `S4`（EOS）；Draw & Guess / Worst Class Ever → `Unity / S6 64%`（Mirror + Telepathy；实际 Draw & Guess 依赖官方服务器登录 → 实测定性 S5）；完整表见 `docs/universal-rollout.md`。
 
 ### 15.2 通用基座组件 `steam-base-v1.zip`（`components-v1`）
 
@@ -1079,7 +1080,8 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 - 内容（3 个 payload + manifest）：`steam_api64.dll`（SteamLAN proxy，427,008 B）、`steam_api64_orig.dll`（gbe_fork，11,235,240 B）、`steam_settings/steam_interfaces.txt`。
 - `manifest.json`：`id: "lan"`、`game: "*"`；`generate` 模板：`steam_settings/steam_appid.txt` = `${APPID}`、`steam_settings/configs.user.ini` = `account_name=${NICK}` / `account_steamid=${STEAMID}` / `language=schinese`；`backup`：`steam_api64.dll` → `steam_api64_valve_backup.dll`；`uninstall.restore` 还原；`uninstall.remove`：`steam_api64_orig.dll`、`steam_settings`（不含 Defilade 专属卸载脚本）。
 - 管理器新模板变量：`generate[].template` 里的 **`${APPID}`** 替换为当前预设的 `appid`（`ApplyInstall(..., preset.AppId)`）。
-- 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3727707`、`sha256: 7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
+- 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3734577`、`sha256: ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
+- **组件 `target_dir`（v1.7）**：如果游戏的 `steam_api64.dll` 不在根目录（Unreal: `Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64`；ETS2: `bin/win_x64`；Cosmoteer: `Bin`；Unity 插件目录 `*_Data/Plugins/x86_64`…），在预设组件里写 `"target_dir": "<相对游戏根目录>"`。安装时 manifest 的所有落点（`files[].to`、`generate[].to`、`backup`/`restore`/`remove`）都自动加这个前缀，并**以带前缀的路径写进 `SteamLAN_<id>.json`**（卸载不需要知道 target_dir）；`installed_if` 也要自己带前缀（如 `Engine/.../Win64/steam_api64_orig.dll`）。`target_dir` 同样经 `SafePath` 校验不能越界。
 - 旧的 `defilade-lan-v1.zip` 不动（Defilade 仍用它）；新游戏一律用基座。
 
 ### 15.3 预设 schema 扩展（`presets/<id>.json`，可选字段，管理器当前不解析但保留给侦察器/生成器/文档）
@@ -1092,6 +1094,13 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 | `tested_version` | 实测的游戏版本（含日期 / 原版 dll 大小），失效后重新侦察 |
 | `verified` | 实测日期 `YYYY-MM-DD`（空/省略 = 未实测） |
 | `notes` | 特殊处理（如 `-nosteam`、`offline.txt`、卸载注意） |
+
+组件（`components[]`）v1.7 新增可选字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `target_dir` | 组件文件/生成的子目录前缀（相对游戏根目录；基座装在非根目录的游戏用，见 §15.2）。`installed_if` 仍按带前缀的相对路径写 |
+| `verified`（preset 级） | 只有真正做完联机实测才写日期；只验证了离线启动的留空并在 `notes` 说明 |
 
 - 示例：`presets/_template.json`（新游戏复制改字段；**不要**登记到 `presets/index.json`）。
 - `presets/pz.json` 为第一个按此 schema 写的新预设（PZ 试点，见 `docs/pilot-projectzomboid.md`）；`presets/index.json` 已加入 `pz`（`defilade`、`bigwalk`、`pz`）。

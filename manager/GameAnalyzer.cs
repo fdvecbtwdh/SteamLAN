@@ -203,6 +203,7 @@ namespace SteamLAN
         class PeInfo
         {
             public List<PeImport> Imports = new List<PeImport>();
+            public List<string> Exports = new List<string>();
             public List<string> Sections = new List<string>();
             public bool HasClr;
             public string Error = "";
@@ -218,8 +219,9 @@ namespace SteamLAN
         static readonly string[] AnticheatPatterns = new string[] {
             "easyanticheat", "easyanticheat_eos", "eac_launcher", "start_protected_game",
             "battleye", "beclient", "beservice", "bedaisy", "battleye.sys",
-            "gameguard", "nprotect", "xigncode", "vanguard", "vgk.sys", "faceit",
-            "eseadriver", "pnkbstr", "punkbuster", "anticheat", "anti-cheat"
+            "gameguard", "xigncode", "vgk.sys", "vanguard.exe", "vgtray", "faceitclient", "faceit_ac",
+            "eseadriver", "pnkbstr", "punkbuster", "anticheat.dll", "anticheat.exe", "anticheat_x64",
+            "anti-cheat.dll", "anti-cheat.exe", "sguard64"
         };
 
         static readonly string[] HelperExes = new string[] {
@@ -357,7 +359,7 @@ namespace SteamLAN
             }
 
             // ------------------------------------------------- strings scan
-            ScanStrings(a, pes, ifaces, markers);
+            ScanStrings(a, pes, peMap, ifaces, markers);
 
             // canonical ordering of interface names
             string[] order = new string[] {
@@ -461,7 +463,7 @@ namespace SteamLAN
                 {
                     unreal = true; if (!ev.ContainsKey("Unreal Engine")) ev["Unreal Engine"] = f.Rel;
                 }
-                if (n.EndsWith(".pak") && (rel.Contains("content/paks/") || f.Size > 1024 * 1024))
+                if (n.EndsWith(".pak") && rel.Contains("content/paks/") && f.Size > 1024 * 1024)
                 {
                     unreal = true; if (!ev.ContainsKey("Unreal Engine")) ev["Unreal Engine"] = f.Rel;
                 }
@@ -562,16 +564,17 @@ namespace SteamLAN
             foreach (FEntry f in files)
             {
                 if (!f.Name.EndsWith(".exe") && !f.Name.EndsWith(".dll")) continue;
-                if (f.Size <= 0 || f.Size > 80L * 1024 * 1024) continue;
+                long lim = f.Name.EndsWith(".exe") ? 450L * 1024 * 1024 : 80L * 1024 * 1024;
+                if (f.Size <= 0 || f.Size > lim) continue;
                 pes.Add(f);
             }
             // root first, then shallower, then larger steam/net dlls earlier
             pes.Sort(delegate(FEntry x, FEntry y)
             {
-                int dx = Depth(x.Rel), dy = Depth(y.Rel);
-                if (dx != dy) return dx.CompareTo(dy);
                 int px = Priority(x.Name), py = Priority(y.Name);
                 if (px != py) return px.CompareTo(py);
+                int dx = Depth(x.Rel), dy = Depth(y.Rel);
+                if (dx != dy) return dx.CompareTo(dy);
                 return x.Size.CompareTo(y.Size) * -1;
             });
             return pes;
@@ -668,6 +671,30 @@ namespace SteamLAN
                 {
                     uint clrRva = U32(d, dd + 14 * 8), clrSize = U32(d, dd + 14 * 8 + 4);
                     if (clrRva != 0 && clrSize != 0) pi.HasClr = true;
+                }
+                // export table (used to recognise Steam API emulator/proxy DLLs by their
+                // huge SteamAPI_* export list, e.g. Goldberg's version.dll / Juij_Steam.dll)
+                if (nDirs >= 1 && dd + 8 <= d.Length)
+                {
+                    uint expRva = U32(d, dd), expSize = U32(d, dd + 4);
+                    if (expRva != 0 && expSize != 0)
+                    {
+                        int eo = RvaToOff(expRva, secs);
+                        if (eo >= 0 && eo + 40 <= d.Length)
+                        {
+                            uint nNames = U32(d, eo + 24), aNames = U32(d, eo + 32);
+                            int no = RvaToOff(aNames, secs);
+                            if (no >= 0 && nNames < 20000)
+                            {
+                                for (int i = 0; i < (int)nNames && no + i * 4 + 4 <= d.Length; i++)
+                                {
+                                    uint nr = U32(d, no + i * 4);
+                                    int np = RvaToOff(nr, secs);
+                                    if (np >= 0 && np < d.Length) pi.Exports.Add(ReadCStr(d, np, 200));
+                                }
+                            }
+                        }
+                    }
                 }
                 if (nDirs <= 1) return pi;
                 uint impRva = U32(d, dd + 8), impSize = U32(d, dd + 12);
@@ -898,7 +925,7 @@ namespace SteamLAN
             new Kw("ac", "BEService", "BattlEye")
         };
 
-        static void ScanStrings(GameAnalysis a, List<FEntry> pes, HashSet<string> ifaces, HashSet<string> markers)
+        static void ScanStrings(GameAnalysis a, List<FEntry> pes, Dictionary<string, PeInfo> peMap, HashSet<string> ifaces, HashSet<string> markers)
         {
             Dictionary<string, string> hits = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             // rough fingerprint of the game's steam_api64.dll itself (task: does the
@@ -915,41 +942,75 @@ namespace SteamLAN
                 a.Evidence.Add(sf.Rel + " 自身字符串/导出含：" + (found.Count > 0 ? string.Join("、", found.ToArray()) : "无 Matchmaking/Networking") + "（Valve 官方导出表均有，仅作存在性参考）");
                 break;
             }
-            long budget = 170L * 1024 * 1024; // total bytes read for string scanning
+            // files that ARE a Steam API implementation / emulator/proxy rather than game
+            // code: their export/string tables list every Steam interface (Matchmaking,
+            // ConnectP2P …), which says nothing about what the game actually uses.
+            HashSet<string> skipFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] proxyNames = new string[] {
+                "version.dll", "winmm.dll", "dinput8.dll", "dsound.dll", "winhttp.dll",
+                "dbghelp.dll", "iphlpapi.dll", "opengl32.dll", "d3d9.dll", "xinput1_3.dll",
+                "juij_steam.dll", "steam_api64.dll", "steam_api.dll", "steamclient.dll",
+                "goldberg.dll", "onlinefix64.dll", "cream_api.ini"
+            };
+            foreach (KeyValuePair<string, PeInfo> kv in peMap)
+            {
+                PeInfo pi = kv.Value;
+                int n = 0;
+                foreach (string e in pi.Exports)
+                    if (e.StartsWith("SteamAPI_") || e.StartsWith("SteamInternal_")) n++;
+                if (n >= 20) skipFiles.Add(kv.Key);
+            }
+            long budget = 450L * 1024 * 1024; // total bytes read for string scanning
             int scanned = 0;
             foreach (FEntry f in pes)
             {
-                // Valve's own steam_api64.dll exports every interface name / function
-                // (Matchmaking, ConnectP2P, …); scanning it would flag every Steam game.
                 if (f.Name == "steam_api64.dll" || f.Name == "steam_api.dll") continue;
+                if (skipFiles.Contains(f.Rel)) continue;
+                bool proxyName = false;
+                foreach (string pn in proxyNames) if (f.Name == pn) { proxyName = true; break; }
+                if (proxyName) continue;
+                if (f.Name.Contains("steam_api") || f.Name.Contains("steamclient") || f.Name.Contains("goldberg") ||
+                    f.Name.Contains("onlinefix") || f.Name.Contains("cream_api") || f.Name.Contains("juij") ||
+                    f.Name.Contains("facepunch.steamworks") || f.Name.Contains("steamworks.net") ||
+                    f.Name.StartsWith("com.rlabrecque")) continue;
                 if (budget <= 0) break;
-                if (scanned >= 220 && !IsRootFile(f.Rel)) continue;
+                if (scanned >= 300 && !IsRootFile(f.Rel)) continue;
                 if (f.Size <= 0) continue;
-                if (f.Size > 12L * 1024 * 1024 && !IsRootFile(f.Rel) && !f.Name.Contains("assembly-csharp") &&
-                    !f.Name.Contains("steam") && !f.Name.Contains("znet")) continue;
-                string path = f.Full;
-                long readCap = Math.Min(f.Size, 20L * 1024 * 1024);
-                string text = ExtractText(path, 0, 20 * 1024 * 1024);
-                if (f.Size > readCap)
+                bool managed = f.Name.StartsWith("assembly-csharp") || f.Rel.ToLowerInvariant().Contains("/managed/");
+                if (f.Size > 12L * 1024 * 1024 && !IsRootFile(f.Rel) && !managed && !f.Name.EndsWith(".exe")) continue;
+                long scanLen = Math.Min(f.Size, budget);
+                if (scanLen > 450L * 1024 * 1024) scanLen = 450L * 1024 * 1024;
+                bool skipFile = false;
+                long pos = 0;
+                while (pos < scanLen && !skipFile)
                 {
-                    // big exe: also scan the tail (engines embed version strings near the end)
-                    string tail = ExtractText(path, f.Size - 16L * 1024 * 1024, 16 * 1024 * 1024);
-                    if (tail != null) text += tail;
+                    int want = (int)Math.Min(16L * 1024 * 1024 + 64, scanLen - pos);
+                    byte[] buf = ReadBytesSafeAt(f.Full, pos, want);
+                    if (buf == null || buf.Length == 0) break;
+                    string text = ExtractTextFromBytes(buf);
+                    foreach (Kw kw in Keywords)
+                    {
+                        if (kw.Cat == "iface" && kw.Label.Length == 0) continue;
+                        // Unity managed assemblies (Steamworks.NET NativeMethods etc.) declare the
+                        // whole Steam flat API table even if the game never calls matchmaking:
+                        // don't take interface/marker/anti-cheat strings from them as usage.
+                        if (managed && (kw.Cat == "iface" || kw.Cat == "marker" || kw.Cat == "ac")) continue;
+                        if (kw.Cat == "ac" && !(f.Name.EndsWith(".exe") || f.Name.Contains("battleye") ||
+                                                f.Name.Contains("easyanticheat") || f.Name.Contains("eac") ||
+                                                f.Name.Contains("xigncode") || f.Name.Contains("gameguard"))) continue;
+                        if (kw.Token.Length < 6) continue;
+                        if (text.IndexOf(kw.Token, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        string key = kw.Cat + "|" + kw.Label;
+                        if (!hits.ContainsKey(key)) hits[key] = f.Rel;
+                    }
+                    if (text.IndexOf("mscoree.dll", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        f.Rel.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !hits.ContainsKey("engine|.NET"))
+                        hits["engine|.NET"] = f.Rel;
+                    if (pos + 16L * 1024 * 1024 >= scanLen) break;
+                    pos += 16L * 1024 * 1024 - 64; // 64-byte overlap
                 }
-                if (text == null || text.Length == 0) continue;
-                budget -= readCap + (f.Size > readCap ? 16L * 1024 * 1024 : 0);
-                scanned++;
-                foreach (Kw kw in Keywords)
-                {
-                    if (kw.Cat == "iface" && kw.Label.Length == 0) continue;
-                    if (kw.Token.Length < 6) continue;
-                    if (text.IndexOf(kw.Token, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    string key = kw.Cat + "|" + kw.Label;
-                    if (!hits.ContainsKey(key)) hits[key] = f.Rel;
-                }
-                if (text.IndexOf("mscoree.dll", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    f.Rel.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !hits.ContainsKey("engine|.NET"))
-                    hits["engine|.NET"] = f.Rel;
+                budget -= Math.Min(f.Size, scanLen);
+                if (!skipFile) scanned++;
             }
             foreach (KeyValuePair<string, string> kv in hits)
             {
@@ -1070,6 +1131,11 @@ namespace SteamLAN
         {
             byte[] d = ReadBytesSafeAt(path, start, maxBytes);
             if (d == null) return null;
+            return ExtractTextFromBytes(d);
+        }
+
+        static string ExtractTextFromBytes(byte[] d)
+        {
             StringBuilder sb = new StringBuilder(Math.Min(d.Length, 1 << 20));
             int i = 0, n = d.Length;
             while (i < n)

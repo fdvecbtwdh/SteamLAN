@@ -39,8 +39,8 @@
       "page": "https://github.com/fdvecbtwdh/SteamLAN",
       "details": "通用基座 steam-base-v1：proxy + gbe_fork + steam_settings（steam_appid.txt=${APPID}、configs.user.ini）；卸载时还原原版 steam_api64.dll。",
       "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
-      "size": 3727707,
-      "sha256": "7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df",
+      "size": 3734577,
+      "sha256": "ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216",
       "installed_if": [
         "steam_api64_orig.dll",
         "steam_settings/steam_appid.txt"
