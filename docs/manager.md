@@ -1118,7 +1118,7 @@ preset 顶层 v1.8 新增可选字段：
 - `SteamLAN-Manager-v1.7.exe --version` → `SteamLAN Manager v1.7`。
 - `--analyse --dir … --json`：`python -m json.tool` 可解析（Defilade → `S1 86%`、engine `Godot`；PZ → `S6 72%`、engine `Java`、`nosteam=true`）。
 - `--analyse --appid 108600`（不给 `--dir`，从 Steam 库解析）→ 与 `--dir` 结果一致。
-- 基座：`python manager\build_components.py --only base` → 3,734,627 B / sha256 `ddc4acfc…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件；初版 3,727,707 B / 7399… 后因 DST 旧导出缺失重建并 `--clobber` 覆盖自己这一份）；`gh release view components-v1` 列出 7 个资产。
+- 基座：`python manager\build_components.py --only base` → 3,734,577 B / sha256 `ddc4acfc…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件；初版 3,727,707 B / 7399… 后因 DST 旧导出缺失重建并 `--clobber` 覆盖自己这一份）；`gh release view components-v1` 列出 7 个资产。
 - 管理器 Release：`gh release create v1.7 dist\SteamLAN-Manager-v1.7.exe`（215,040 B，sha256 `62389ba6…`）；v1.8 复测 DLC 时再发 `gh release create v1.8 dist\SteamLAN-Manager-v1.8.exe`（Latest，215,552 B，sha256 `322036d0…`），`manager/latest.json` 指到 `v1.8/SteamLAN-Manager-v1.8.exe`。
 - v1.8 基座 `steam-base-v1.zip`：新增 generate `steam_settings/configs.app.ini`（模板 `[app::dlcs]\r\nunlock_all=${DLC_UNLOCK_ALL}\r\n${DLC}\r\n`）；重新上传 `components-v1`（`--clobber` 只覆盖 `steam-base-v1.zip` 自己，其他 6 个资产没动）。
 - 管理器装/卸（本地 `STEAMLAN_PRESETS_BASE` + `STEAMLAN_ASSETS_BASE=dist`，作用于 `D:\SteamLANTest\pz_test` / `pz_test2` 轻量副本）：`--install --game pz --components lan --nick PZHost` → `OK`；`steam_settings/steam_appid.txt` 内容 `108600`（`${APPID}` 生效）；`--uninstall` → `OK` 且 `steam_api64.dll` sha256 还原为原版 `E082BF5C…`。
