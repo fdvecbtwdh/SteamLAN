@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.6",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.6/SteamLAN-Manager-v1.6.exe",
+  "version": "1.7",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.7/SteamLAN-Manager-v1.7.exe",
   "mirror_url": "",
-  "size": 170496,
-  "sha256": "7c331e2b0f637017b1bb1b74ba054cea32e3bf532ba5fb3ecc532011ab66ac76",
-  "notes": "v1.6：GitHub 镜像站兜底（国内直连不了也能拉 presets/组件/更新；镜像列表 manager/mirrors.json 可更新；设置里可切换 自动/关闭/自定义前缀）",
+  "size": 215040,
+  "sha256": "62389ba6cda881b610b0314a00c2581d1f235018ab94c538a603dc6a021d1c31",
+  "notes": "v1.7：静态侦察器（--analyse + 「分析这个游戏」按钮，判型 S1–S7 + 证据）、通用基座 steam-base-v1（${APPID} 模版 + 组件 target_dir 支持子目录 DLL）、代理导出补齐到 1282（修 SteamAPI_Init 等旧导出）、Project Zomboid 试点预设（S6 直连 IP）+ DRG 实验预设。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

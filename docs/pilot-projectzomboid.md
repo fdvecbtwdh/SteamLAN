@@ -94,3 +94,5 @@ SteamLAN-Manager-v1.7.exe --install --dir D:\SteamLANTest\pz_test --game pz --co
 - 主菜单点 HOST（CoopMaster）路径与「选出生点后真正进入游戏世界」：本次只到选出生点界面（连通性 + 授权 + 地图同步已通）。
 - Steam 模式客户端用 UI「Join → Add Server」走 gbe 的服务器列表查询是否能直连（当前看 `steamRequestServerDetails` 不响应，建议文档直接写 `-nosteam`）。
 - 两台真实机器 / 虚拟局域网（Radmin）：本机 127.0.0.1 回环已通，UDP 16261/16262 放行即可。
+
+> 注：PZ 试点时用的基座是首版（proxy 427,008 B / 1064 导出；trace 里的 `resolved=1064/1064`）。之后为 DST 补齐旧导出（`SteamAPI_Init` 等 218 个）重建为 proxy 470,528 B / 1282 导出、`steam-base-v1.zip` 3,734,577 B / sha256 `ddc4acfc…`（`presets/pz.json` 已指向新 zip）；新增的只是旧导出，PZ 用到的导出没变，但 PZ 没有用新版 proxy 重跑一遍（管理器对新基座的装/卸在 DRG 测试副本上验证）。

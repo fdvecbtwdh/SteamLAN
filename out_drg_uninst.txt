@@ -1,3 +1,0 @@
-[uninstall] 卸载：lan…
-[uninstall] 卸载完成
-[uninstall] OK

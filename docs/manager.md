@@ -1040,7 +1040,7 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 
 ## 15. v1.7：静态侦察器 + 通用基座 + 预设 schema 扩展（2026-12-29）
 
-> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（约 212 KB）、`components-v1/steam-base-v1.zip`（3,727,707 B，sha256 `ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`）。
+> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（215,040 B，sha256 `62389ba6cda881b610b0314a00c2581d1f235018ab94c538a603dc6a021d1c31`，已发 Release `v1.7` 并更新 `manager/latest.json`）、`components-v1/steam-base-v1.zip`（3,734,577 B，sha256 `ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`）。
 
 ### 15.1 静态侦察器（`--analyse`，只读）
 
@@ -1077,7 +1077,7 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 ### 15.2 通用基座组件 `steam-base-v1.zip`（`components-v1`）
 
 - 构建：`python manager\build_components.py --only base`（输入 `src/proxy/gen/steam_api64.dll` + gbe_fork + `installer/assets/steam_settings/steam_interfaces.txt`；zip 条目时间戳固定，字节可复现）。
-- 内容（3 个 payload + manifest）：`steam_api64.dll`（SteamLAN proxy，427,008 B）、`steam_api64_orig.dll`（gbe_fork，11,235,240 B）、`steam_settings/steam_interfaces.txt`。
+- 内容（3 个 payload + manifest）：`steam_api64.dll`（SteamLAN proxy，470,528 B——导出补齐到 1282 个：原 1064 个新版 Valve 导出 + gbe_fork 里额外的 218 个旧导出如 `SteamAPI_Init`，DST 这类老 Steamworks 游戏需要）、`steam_api64_orig.dll`（gbe_fork，11,235,240 B）、`steam_settings/steam_interfaces.txt`。
 - `manifest.json`：`id: "lan"`、`game: "*"`；`generate` 模板：`steam_settings/steam_appid.txt` = `${APPID}`、`steam_settings/configs.user.ini` = `account_name=${NICK}` / `account_steamid=${STEAMID}` / `language=schinese`；`backup`：`steam_api64.dll` → `steam_api64_valve_backup.dll`；`uninstall.restore` 还原；`uninstall.remove`：`steam_api64_orig.dll`、`steam_settings`（不含 Defilade 专属卸载脚本）。
 - 管理器新模板变量：`generate[].template` 里的 **`${APPID}`** 替换为当前预设的 `appid`（`ApplyInstall(..., preset.AppId)`）。
 - 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3734577`、`sha256: ddc4acfc325222e59a40904ada75892525f7a10c7e7dc6f74d62d5f67285e216`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
@@ -1099,7 +1099,7 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 
 | 字段 | 说明 |
 | --- | --- |
-| `target_dir` | 组件文件/生成的子目录前缀（相对游戏根目录；基座装在非根目录的游戏用，见 §15.2）。`installed_if` 仍按带前缀的相对路径写 |
+| `target_dir` | 组件文件/生成的子目录前缀（相对游戏根目录；基座装在非根目录的游戏用，见 §15.2）。`installed_if` 仍按带前缀的相对路径写；已用 DRG（`Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64`）验证装/卸（`--install --game drg` → 文件落点/备份/`steam_appid.txt=548430` 正确；`--uninstall` 还原原版 sha256 `CA1FA9A7…`） |
 | `verified`（preset 级） | 只有真正做完联机实测才写日期；只验证了离线启动的留空并在 `notes` 说明 |
 
 - 示例：`presets/_template.json`（新游戏复制改字段；**不要**登记到 `presets/index.json`）。
@@ -1111,6 +1111,7 @@ SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解
 - `SteamLAN-Manager-v1.7.exe --version` → `SteamLAN Manager v1.7`。
 - `--analyse --dir … --json`：`python -m json.tool` 可解析（Defilade → `S1 86%`、engine `Godot`；PZ → `S6 72%`、engine `Java`、`nosteam=true`）。
 - `--analyse --appid 108600`（不给 `--dir`，从 Steam 库解析）→ 与 `--dir` 结果一致。
-- 基座：`python manager\build_components.py --only base` → 3,727,707 B / sha256 `7399…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件）；`gh release view components-v1` 列出 7 个资产。
+- 基座：`python manager\build_components.py --only base` → 3,734,577 B / sha256 `ddc4acfc…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件；初版 3,727,707 B / 7399… 后因 DST 旧导出缺失重建并 `--clobber` 覆盖自己这一份）；`gh release view components-v1` 列出 7 个资产。
+- 管理器 Release：`gh release create v1.7 dist\SteamLAN-Manager-v1.7.exe`（Latest，215,040 B，sha256 `62389ba6…`）；`manager/latest.json` 指到 `v1.7/SteamLAN-Manager-v1.7.exe`。
 - 管理器装/卸（本地 `STEAMLAN_PRESETS_BASE` + `STEAMLAN_ASSETS_BASE=dist`，作用于 `D:\SteamLANTest\pz_test` / `pz_test2` 轻量副本）：`--install --game pz --components lan --nick PZHost` → `OK`；`steam_settings/steam_appid.txt` 内容 `108600`（`${APPID}` 生效）；`--uninstall` → `OK` 且 `steam_api64.dll` sha256 还原为原版 `E082BF5C…`。
 - 未验证：UI「分析这个游戏」按钮/弹窗和 `AnalyseDialog` 只编译通过（合成鼠标点击在本机被拦截，GUI 自动化没跑）；`--analyse` 对未安装 / 无 appid 目录的表现只看代码；商店 API 失败分支未逐条模拟（`STEAMLAN_ANALYSE_NO_STORE=1` 可跳过）。
