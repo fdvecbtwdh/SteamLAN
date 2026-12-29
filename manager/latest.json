@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.10",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v1.10/SteamLAN-Manager-v1.10.exe",
+  "version": "2.0",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.0/SteamLAN-Manager-v2.0.exe",
   "mirror_url": "",
   "size": 118272,
-  "sha256": "f6f2a754ba0af3e85b5c567e927a80c845c923db12a1e4de7b1f2330dec50e5b",
-  "notes": "v1.10：体积压缩 237KB→115.5KB（压缩加载壳 stub：图标/清单在 stub，管理器本体 raw-deflate 后在内存加载；功能不变，自更新仍替换 stub）。",
+  "sha256": "6a5c3d870bd301b80041c83047c859abe34be05518b7abaac67f1f261f8d25a1",
+  "notes": "v2.0：体积压缩 237KB→115.5KB（压缩加载壳 stub：图标/清单在 stub，管理器本体 raw-deflate 后在内存加载；功能不变，自更新仍替换 stub）。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

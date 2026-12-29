@@ -1,4 +1,4 @@
-// SteamLAN Manager v1.10 — 压缩加载壳（self-extracting stub）
+// SteamLAN Manager v2.0 — 压缩加载壳（self-extracting stub）
 // -----------------------------------------------------------------------------
 // The published exe is this tiny WinForms loader with the icon + manifest +
 // a raw-deflate compressed payload (the real manager: ManagerGui.cs +

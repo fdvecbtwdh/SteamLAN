@@ -2051,7 +2051,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "1.10";
+        public const string Version = "2.0";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
