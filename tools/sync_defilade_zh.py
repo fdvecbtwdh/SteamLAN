@@ -26,6 +26,10 @@ version comes from the upstream tag instead of being hard-coded):
 Flags: --tag vX (default: latest), --no-upload, --dry-run, --force,
        --preset PATH, --out-dir DIR, --repo OWNER/NAME, --work-dir DIR.
 
+Same version as the preset => no-op unless --force (zip bytes depend on the
+platform zlib: Windows vs Linux CI produce different size/sha256 for the same
+input; the preset always records what the same run uploaded).
+
 Exit codes: 0 ok (incl. "already up to date" / "upstream older"), 1 error.
 
 Requires: python 3.8+, gh CLI (authenticated via `gh auth login` or GH_TOKEN).
@@ -344,10 +348,15 @@ def main():
         set_github_env(ver)
         return 0
     else:
-        # same version as preset: only act if the recorded asset is missing/different
-        # (e.g. preset was bumped by hand) or --force is given.
+        # Same version as the preset. Don't repack/re-upload: the zip bytes depend
+        # on the platform's zlib (Windows local vs Linux CI give different
+        # size/sha256 for the same input), so re-running would clobber the
+        # published asset and rewrite the preset for no reason. --force redoes it.
+        if not args.force:
+            log('preset already at v%s — nothing to do (use --force to re-upload/rewrite)' % cur_ver)
+            set_github_env(ver)
+            return 0
         mode = 'same'
-        log('preset already at v%s' % cur_ver)
 
     work = args.work_dir or os.path.join(tempfile.gettempdir(), 'steamlan_zh_sync')
     os.makedirs(work, exist_ok=True)
@@ -356,11 +365,6 @@ def main():
     sums_path = download_asset(args.upstream, tag_name, sums_name, work)
     up_sha = verify_sha(win_name, zip_path, sums_path)
     inspect_upstream_zip(zip_path, ver)
-
-    if mode == 'same' and up_sha == cur_sha and not args.force:
-        log('preset already points at upstream v%s (same sha256) — nothing to do' % ver)
-        set_github_env(ver)
-        return 0
 
     out_zip, size, sha = repack_zh(zip_path, ver, os.path.abspath(args.out_dir))
 

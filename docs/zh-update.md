@@ -60,7 +60,7 @@ python tools\sync_defilade_zh.py --force
 行为约定：
 
 - 预设版本 **≥** 上游 → 直接「nothing to do」退出 0（不下载/不上传/不改文件）；
-- 预设版本 == 上游：只有 `sha256` 不同或 `--force` 时才重做（例如手工改过 preset）；
+- 预设版本 == 上游：**默认 no-op 退出 0**（不下载、不上传、不改 preset）；只有 `--force` 才重打/重传/重写。原因：同一个上游 zip 重打包出的字节取决于本机 zlib 版本（Windows 本地 23,923,091 B / `72ca695a…`，Linux CI 23,784,898 B / `fd518f50…`），同版本再跑会无意义地覆盖已发布资产并改 preset；所以 preset 里的 `size`/`sha256` 永远以**同一次运行实际上传的 zip** 为准（本地用 `--force` 重传后记得更新 preset 再提交）；
 - 版本比较用数字点分段（`0.5.10 > 0.5.9`）。
 - 需要 `gh` CLI 已登录（`gh auth login`）或设了 `GH_TOKEN`；走代理就设 `HTTPS_PROXY` / `HTTP_PROXY`（gh 自动用）。
 
@@ -84,6 +84,7 @@ git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main
   commit `chore(zh): auto-sync Defilade_zh v<ver>`（`ZH_VERSION` 从脚本写的 `GITHUB_ENV` 来）→ `git push origin HEAD:main`；
 - 没有新版本 → 脚本退出 0 且不改文件 → 不进 commit 步骤；
 - 并发组 `sync-defilade-zh`（不取消进行中的）。
+- 已验证（2026-12-29）：`gh workflow run sync-defilade-zh.yml` → run 52526430577 success，CI 以 `github-actions[bot]` 提交 `chore(zh): auto-sync Defilade_zh v0.5.3`（只改 `presets/defilade.json` 的 size/sha256）；修掉「同版本仍重打」后再次 dispatch → 脚本 `preset already at v0.5.3 — nothing to do`，无 commit。
 
 手动触发：
 
