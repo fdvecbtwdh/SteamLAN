@@ -2,6 +2,9 @@
 """Build the SteamLAN component asset zips (uploaded to a GitHub Release).
 
 Outputs (default dist/):
+  steam-base-v1.zip                 -> generic base component "lan" (game-agnostic: proxy + gbe_fork +
+                                       steam_settings/steam_interfaces.txt + manifest; appid/nick/steamid
+                                       are generated from templates via ${APPID}/${NICK}/${STEAMID})
   defilade-lan-v1.zip               -> component "lan"        (SteamLAN proxy + gbe_fork + steam_settings bits)
   defilade-zh-v0.5.2.zip            -> component "zh"         (Defilade_zh: hid.dll + defilade_zh/...)
   defilade-defiladese-v1.3.0.zip    -> component "defiladese" (DefiladeSE: libsentry dll + mods/DefiladeSE + example mod)
@@ -111,6 +114,49 @@ def build_zh(zh_zip, out_dir):
     out = os.path.join(out_dir, 'defilade-zh-v0.5.2.zip')
     size, sha = write_zip(out, entries)
     print('[zh] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
+def build_base(proxy_dll, gbe_dll, ifaces, out_dir):
+    """Game-agnostic Steam base component (v1.7): drop into any Steam game dir
+    to get offline identity (gbe_fork) + LAN lobby/P2P, with appid/nick/steamid
+    generated from the preset's appid via manifest templates."""
+    need(proxy_dll, 'proxy dll (run src/proxy/build.cmd first)')
+    need(gbe_dll, 'gbe_fork dll')
+    need(ifaces, 'steam_interfaces.txt')
+    payload = [
+        ('steam_api64.dll', open(proxy_dll, 'rb').read()),
+        ('steam_api64_orig.dll', open(gbe_dll, 'rb').read()),
+        ('steam_settings/steam_interfaces.txt', open(ifaces, 'rb').read()),
+    ]
+    manifest = {
+        'schema': 1,
+        'id': 'lan',
+        'name': 'Steam 离线身份 + 局域网联机基座（SteamLAN）',
+        'version': '1',
+        'game': '*',
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'generate': [
+            {
+                'to': 'steam_settings/steam_appid.txt',
+                'template': '${APPID}',
+            },
+            {
+                'to': 'steam_settings/configs.user.ini',
+                'template': '[user::general]\r\naccount_name=${NICK}\r\naccount_steamid=${STEAMID}\r\nlanguage=schinese\r\n',
+            },
+        ],
+        'backup': [{'file': 'steam_api64.dll', 'to': 'steam_api64_valve_backup.dll'}],
+        'uninstall': {
+            'restore': [{'from': 'steam_api64_valve_backup.dll', 'to': 'steam_api64.dll'}],
+            'remove': ['steam_api64_orig.dll', 'steam_settings'],
+        },
+        'installed_if': ['steam_api64_orig.dll', 'steam_settings/steam_appid.txt'],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'steam-base-v1.zip')
+    size, sha = write_zip(out, entries)
+    print('[base] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
     return out, size, sha
 
 
@@ -253,7 +299,7 @@ def main():
     ap.add_argument('--zh-zip', default=os.environ.get('ZH_ZIP', DEFAULT_ZH_ZIP))
     ap.add_argument('--se-zip', default=os.environ.get('SE_ZIP', DEFAULT_SE_ZIP))
     ap.add_argument('--cheat-zip', default=os.environ.get('CHEAT_ZIP', DEFAULT_CHEAT_ZIP))
-    ap.add_argument('--only', default='', help='comma list of ids to build (lan,zh,defiladese,cheatmenu); default all')
+    ap.add_argument('--only', default='', help='comma list of ids to build (base,lan,zh,defiladese,cheatmenu); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -270,6 +316,9 @@ def main():
     def want(cid):
         return not only or cid in only
     built = {}
+    if want('base'):
+        fn, size, sha = build_base(args.proxy_dll, args.gbe_dll, args.interfaces, args.out_dir)
+        built['base'] = (os.path.basename(fn), size, sha)
     if want('lan'):
         fn, size, sha = build_lan(args.proxy_dll, args.gbe_dll, args.appid, args.interfaces,
                                   args.uninst_cmd, args.uninst_ps1, args.out_dir)

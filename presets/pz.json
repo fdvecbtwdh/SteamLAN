@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "pz",
+  "name": "Project Zomboid",
+  "appid": "108600",
+  "status": "supported",
+  "game_exe": "ProjectZomboid64.exe",
+  "game_files": [
+    "projectzomboid.jar"
+  ],
+  "version": "Build 42（2026-12-29 实测）",
+  "summary": "Java/LibGDX，RakNet 传输 + 原生 IP 直连（另有 Steam 服务器列表）。装基座后离线进游戏，多人 → Host / Join 直连 IP（UDP 16261）。",
+  "match": {
+    "files": [
+      "ProjectZomboid64.exe",
+      "projectzomboid.jar",
+      "RakNet64.dll",
+      "ZNetJNI64.dll"
+    ],
+    "imports": [
+      "steam_api64.dll",
+      "RakNet64.dll"
+    ],
+    "tags": [
+      "Multi-player",
+      "Online Co-op"
+    ]
+  },
+  "method": "S6",
+  "engine": "Java (LibGDX)",
+  "tested_version": "Build 42（2026-12-29，steam_api64.dll 319,584 B）",
+  "verified": "2026-12-29",
+  "components": [
+    {
+      "id": "lan",
+      "name": "Steam 离线身份 + 局域网基座（SteamLAN）",
+      "description": "gbe_fork 离线身份 + 局域网大厅/P2P 基座（appid 由预设自动填写为 108600）；自动备份原版 DLL。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "SteamLAN 通用基座 steam-base-v1（PZ 实测可用）：\n• steam_api64.dll = SteamLAN 代理（转发给 gbe_fork，修掉 ConvertPingLocationToString 栈溢出）\n• steam_api64_orig.dll = gbe_fork（LGPL-3.0，Detanup01）\n• steam_settings/steam_appid.txt 由预设 appid 自动生成（108600）；steam_interfaces.txt 通用接口表；configs.user.ini 写昵称 / 机器 SteamID / language=schinese\n• 首次安装自动把原版 steam_api64.dll 备份为 steam_api64_valve_backup.dll（卸载时还原）\n用法：所有人装好基座后直接启动游戏（无需 Steam 在线）；单人离线可用；多人用「Host」或「Join Server → 直连 IP:16261」。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
+      "size": 3727707,
+      "sha256": "7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df",
+      "installed_if": [
+        "steam_api64_orig.dll",
+        "steam_settings/steam_appid.txt"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "examplegame",
+  "name": "Example Game",
+  "appid": "000000",
+  "status": "supported",
+  "game_exe": "ExampleGame.exe",
+  "game_files": [
+    "ExampleGame_Data/Managed/Assembly-CSharp.dll"
+  ],
+  "version": "v1.0（2026-01-01 实测）",
+  "summary": "一句话介绍：引擎 + 联机方式 + 装了基座之后怎么联机。",
+  "match": {
+    "files": [
+      "ExampleGame.exe",
+      "UnityPlayer.dll",
+      "steam_api64.dll"
+    ],
+    "imports": [
+      "steam_api64.dll"
+    ],
+    "tags": [
+      "Multi-player",
+      "Online Co-op"
+    ]
+  },
+  "method": "S1",
+  "engine": "Unity",
+  "tested_version": "v1.0（2026-01-01，steam_api64.dll 123,456 B）",
+  "verified": "2026-01-01",
+  "notes": "特殊处理写这里：例如需要 -nosteam、需要 steam_settings/offline.txt、需要改 steam_appid.txt、测试方法等。",
+  "components": [
+    {
+      "id": "lan",
+      "name": "Steam 离线身份 + 局域网基座（SteamLAN）",
+      "description": "gbe_fork 离线身份 + 局域网大厅/P2P 基座（appid 由预设自动填写）；自动备份原版 DLL。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "通用基座 steam-base-v1：proxy + gbe_fork + steam_settings（steam_appid.txt=${APPID}、configs.user.ini）；卸载时还原原版 steam_api64.dll。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
+      "size": 3727707,
+      "sha256": "7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df",
+      "installed_if": [
+        "steam_api64_orig.dll",
+        "steam_settings/steam_appid.txt"
+      ]
+    }
+  ]
+}

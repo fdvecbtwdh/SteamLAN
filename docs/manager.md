@@ -1,6 +1,6 @@
-# SteamLAN 管理器（v1.6，薄客户端）
+# SteamLAN 管理器（v1.7，薄客户端）
 
-> 日期：2026-12-28。代码在 `manager/`；产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同，大小固定 170,496 B）。
+> 日期：2026-12-29（v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
 > 取代 v1.0「懒人包 .cmd」和上一版内嵌 payload 的多游戏管理器（v1.0 记录见 `docs/installer.md`）。
 > v1.1 → v1.2：底部 **Radmin VPN** 状态条（检测已装/未装 → 官网下载+镜像回退 → 静默 `/DIR` 安装 / 手动向导）。详见 §8。
@@ -1037,3 +1037,71 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 - Big Walk 已支持：`presets/bigwalk.json`（组件 `eos`、`steam`）与 `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`，说明见 [`docs/bigwalk-eos.md`](bigwalk-eos.md)；管理器 CLI 装/卸和双开联机已在测试副本验证。
 - GUI 里不能改昵称（用 `STEAMLAN_NICK` 或 Windows 用户名）；装好后要改就改 `steam_settings\configs.user.ini`。
 - 旧版 `installer/install.ps1` / `stub.cmd` 仍是 v1.0 原样（legacy，不再参与构建）；`installer/uninstall.ps1` 仍被 lan 组件打包成 `SteamLAN_uninstall.ps1` 拷进游戏目录。
+
+## 15. v1.7：静态侦察器 + 通用基座 + 预设 schema 扩展（2026-12-29）
+
+> 对应 `docs/universal-method.md` 阶段 A/B/E。代码：`manager/GameAnalyzer.cs`（新增）+ `manager/ManagerGui.cs`（CLI `--analyse`、`${APPID}`、UI「分析这个游戏」）+ `manager/build_components.py`（`--only base`）。产物：`SteamLAN-Manager-v1.7.exe`（约 212 KB）、`components-v1/steam-base-v1.zip`（3,727,707 B，sha256 `7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df`）。
+
+### 15.1 静态侦察器（`--analyse`，只读）
+
+```
+SteamLAN-Manager-v1.7.exe --analyse --dir <游戏目录> [--appid <id>] [--json]
+SteamLAN-Manager-v1.7.exe --analyse --appid <id>        # 从本机 Steam 库解析目录
+```
+
+- 输入：任意游戏目录；`--dir` 省略时用 `--appid`（找本机 Steam 库）或 `STEAMLAN_GAME_DIR`；appid 缺省时从 `steam_appid.txt` / Steam 库目录反查。
+- 输出：文本报告（每行 `[analyse] …`，末行 `[analyse] OK`，退出码 0；失败 `[analyse] ERROR: …` rc=1）或 `--json`（纯 JSON：`ok/dir/appid/engine/engines/anticheat/libs/steam_api/eos/nosteam/imports/steam_interfaces/markers/store_name/store_categories/store_genres/store_note/method/confidence/reason/candidates/flags/evidence`）。
+- 侦察内容：
+  - **引擎**（`engine`/`engines`）：Unity（`UnityPlayer.dll`、`GameAssembly.dll` → Unity IL2CPP、`*_Data/`）、Unreal（`*-Win64-Shipping.exe`、`*.pak`、`UnrealEngine` 串）、Godot（`*.pck`、`"Godot Engine"` 串——大 exe 用分块流式扫描，不落盘）、Java（`jre*` + `*.jar`）、GameMaker（`data.win`）、Source（`gameinfo.txt` + `*.vpk`）、Ren'Py（`*.rpa`）、LÖVE（`*.love`）、.NET（`Assembly-CSharp.dll` / `mscoree.dll` / CLR 头）、Native。
+  - **PE 导入表**（自实现 PE32/PE32+ 解析，跳过系统 DLL）：谁导入了 `steam_api64.dll` / `steam_api.dll` / `EOSSDK*` / `Photon*` / `RakNet*` / `ENet*` / `Lidgren*` 等，列出了哪些 Steam 接口函数（`SteamAPI_ISteamMatchmaking_*`、`SteamAPI_ISteamNetworkingSockets_*` …）；`.bind` 节 → `flags` 记 SteamStub DRM。
+  - **字符串扫描**（exe/dll，>20 MB 的读头+尾，根 exe 再流式扫引擎串；**不扫 Valve 的 `steam_api64.dll` 本体**，避免它自带的全部导出名污染判断）：Steam 接口版本名（`SteamMatchMaking009`、`SteamNetworkingSockets013`、`SteamAPI_ISteamNetworkingSockets_ConnectP2P`; 接口族 `Matchmaking / MatchmakingServers / NetworkingSockets / NetworkingMessages / Networking (legacy) / NetworkingUtils / GameServer / Friends / UGC / UserStats / RemoteStorage / Apps`）、P2P/IP 标记（`ConnectP2P`、`CreateListenSocketP2P`、`ConnectByIPAddress`、`CreateListenSocketIP`）、`-nosteam` / `*NoSteam*`、EOS 标记（`EOS_Lobby/Sessions/P2P/Connect/Platform_Create/AntiCheat`）、第三方库（Photon / Mirror / FishNet / Netcode for GameObjects / Facepunch.Steamworks / Lidgren / RakNet / ENet / LiteNetLib / KCP / Telepathy）。
+  - **反作弊**：文件名/字符串（`EasyAntiCheat*`、`EOS_AntiCheat`、`BattlEye*`/`BEService`/`BEDaisy`、`start_protected_game.exe`、`GameGuard`/`nProtect`/`XignCode`、`Vanguard`/`vgk.sys`、`FACEIT`、`PunkBuster` …）→ 进 `anticheat` 并直接判 **S7**。
+  - **Steam 商店 API（可选）**：`https://store.steampowered.com/api/appdetails?appids=<id>&l=english&cc=us`（超时 6s；走 `STEAMLAN_PROXY`/系统代理；成功缓存 7 天到 `%LOCALAPPDATA%\SteamLAN\store_cache\<appid>.json`；失败只写 `store_note` 不卡住；`STEAMLAN_ANALYSE_NO_STORE=1` 可关闭）。取 `name/categories/genres`（LAN 标签、Multi-player、Online Co-op 等参与判型）。appdetails 不提供用户 tags。
+  - **额外**：报告 `steam_api64.dll` 自身字符串/导出是否含 Matchmaking/NetworkingSockets/Networking/GameServer（仅作存在性参考，不计入游戏调用）。
+- **判型规则**（`method` = S1–S7、`confidence` 0–100、`reason` 一句话、`candidates` 备选）：
+  1. 有反作弊 → **S7**（92）。
+  2. `EOSSDK` 在位（DLL/导入/字符串）→ **S4**（82 有 EOS Lobby/Sessions/P2P 标记；62 仅 DLL）。
+  3. Photon → **S5**（84）。
+  4. Steam 系（有 steam_api）：
+     - `NetworkingSockets` + `ConnectP2P`/`CreateListenSocketP2P` → **S1**（86；同时有 IP 标记给 S2 候选）；
+     - `NetworkingSockets` + `ConnectByIPAddress`/`CreateListenSocketIP` → **S2**（80）；
+     - 有 Matchmaking/MatchmakingServers（或 SNS 字符串）**且**有游戏自有传输库（RakNet/ENet/Lidgren/Mirror/Facepunch/FishNet/NGO/LiteNetLib/KCP/Telepathy）：若有 `-nosteam`/NoSteam 模块或商店 LAN 标签 → **S6**（72，候选 S3）；否则 → **S3**（74）；
+     - 有 Steam 联机接口但无自有传输库 → S1（66，有 SNS/legacy 网络接口）或 S3（62）；
+     - 有自有传输库但无 Steam 联机接口 → **S6**（64）；
+     - 什么都没有：商店仅单人 → **S7**（60）；商店有在线多人/合作 → S3（42，需动态侦察）；否则 S7（42）。
+  5. 无 Steam/EOS/Photon：有自有传输库 → **S6**（60，有在线标签时 S5 候选）；有在线多人标签无库 → S5（45）；否则 S7（52）。
+- **UI**：主窗口底部新增按钮 **「分析这个游戏」**（`FlatButton _btnAnalyse`，位于「全部卸载」与「关闭」之间；分析中显示「正在分析…」并锁住其它操作）→ 后台线程跑 `GameAnalyzer.Analyse`（带商店查询）→ 弹窗 `AnalyseDialog`（标题 + 引擎、类型徽章 `S6 · 72%`、判型理由、可滚动只读报告全文；Esc/Enter/关闭按钮关闭）。
+- 实测（2026-12-29）：PZ → `Java / S6 72%`（S3 候选 72%）；Defilade（本机已装副本，无 pck、259 MB exe）→ `Godot / S1 86%`；批量扫本机 34 个已装游戏见 `docs/universal-rollout.md`（follow-up）。
+
+### 15.2 通用基座组件 `steam-base-v1.zip`（`components-v1`）
+
+- 构建：`python manager\build_components.py --only base`（输入 `src/proxy/gen/steam_api64.dll` + gbe_fork + `installer/assets/steam_settings/steam_interfaces.txt`；zip 条目时间戳固定，字节可复现）。
+- 内容（3 个 payload + manifest）：`steam_api64.dll`（SteamLAN proxy，427,008 B）、`steam_api64_orig.dll`（gbe_fork，11,235,240 B）、`steam_settings/steam_interfaces.txt`。
+- `manifest.json`：`id: "lan"`、`game: "*"`；`generate` 模板：`steam_settings/steam_appid.txt` = `${APPID}`、`steam_settings/configs.user.ini` = `account_name=${NICK}` / `account_steamid=${STEAMID}` / `language=schinese`；`backup`：`steam_api64.dll` → `steam_api64_valve_backup.dll`；`uninstall.restore` 还原；`uninstall.remove`：`steam_api64_orig.dll`、`steam_settings`（不含 Defilade 专属卸载脚本）。
+- 管理器新模板变量：`generate[].template` 里的 **`${APPID}`** 替换为当前预设的 `appid`（`ApplyInstall(..., preset.AppId)`）。
+- 任何 Steam 游戏预设的组件：`id: "lan"`、`url: https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip`、`size: 3727707`、`sha256: 7399096602c09ace64596a1ae2888f30aa8b3aa4d22245bb5d8ec692d751f6df`、`installed_if: ["steam_api64_orig.dll", "steam_settings/steam_appid.txt"]`。
+- 旧的 `defilade-lan-v1.zip` 不动（Defilade 仍用它）；新游戏一律用基座。
+
+### 15.3 预设 schema 扩展（`presets/<id>.json`，可选字段，管理器当前不解析但保留给侦察器/生成器/文档）
+
+| 字段 | 说明 |
+| --- | --- |
+| `match` | 对象：`files`（特征文件）/ `imports`（被导入的联网 DLL）/ `tags`（商店类别）——给「未知游戏 → 自动匹配预设」用 |
+| `method` | 判型 `S1`…`S7`（可写 `S6` 主类型；备注写 `notes`） |
+| `engine` | 引擎描述，如 `Unity（IL2CPP）`、`Godot`、`Java (LibGDX)` |
+| `tested_version` | 实测的游戏版本（含日期 / 原版 dll 大小），失效后重新侦察 |
+| `verified` | 实测日期 `YYYY-MM-DD`（空/省略 = 未实测） |
+| `notes` | 特殊处理（如 `-nosteam`、`offline.txt`、卸载注意） |
+
+- 示例：`presets/_template.json`（新游戏复制改字段；**不要**登记到 `presets/index.json`）。
+- `presets/pz.json` 为第一个按此 schema 写的新预设（PZ 试点，见 `docs/pilot-projectzomboid.md`）；`presets/index.json` 已加入 `pz`（`defilade`、`bigwalk`、`pz`）。
+
+### 15.4 验证记录（2026-12-29）
+
+- `python manager\build_manager.py` → `dist\SteamLAN-Manager-v1.7.exe`（csc 退出码 0）。
+- `SteamLAN-Manager-v1.7.exe --version` → `SteamLAN Manager v1.7`。
+- `--analyse --dir … --json`：`python -m json.tool` 可解析（Defilade → `S1 86%`、engine `Godot`；PZ → `S6 72%`、engine `Java`、`nosteam=true`）。
+- `--analyse --appid 108600`（不给 `--dir`，从 Steam 库解析）→ 与 `--dir` 结果一致。
+- 基座：`python manager\build_components.py --only base` → 3,727,707 B / sha256 `7399…`；上传 `components-v1`（新资产，不覆盖已有 6 个组件）；`gh release view components-v1` 列出 7 个资产。
+- 管理器装/卸（本地 `STEAMLAN_PRESETS_BASE` + `STEAMLAN_ASSETS_BASE=dist`，作用于 `D:\SteamLANTest\pz_test` / `pz_test2` 轻量副本）：`--install --game pz --components lan --nick PZHost` → `OK`；`steam_settings/steam_appid.txt` 内容 `108600`（`${APPID}` 生效）；`--uninstall` → `OK` 且 `steam_api64.dll` sha256 还原为原版 `E082BF5C…`。
+- 未验证：UI「分析这个游戏」按钮/弹窗和 `AnalyseDialog` 只编译通过（合成鼠标点击在本机被拦截，GUI 自动化没跑）；`--analyse` 对未安装 / 无 appid 目录的表现只看代码；商店 API 失败分支未逐条模拟（`STEAMLAN_ANALYSE_NO_STORE=1` 可跳过）。

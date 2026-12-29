@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the thin-client SteamLAN Manager exe (v1.6).
+"""Build the thin-client SteamLAN Manager exe (v1.7).
 
 Output: dist/SteamLAN-Manager-v1.6.exe  (plain C# WinForms exe, ~150 KB; no payload
 is embedded: presets/tools come from the GitHub repo and components from GitHub
@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-VERSION = '1.6'
+VERSION = '1.7'
 
 DEFAULT_OUT = os.path.join(REPO, 'dist', 'SteamLAN-Manager-v%s.exe' % VERSION)
 DEFAULT_CSC = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -45,9 +45,11 @@ def main():
     args = ap.parse_args()
 
     cs = os.path.join(HERE, 'ManagerGui.cs')
+    cs2 = os.path.join(HERE, 'GameAnalyzer.cs')
     manifest = os.path.join(HERE, 'app.manifest')
     icon = os.path.join(HERE, 'assets', 'steamlan.ico')
     need(cs, 'ManagerGui.cs')
+    need(cs2, 'GameAnalyzer.cs')
     need(manifest, 'app.manifest')
     need(icon, 'steamlan.ico')
     need(args.csc, 'csc.exe (.NET Framework 4.x)')
@@ -61,7 +63,7 @@ def main():
         '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll',
         '/r:System.Windows.Forms.dll', '/r:System.IO.Compression.dll',
         '/r:System.IO.Compression.FileSystem.dll', '/r:System.Web.Extensions.dll',
-        cs,
+        cs, cs2,
     ]
     print('[csc] ' + ' '.join(cmd))
     rc = subprocess.call(cmd)
