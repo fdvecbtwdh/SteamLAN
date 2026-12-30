@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.3",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.3/SteamLAN-Manager-v2.3.exe",
+  "version": "2.4",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.4/SteamLAN-Manager-v2.4.exe",
   "mirror_url": "",
   "size": 127488,
-  "sha256": "7519ac67f4f56045d4ce7f2326dd72ff650b775e79c60b1324f084b2c627675a",
-  "notes": "v2.3：修复右侧组件 / MOD 列表溢出——核心组件 + MOD 标题头 + MOD 卡片统一为可滚动内容区（垂直裁剪、滚轮/滚动条拖动、细滚动条、命中测试随滚动偏移；卡片按钮随可视区显示/隐藏；MOD 折叠时滚动归零）；.NET 组件按钮数组扩到 16 个（Defilade 现在 8 个组件，Megacity / Smooth Camera 的 详情 / 卸载 按钮恢复）；Defilade MOD 区显示全部 6 个 mod。",
+  "sha256": "496887cd03f39f5003a8034b326d52c83550f7b4c4ae8801fa0813d32375fadb",
+  "notes": "v2.4：修复 v2.3 右侧列表裁剪不干净（.NET TextRenderer 是 GDI，不遵守 Graphics.SetClip，卡片文字漏到状态行上）——右侧可滚动内容先画到 _rRightView 尺寸的离屏 Bitmap 再 1:1 DrawImageUnscaled 贴回，背景/文字/对号都被真正裁剪；滚动条/命中/按钮可见性/MOD 折叠逻辑同 v2.3。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

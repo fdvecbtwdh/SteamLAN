@@ -2445,7 +2445,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.3";
+        public const string Version = "2.4";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -6788,34 +6788,50 @@ namespace SteamLAN
                     DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(150), S(404), S(34)), P.Sub);
                     ClampRightScroll(sel.Preset);
                     int n = sel.Preset.Components.Count;
-                    GraphicsState clipState = g.Save();
-                    g.SetClip(_rRightView, CombineMode.Intersect);
-                    for (int i = 0; i < n; i++)
+                    // v2.4: TextRenderer.DrawText is GDI and ignores Graphics.SetClip
+                    // (GDI+ clip only clipped the card fills, text leaked below the
+                    // viewport). Paint the whole scrollable content into an offscreen
+                    // bitmap the size of the viewport, then blit it 1:1 — the bitmap
+                    // clips GDI text too. Coordinates are shifted by -view origin.
+                    int vw = _rRightView.Width, vh = _rRightView.Height;
+                    if (vw > 0 && vh > 0)
                     {
-                        Rectangle cr = GetCompRect(sel.Preset, i);
-                        if (cr.IsEmpty || !cr.IntersectsWith(_rRightView)) continue;
-                        PaintComponentCard(g, sel, i, cr);
-                    }
-                    int modCount = CountMods(sel.Preset);
-                    if (modCount > 0)
-                    {
-                        Rectangle hr = GetModHeaderRect(sel.Preset);
-                        if (!hr.IsEmpty && hr.IntersectsWith(_rRightView))
+                        using (Bitmap vbuf = new Bitmap(vw, vh))
+                        using (Graphics gb = Graphics.FromImage(vbuf))
                         {
-                            using (GraphicsPath hp = P.RoundRect(hr, SF(9f)))
+                            gb.SmoothingMode = SmoothingMode.AntiAlias;
+                            gb.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                            using (SolidBrush pb = new SolidBrush(P.Panel)) gb.FillRectangle(pb, 0, 0, vw, vh);
+                            for (int i = 0; i < n; i++)
                             {
-                                using (SolidBrush b = new SolidBrush(_hoverModHeader ? P.RowHover : P.CardBg)) g.FillPath(b, hp);
-                                using (Pen pen = new Pen(_hoverModHeader ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64), Math.Max(1f, _s)))
-                                    g.DrawPath(pen, hp);
+                                Rectangle cr = GetCompRect(sel.Preset, i);
+                                if (cr.IsEmpty || !cr.IntersectsWith(_rRightView)) continue;
+                                Rectangle lr = new Rectangle(cr.X - _rRightView.X, cr.Y - _rRightView.Y, cr.Width, cr.Height);
+                                PaintComponentCard(gb, sel, i, lr);
                             }
-                            string mtitle = "MOD（" + modCount + "）";
-                            DrawOne(g, mtitle, _fCardName, new Rectangle(hr.X + S(12), hr.Y, S(200), hr.Height), P.Text,
-                                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                            DrawOne(g, _modsExpanded ? "▾" : "▸", _fSmall, new Rectangle(hr.Right - S(28), hr.Y, S(18), hr.Height), P.Accent,
-                                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                            int modCount = CountMods(sel.Preset);
+                            if (modCount > 0)
+                            {
+                                Rectangle hr = GetModHeaderRect(sel.Preset);
+                                if (!hr.IsEmpty && hr.IntersectsWith(_rRightView))
+                                {
+                                    Rectangle lh = new Rectangle(hr.X - _rRightView.X, hr.Y - _rRightView.Y, hr.Width, hr.Height);
+                                    using (GraphicsPath hp = P.RoundRect(lh, SF(9f)))
+                                    {
+                                        using (SolidBrush b = new SolidBrush(_hoverModHeader ? P.RowHover : P.CardBg)) gb.FillPath(b, hp);
+                                        using (Pen pen = new Pen(_hoverModHeader ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64), Math.Max(1f, _s)))
+                                            gb.DrawPath(pen, hp);
+                                    }
+                                    string mtitle = "MOD（" + modCount + "）";
+                                    DrawOne(gb, mtitle, _fCardName, new Rectangle(lh.X + S(12), lh.Y, S(200), lh.Height), P.Text,
+                                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                                    DrawOne(gb, _modsExpanded ? "▾" : "▸", _fSmall, new Rectangle(lh.Right - S(28), lh.Y, S(18), lh.Height), P.Accent,
+                                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                                }
+                            }
+                            g.DrawImageUnscaled(vbuf, _rRightView.X, _rRightView.Y);
                         }
                     }
-                    g.Restore(clipState);
                     DrawRightScrollbar(g, sel.Preset);
                     if (_progress >= 0)
                     {

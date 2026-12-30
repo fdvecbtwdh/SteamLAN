@@ -1,5 +1,6 @@
-# SteamLAN 管理器（v2.3，薄客户端）
+# SteamLAN 管理器（v2.4，薄客户端）
 
+> 日期：2026-12-30（v2.4：**修复 v2.3 右侧列表裁剪不干净**——`.NET TextRenderer` 走 GDI，不遵守 `Graphics.SetClip`，卡片文字仍会漏到状态行上；改把右侧可滚动内容画到 `_rRightView` 大小的离屏 `Bitmap` 再 `DrawImageUnscaled` 贴回，背景 / 文字 / 对号全部被真正裁在可视区内；滚动条 / 命中 / 按钮可见性 / MOD 折叠逻辑不变；详见 §22、截图 `docs/v2.4-modlist-scroll.png`）。
 > 日期：2026-12-30（v2.3：**修复右侧组件 / MOD 列表溢出**——核心组件 + MOD 标题头 + MOD 卡片统一为可滚动内容区（可视区裁剪、滚轮 + 细滚动条拖动、命中测试随滚动偏移、按钮随可视区显示/隐藏、MOD 折叠滚动归零）；卡片 详情/卸载 按钮数组扩到 16（Defilade 8 个组件都能点）；详见 §21、截图 `docs/v2.3-modlist-scroll.png`）。
 > 日期：2026-12-30（v2.2：**Defilade_zh 优先上游直连下载（自动跟随上游最新版）→ 失败回退仓库 zip** + **标题栏显眼「↻ 刷新」按钮 / F5 全部重刷**；preset 组件级 `upstream` 块（GitHub Releases：releases.atom 查最新 tag，直连→镜像，10 分钟缓存；下载上游 release 资产，可选 SHA256SUMS + `expect` 校验；任何一步失败自动回退 preset 的 `url`）；卡片/详情/状态行显示「上游 vX」；无 `upstream` 的组件行为不变；详见 §19 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.1：**组件可更新检测 + 一键更新**——已装组件的 `SteamLAN_<id>.json` 里 `version` 对比预设 `version`（数字点分比较，`0.5.10 > 0.5.9`）；预设更新时卡片显示金色「**可更新 v0.5.2 → v0.5.3**」并自动勾选、主按钮变「更新所选（n）」，点击先按旧 manifest 卸载/还原再装新版；Defilade_zh 0.5.2 → 0.5.3；仓库端 `tools/sync_defilade_zh.py` + `.github/workflows/sync-defilade-zh.yml` 每日跟进上游，见 §18 与 `docs/zh-update.md`）。
@@ -1459,3 +1460,24 @@ dist\SteamLAN-Manager-v2.2.exe --install --dir D:\SteamLibrary\steamapps\common\
   - 无溢出回归：MOD 折叠态（相当于少量组件）无滚动条、卡片按原布局；`--analyse` 正常；未改 presets/组件数据/其他游戏面板代码路径。
 - 未验证：真实鼠标在物理屏幕上的滚轮/拖动（自动化环境桌面锁屏，用 `PostMessage` + 消息过滤器验证）；详情弹窗按钮真实点击（子控件 `PostMessage` 在锁屏下不触发 Click，但滚动后按钮 rect/可见性与截图已核对，勾选点击已验证命中）；触摸板惯性滚动。
 - 截图：`docs/v2.3-modlist-scroll.png`、`docs/v2.3-modlist-bottom.png`、`docs/v2.3-modlist-toggled.png`、`docs/v2.3-modlist-collapsed.png`。
+
+## 22. v2.4：修复右侧列表文字未裁剪（TextRenderer/GDI vs GDI+ SetClip）
+
+> 2026-12-30。v2.3 的 `g.SetClip(_rRightView, Intersect)` 只能裁 GDI+ 画出来的卡片底色/边框；`.NET Framework` 的 `TextRenderer.DrawText` 走 GDI，**不遵守 Graphics.SetClip**，卡片标题 / meta / 描述 / 勾选对号仍画到状态行上（像素证据：v2.3 截图 y=600–606 底色被裁成 (18,18,23)，但 y=612–640 还有 (240,240,244)/(168,168,180) 文字像素，且与状态行文字重叠）。
+
+### 22.1 改动（`manager/ManagerGui.cs`，仅 `OnPaint` 右侧内容）
+
+- 弃用 `SetClip` 画右侧内容：每帧建一块 `Bitmap(_rRightView.Width, _rRightView.Height)`，用 `Graphics.FromImage` 设 `SmoothingMode=AntiAlias` + `TextRenderingHint=ClearTypeGridFit`，先用 `P.Panel` 填底，再把核心卡 / MOD 标题头 / MOD 卡按 `localRect = screenRect - _rRightView.Location`（保留同一套 S() 物理像素坐标，未做 DPI 缩放，避免 125%/150% 模糊）画到位图上；`Graphics.DrawImageUnscaled(vbuf, _rRightView.X, _rRightView.Y)` 1:1 贴回主 Graphics。位图边界天然裁掉 GDI 文字，卡片文字/底色/对号都不会越过 `_rRightView` 下边界（y=608 物理）。
+- 滚动条 `DrawRightScrollbar` / 进度条 / 状态行仍在主 Graphics 上画（不在位图内）；命中测试、`_rScroll` clamp、MOD 折叠归零、子按钮可见性/位置全部沿用 v2.3。
+- 版本 2.3 → 2.4（`build_manager.py VERSION`、`Core.Version`、`manager/latest.json`）。
+
+### 22.2 验证记录（2026-12-30，v2.4 = 127,488 B / sha256 `496887cd03f39f5003a8034b326d52c83550f7b4c4ae8801fa0813d32375fadb`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 240,640 B → payload 99,781 B → stub 127,488 B / `496887cd…`）→ `dist\SteamLAN-Manager-v2.4.exe`；`--version` rc=0 → `SteamLAN Manager v2.4`；`--analyse --appid 322330 --json` rc=0。
+- GUI（测试副本 `D:\SteamLANTest\def_ui_v24` = 正版 exe/pck 硬链 + 已装 lan/zh/6 mod 状态复制；本地 presets/dist；DPI 125% → 1000×862 物理，`_rRightView` 物理 x=445..949、y=233..607）：
+  - 顶部截图 `docs/v2.4-modlist-scroll.png`：卡片底/文字都被裁在 y≤607；像素检查（PIL/numpy）y≥608 区域 x445..949：**bright>210 像素 = 0**（旧 v2.3 截图为 1,665）、titleish（近白 240）像素 = 0（旧 825）、y=609..616 纯面板底色 (18,18,23)（旧 y=608–640 有一条 608..640 的溢出文字带，gap 区非背景像素 1,699）；新图 y≥608 的非背景像素只剩 `(621..636)` 状态行文字 + `(694..699)` 右栏底边框，状态行完整独立，不再与卡片重叠。
+  - 滚到底截图 `docs/v2.4-modlist-bottom.png`：Smooth Camera Rotation 完整可见（详情/卸载按钮在），y≥608 像素检查同上（bright>210=0，gap=0，bands 621..636 状态行 + 694..699 边框）。
+  - 滚轮（发到左栏 GameList 窗口，lParam 指右栏 → `WheelMessageFilter` 转到右栏）生效；点 Smooth Camera 卡片（逻辑 430,460）勾选响应（`docs/v2.4-modlist-toggled.png`）；点 `MOD（6）` 标题折叠/展开、折叠时无滚动条并归零（`docs/v2.4-modlist-collapsed.png`）。
+  - 回归：无溢出（折叠态）无滚动条；`--analyse` 正常；未改 presets/组件资产。
+- 未验证：真实物理鼠标滚轮/拖动（锁屏环境用 PostMessage 验证）；详情子按钮真实弹窗点击（同 v2.3，仅核对滚动后梯形按钮 rect/可见性 + 截图）；150% DPI 下离屏位图逐像素外观（按物理像素 1:1 贴回，逻辑同 125%）。
+- 截图：`docs/v2.4-modlist-scroll.png`、`docs/v2.4-modlist-bottom.png`、`docs/v2.4-modlist-toggled.png`、`docs/v2.4-modlist-collapsed.png`。

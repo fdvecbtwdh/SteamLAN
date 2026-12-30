@@ -1,13 +1,13 @@
-# SteamLAN 管理器 v2.3（使用说明）
+# SteamLAN 管理器 v2.4（使用说明）
 
 一个 **约 124.5 KB（127,488 B）的单文件 EXE**（v2.0 起为压缩加载壳 stub，薄客户端，免安装，.NET Framework 4.x 系统自带）：打开时扫本机 Steam 库 → 从 GitHub 拉兼容列表（`presets/`）、工具数据（`presets/tools.json`）与更新信息（`manager/latest.json`）→ 列出所有已装游戏并标出哪些受支持 → 勾选组件 / mod → 安装 / 卸载；窗口底部还会检测本机 **Radmin VPN**（已装/未装、运行中/未运行，可一键安装/运行）；启动时会异步检查管理器新版本、**查带 `upstream` 配置的组件（Defilade_zh）的上游最新版本**。组件本体：带 `upstream` 的组件（Defilade_zh）**优先直连上游 GitHub Release**（直连→gh-proxy 等镜像，10 分钟缓存；上游不可用/校验失败自动回退本仓库 `components-v1` zip，校验 size / sha256）；带 `nexus` 配置的 mod 优先从 Nexus Mods 下载（需 API Key；失败/超时自动回退 GitHub Release 附件）；Radmin VPN 安装包从官网下载（失败回退 GitHub 镜像）；新版本管理器 EXE 从 `manager/latest.json` 的 url/镜像下载；**都不内嵌**。标题栏金色 **「↻ 刷新」按钮 / F5** 一键重做所有网络/刷新流程（不重开软件）。
 
-产物：`dist\SteamLAN-Manager-v2.3.exe`（脚本生成，不提交到 git）。
+产物：`dist\SteamLAN-Manager-v2.4.exe`（脚本生成，不提交到 git）。
 技术细节（presets schema、组件 manifest、怎么加新游戏、验证记录）见 [`docs/manager.md`](../docs/manager.md)；v1.0 旧版记录见 [`docs/installer.md`](../docs/installer.md)。
 
 ## 怎么用
 
-1. 双击 `SteamLAN-Manager-v2.3.exe`（免安装）。
+1. 双击 `SteamLAN-Manager-v2.4.exe`（免安装）。
 2. 左边是 Steam 库里的游戏：**已支持**（金色，如 Defilade）、**即将支持**（蓝色）、**未支持**（灰色，只是让你看到以后会扩）。
    扫不到 / 非 Steam 目录可以点左下的「选择目录…」；测试时可用环境变量 `STEAMLAN_GAME_DIR=<目录>` 指定（会作为「自定义目录」排在最前）。
    每次打开都会联网拉最新兼容列表；拉不到时右栏黄字会提示原因，离线可设 `STEAMLAN_PRESETS_BASE` 指向本地 `presets` 目录。
@@ -35,12 +35,12 @@
 7. **GitHub 加速镜像（v1.6）**：直连 GitHub 失败/超时时自动按 `manager/mirrors.json` 的镜像列表重试（`gh-proxy.com` 等前缀镜像：raw、release 附件都能下；jsDelivr 等 raw CDN 只用于仓库文件）；每个源短超时，失败/坏包换下一个，最终仍校验 `size` + `sha256`；界面顶部 `来自 gh-proxy.com 镜像`、日志 `来源：gh-proxy.com 镜像` 显示实际用的源。标题栏「设置」→「GitHub 加速镜像」：自动（默认）/ 关闭（只直连）/ 自定义前缀。截图 `docs/ui-manager-v1.6-settings.png`。\n8. **设置 + 自动更新（v1.4）**：标题栏「设置」→ Nexus Mods API Key（密码框不回显；保存在 `%APPDATA%\SteamLAN\settings.json`，环境变量 `NEXUS_API_KEY` 优先；可清除）。启动时自动检查 `manager/latest.json`：有新版时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` → 点击下载+校验（size/sha256）→ 旧 EXE 改名 `.old`、写入新 EXE、自动重启；失败红字提示且当前版本不受影响。
 
 8. **标题栏「↻ 刷新」/ F5（v2.2）**：一键重拉 presets（index + 各预设）+ `presets/tools.json`（不读缓存）、重扫本机 Steam 库、重查管理器更新 `manager/latest.json`、**强制重查上游最新版本（清掉/忽略 10 分钟 TTL 缓存）**、重查 Radmin VPN 状态；完成时状态行 `✓ 已刷新 · presets 更新于 HH:mm · 来源：…`（失败：`✗ 刷新失败：…（已保留旧数据）`）。保留你已勾选/取消勾选的组件，不重开软件。
-9. **右侧组件 / MOD 列表滚动（v2.3）**：右侧内容区超过可视高度时垂直裁剪 + 滚轮/拖动滚动条滚动（鼠标在右栏即可，不要求焦点；左栏列表照旧），卡片勾选/详情/卸载/MOD 标题折叠的命中区域跟着滚动偏移；滚出可视区的卡片不画也点不到；MOD 折叠/切游戏/刷新/缩放后自动 clamp（折叠时滚动归零）。
+9. **右侧组件 / MOD 列表滚动（v2.3；v2.4 文字裁剪修复）**：右侧内容区超过可视高度时垂直裁剪 + 滚轮/拖动滚动条滚动（鼠标在右栏即可，不要求焦点；左栏列表照旧），卡片勾选/详情/卸载/MOD 标题折叠的命中区域跟着滚动偏移；滚出可视区的卡片不画也点不到；MOD 折叠/切游戏/刷新/缩放后自动 clamp（折叠时滚动归零）。
 
 
 窗口：`800×690` 逻辑像素（v1.1 800×540；v1.3 为右栏组件区 + 可折叠 MOD 区块 + 状态文字加高），PerMonitorV2 DPI 感知（125%/150% 下清晰）、暗色 + 金色强调、可拖动、Esc 关闭、Enter 安装、F5 刷新（等于点标题栏「↻ 刷新」）。
 
-截图（v2.3）：`docs/v2.3-modlist-scroll.png`（Defilade 2 核心卡 + MOD（6）展开：卡片不越界、右侧滚动条）、`docs/v2.3-modlist-bottom.png`（滚到底看到 Smooth Camera Rotation + 详情/卸载）、`docs/v2.3-modlist-toggled.png`（滚到底点 Smooth Camera 卡片勾选响应）、`docs/v2.3-modlist-collapsed.png`（MOD 折叠无滚动条）。
+截图（v2.4）：`docs/v2.4-modlist-scroll.png`（顶部：卡片底+文字都被裁在可视区，状态行独立）、`docs/v2.4-modlist-bottom.png`（滚到底 Smooth Camera + 详情/卸载）、`docs/v2.4-modlist-toggled.png`、`docs/v2.4-modlist-collapsed.png`。旧 v2.3 截图：`docs/v2.3-modlist-scroll.png`（Defilade 2 核心卡 + MOD（6）展开：卡片不越界、右侧滚动条）、`docs/v2.3-modlist-bottom.png`（滚到底看到 Smooth Camera Rotation + 详情/卸载）、`docs/v2.3-modlist-toggled.png`（滚到底点 Smooth Camera 卡片勾选响应）、`docs/v2.3-modlist-collapsed.png`（MOD 折叠无滚动条）。
 截图（v2.2）：`docs/v2.2-upstream-update.png`（Defilade 副本：zh 已装 0.5.3、上游 v0.5.4 → 卡片「可更新 v0.5.3 → v0.5.4 · 上游 v0.5.4」）、`docs/v2.2-upstream-updated.png`（一键更新完成：`已安装 · 上游 v0.5.4`）、`docs/v2.2-refresh.png`（改本地 preset/上游 tag 后按 F5：新「可更新 v0.5.3 → v0.5.6 · 上游 v0.5.6 · 仓库 v0.5.5」+ 状态行 `✓ 已刷新 · presets 更新于 19:08 · 来源：本地/自定义`）。
 截图（v1.5）：`docs/ui-manager-v1.5.png`（标题栏多了 — / □ / × 三个窗口按钮）。v1.4 截图：`docs/ui-manager-v1.4.png`（主界面 + 设置按钮）、`docs/ui-manager-v1.4-details-cheatmenu.png`（详情含「下载：Nexus 优先 / 回退 GitHub」行）、`docs/ui-manager-v1.4-settings.png` / `-settings-key.png` / `-settings-saved.png`（Nexus API Key 对话框，输入只显示圆点）、`docs/ui-manager-v1.4-update-available.png`（发现新版本 v9.9 · 立即更新）、`docs/ui-manager-v1.4-updated.png`（自更新重启后 v9.9）、`docs/ui-manager-v1.4-update-failed.png`（更新失败保留旧版）；v1.3 截图：`docs/ui-manager-v1.3.png`（4 个卡片：核心组件 + MOD（2）▾ 展开）、`docs/ui-manager-v1.3-mods-collapsed.png`（MOD 折叠）、`docs/ui-manager-v1.3-details-cheatmenu.png` / `docs/ui-manager-v1.3-details-defiladese.png`（详情弹窗）、`docs/ui-manager-v1.3-dependency-hint.png`（自动勾前置提示）、`docs/ui-manager-v1.3-dependency-off.png`（取消前置连带取消依赖方）、`docs/ui-manager-v1.3-installed.png`（只勾 cheatmenu 自动装前置）、`docs/ui-manager-v1.3-uninstall-blocked.png`（卸载前置被拦截）、`docs/ui-manager-v1.3-radmin-notrunning.png` / `docs/ui-manager-v1.3-radmin-running.png`（Radmin 未运行→运行中）、`docs/ui-game-v1.3-defiladese-f9.png` / `docs/ui-game-v1.3-cheatmenu-f10.png`（游戏内 F9/F10 面板）；v1.2 Radmin 对话框图：`docs/ui-manager-v1.2-radmin-dialog.png`、`docs/ui-manager-v1.2-radmin-customdir.png`、`docs/ui-manager-v1.2-radmin-notinstalled.png`、`docs/ui-manager-v1.2-radmin-success.png`、`docs/ui-manager-v1.2-radmin-manual.png`。
 
@@ -48,37 +48,37 @@
 
 ```powershell
 # 扫描（列预设 + 全部游戏）
-.\dist\SteamLAN-Manager-v2.3.exe --scan
+.\dist\SteamLAN-Manager-v2.4.exe --scan
 
 # 只装 lan / 只装 zh / 两个都装（--components 省略 = 预设里全部组件 + mod）
-.\dist\SteamLAN-Manager-v2.3.exe --install --dir 'D:\...\Defilade' --components lan
-.\dist\SteamLAN-Manager-v2.3.exe --install --dir 'D:\...\Defilade' --components zh
-.\dist\SteamLAN-Manager-v2.3.exe --install --dir 'D:\...\Defilade' --components lan,zh
+.\dist\SteamLAN-Manager-v2.4.exe --install --dir 'D:\...\Defilade' --components lan
+.\dist\SteamLAN-Manager-v2.4.exe --install --dir 'D:\...\Defilade' --components zh
+.\dist\SteamLAN-Manager-v2.4.exe --install --dir 'D:\...\Defilade' --components lan,zh
 
 # mod（v1.3）：只写 cheatmenu 会自动带上前置 defiladese 并先装
-.\dist\SteamLAN-Manager-v2.3.exe --install --dir 'D:\...\Defilade' --components cheatmenu
+.\dist\SteamLAN-Manager-v2.4.exe --install --dir 'D:\...\Defilade' --components cheatmenu
 # 全装（4 个：lan,zh,defiladese,cheatmenu）
-.\dist\SteamLAN-Manager-v2.3.exe --install --dir 'D:\...\Defilade' --components lan,zh,defiladese,cheatmenu
+.\dist\SteamLAN-Manager-v2.4.exe --install --dir 'D:\...\Defilade' --components lan,zh,defiladese,cheatmenu
 
 # 卸载（--components 省略 = 该目录已装的全部组件，按依赖逆序先卸 mod 再卸前置）
-.\dist\SteamLAN-Manager-v2.3.exe --uninstall --dir 'D:\...\Defilade' --components lan
+.\dist\SteamLAN-Manager-v2.4.exe --uninstall --dir 'D:\...\Defilade' --components lan
 # 前置还被依赖方需要时不能单独卸：会报「不能卸载「DefiladeSE…」：「Defilade Cheat & Sandbox Menu…」还依赖它…」
 
 # Radmin VPN：检测 / 只下载校验 / 下载+校验+静默安装（安装会弹 UAC）
-.\dist\SteamLAN-Manager-v2.3.exe --radmin-status
-.\dist\SteamLAN-Manager-v2.3.exe --radmin-download --out .\Radmin_VPN_2.1.4952.2.exe
-.\dist\SteamLAN-Manager-v2.3.exe --radmin-install --dir 'C:\Program Files\Radmin VPN'
+.\dist\SteamLAN-Manager-v2.4.exe --radmin-status
+.\dist\SteamLAN-Manager-v2.4.exe --radmin-download --out .\Radmin_VPN_2.1.4952.2.exe
+.\dist\SteamLAN-Manager-v2.4.exe --radmin-install --dir 'C:\Program Files\Radmin VPN'
 
 # 版本 / 检查管理器更新
-.\dist\SteamLAN-Manager-v2.3.exe --version
-.\dist\SteamLAN-Manager-v2.3.exe --check-update
+.\dist\SteamLAN-Manager-v2.4.exe --version
+.\dist\SteamLAN-Manager-v2.4.exe --check-update
 
 # 测试覆盖：STEAMLAN_GAME_DIR 指定目录（--dir 省略时用它；也用于 GUI）
 $env:STEAMLAN_GAME_DIR = 'D:\SteamLANTest\defilade_inst'
-.\dist\SteamLAN-Manager-v2.3.exe
+.\dist\SteamLAN-Manager-v2.4.exe
 ```
 
-`--silent` 是 `--install` 的别名；安装/卸载要求游戏进程没在跑，否则报错。`--radmin-*` 的输出前缀是 `[tools]` / `[radmin]`；`--check-update` 输出 `[update] …`；`--version` 打印 `SteamLAN Manager v2.3`。`--radmin-status` 输出含 `installed= / running= / exe= / version= / build= / dir= / service= / adapter=`。
+`--silent` 是 `--install` 的别名；安装/卸载要求游戏进程没在跑，否则报错。`--radmin-*` 的输出前缀是 `[tools]` / `[radmin]`；`--check-update` 输出 `[update] …`；`--version` 打印 `SteamLAN Manager v2.4`。`--radmin-status` 输出含 `installed= / running= / exe= / version= / build= / dir= / service= / adapter=`。
 
 环境变量：
 
@@ -120,7 +120,7 @@ $env:STEAMLAN_GAME_DIR = 'D:\SteamLANTest\defilade_inst'
 ```powershell
 # 管理器 EXE（需要 .NET Framework 4.x csc：C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe）
 python manager\build_manager.py
-# → dist\SteamLAN-Manager-v2.3.exe
+# → dist\SteamLAN-Manager-v2.4.exe
 # 发版时把实际 size/sha256 填进 manager/latest.json（见 docs/manager.md §11.3）
 
 # 组件 zip（可选：先编 proxy）
@@ -143,7 +143,7 @@ python manager\build_components.py --update-presets
 | `app.manifest` | `PerMonitorV2` DPI 感知 + `asInvoker` |
 | `assets/steamlan.ico` | 应用图标（amber 圆角方块 + SL） |
 | `latest.json` | 管理器更新信息（version/url/mirror_url/size/sha256/notes；发版时更新） |\n| `mirrors.json` | v1.6 GitHub 镜像列表（prefix_mirrors 前缀镜像 + raw_cdns 仓库 raw CDN 模板；内置默认与文件一致；改这个文件即可轮换镜像） |
-| `build_manager.py` | csc 编译 → `dist\SteamLAN-Manager-v2.3.exe` |
+| `build_manager.py` | csc 编译 → `dist\SteamLAN-Manager-v2.4.exe` |
 | `build_components.py` | 打 defilade / DefiladeSE / CheatMenu 组件 zip + 回填 `presets/defilade.json` |
 | `README.md` | 本文件 |
 
