@@ -1,5 +1,6 @@
-# SteamLAN 管理器（v2.1，薄客户端）
+# SteamLAN 管理器（v2.2，薄客户端）
 
+> 日期：2026-12-30（v2.2：**Defilade_zh 优先上游直连下载（自动跟随上游最新版）→ 失败回退仓库 zip** + **标题栏显眼「↻ 刷新」按钮 / F5 全部重刷**；preset 组件级 `upstream` 块（GitHub Releases：releases.atom 查最新 tag，直连→镜像，10 分钟缓存；下载上游 release 资产，可选 SHA256SUMS + `expect` 校验；任何一步失败自动回退 preset 的 `url`）；卡片/详情/状态行显示「上游 vX」；无 `upstream` 的组件行为不变；详见 §19 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.1：**组件可更新检测 + 一键更新**——已装组件的 `SteamLAN_<id>.json` 里 `version` 对比预设 `version`（数字点分比较，`0.5.10 > 0.5.9`）；预设更新时卡片显示金色「**可更新 v0.5.2 → v0.5.3**」并自动勾选、主按钮变「更新所选（n）」，点击先按旧 manifest 卸载/还原再装新版；Defilade_zh 0.5.2 → 0.5.3；仓库端 `tools/sync_defilade_zh.py` + `.github/workflows/sync-defilade-zh.yml` 每日跟进上游，见 §18 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.0：压缩加载壳 stub 打包——118,272 B / 约 115.5 KB（v1.9 242,688 B），功能不变，图标/清单在 stub，详见 §17。v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
 > 数据：`presets/`（从 GitHub 拉取：哪些游戏受支持、各有哪些组件、组件包的 URL + size + sha256、可选的 Nexus 下载配置；`presets/tools.json` 放非游戏工具/网络工具的下载信息，如 Radmin VPN）；组件本体 = Nexus（优先，需 API Key，见 §10）或 GitHub Release `components-v1` 的附件（回退）；Radmin VPN 安装包 = 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像），**不内嵌**；管理器更新信息 = `manager/latest.json`（见 §11）。
@@ -24,7 +25,7 @@
    每个来源先试 `<base>/presets/index.json`，失败再试 `<base>/index.json`（兼容 base 直接指向 `presets/` 目录）。设了 `STEAMLAN_PRESETS_BASE`（本地目录或 URL）就只用它，不走镜像。
 3. **匹配游戏**：Steam 库里的游戏按 `appid` 匹配预设；自定义目录/没有 appid 时按预设的 `game_exe` + `game_files` 都在目录里来匹配。`status: supported` 显示「已支持」，`planned` 显示「即将支持」（不可安装），其余显示「未支持」。
 4. **组件卡片 + 可折叠 MOD 区块**（右栏）：受支持的游戏，右栏上方是游戏标题 + 核心组件卡片（联机补丁 / 汉化：复选框、名字、`已安装/未安装`、`v版本 · 大小 · 作者 · 需要前置` 小字元信息、一行简述、`详情` 按钮）；`kind: "mod"` 的第三方 mod 放在下方 **`MOD（2）▾`** 可折叠区块里（点标题行折叠/展开；折叠时只显示标题和数量；展开后卡片样式、勾选、`详情`/`卸载` 与组件卡片一致）。点 `详情` 弹窗看完整信息（状态/版本/大小/作者/依赖/下载来源/来源链接 + 可滚动的完整说明）。`installed_if` 里的路径都在 = 已安装。
-5. **安装**（v1.4 起 Nexus 优先）：组件若在预设里带 `nexus` 配置 → 先走 **Nexus**（`NEXUS_API_KEY` 或「设置」里保存的 API Key；查最新 MAIN 文件/指定 file_id → download_link → 下上游原包 zip → 按预设 `nexus` 规则校验/备份/安装）；没有 Key、超时（默认 10 秒）、API/下载失败、zip 校验不过 → 自动回退到组件现有的 GitHub 仓库 zip（URL 来自预设；`STEAMLAN_ASSETS_BASE` 可覆盖；校验 `size`/`sha256` → 解压 → 读 `manifest.json` → `backup`/`files`/`generate`）。无论来源，最后都把「本次安装的 manifest + `requires` + `source` + 各文件 sha256」写进游戏目录 `SteamLAN_<组件id>.json`，并更新 `SteamLAN_安装信息.txt`。带 `requires` 的组件会**自动带上并先装前置**。详见 §10。
+5. **安装**（v2.2 起上游优先；v1.4 起 Nexus 优先）：组件若在预设里带 `upstream` 配置 → 先试**上游 GitHub Release**（releases.atom 查最新 tag → `releases/download/<tag>/<asset>`，直连→镜像 → 可选 `SHA256SUMS.txt` + `expect` 校验 → 按 `upstream` 的 install/uninstall 规则安装；`source="upstream"`）；上游任何一步失败 → `上游不可用（<原因>）→ 回退仓库组件…` 走原逻辑。组件若带 `nexus` 配置 → 先走 **Nexus**（`NEXUS_API_KEY` 或「设置」里保存的 API Key；查最新 MAIN 文件/指定 file_id → download_link → 下上游原包 zip → 按预设 `nexus` 规则校验/备份/安装）；没有 Key、超时（默认 10 秒）、API/下载失败、zip 校验不过 → 自动回退到组件现有的 GitHub 仓库 zip（URL 来自预设；`STEAMLAN_ASSETS_BASE` 可覆盖；校验 `size`/`sha256` → 解压 → 读 `manifest.json` → `backup`/`files`/`generate`）。无论来源，最后都把「本次安装的 manifest + `requires` + `source` + 各文件 sha256」写进游戏目录 `SteamLAN_<组件id>.json`，并更新 `SteamLAN_安装信息.txt`。带 `requires` 的组件会**自动带上并先装前置**。详见 §19、§10。
 6. **卸载**：用游戏目录里保存的 `SteamLAN_<组件id>.json` 执行 `uninstall.restore` / `uninstall.remove`（删空的父目录），删掉该 manifest 并更新 `SteamLAN_安装信息.txt`（全部卸完就删掉它）。还在被别的组件 `requires` 的前置**不能单独卸载**（提示先卸依赖它的组件）；一次卸多个/「全部卸载」按依赖逆序（先卸依赖方）。
 7. **Radmin VPN**（`presets/tools.json`）：检测本机是否已装 + 是否运行（`RvRvpnGui` 进程），底部状态条显示 `未安装` / `已安装 · 未运行 · 2.1.2（2.1.4952.2）` / `已安装 · 运行中 · 2.1.2（2.1.4952.2）`。未装时可点「安装 Radmin VPN…」→ 选安装位置 → 从官网下载（失败回退 GitHub 镜像）→ 校验 size+sha256 → Inno Setup `/VERYSILENT /DIR=…` 静默安装（`runas` 触发 UAC）→ 重新检测；也可在对话框里选「手动安装…」走官方交互向导。已装未运行时显示「运行」按钮 → 启动 `RvRvpnGui.exe` → 刷新为「运行中」。详见 §8。
 8. **管理器自动更新**（v1.4）：启动时（异步、不卡界面）从 `manager/latest.json`（raw → jsDelivr → github.com raw；`STEAMLAN_UPDATE_BASE` 可覆盖）检查最新版本；比当前版本新时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` 按钮 → 点击下载新 EXE（`url` → `mirror_url` 回退，校验 size/sha256）→ 旧 EXE 改名 `<exe>.old`、写入新 EXE、拉起新版本、退出当前进程；失败保留当前版本并在状态行红字提示。详见 §11。
@@ -73,6 +74,9 @@
 | `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS` | **测试钩子**：覆盖 Nexus API base（默认 `https://api.nexusmods.com/v1`）/ 超时毫秒（默认 10000，下限 200）。 |
 | `STEAMLAN_UPDATE_BASE` | 更新信息 base：本地目录（含 `manager\latest.json` 或 `latest.json`）或 http(s) URL；设了就不走默认镜像。 |
 | `STEAMLAN_UPDATE_DISABLE` | `1` = 启动时不检查管理器更新（测试/离线用）。 |
+| `STEAMLAN_UPSTREAM_OFFLINE` | **测试钩子**（v2.2）：`1` = 强制上游版本查询与下载失败 → 验证自动回退 `preset.url` 仓库组件。 |
+| `STEAMLAN_UPSTREAM_BASE` | **测试钩子**（v2.2）：替换 `https://github.com` 作为上游 base（本地目录或 http(s) URL）：`<base>/<repo>/releases.atom`、`<base>/<repo>/releases/download/<tag>/<asset>`（`sums` 同目录）。设了它不吃上游缓存。 |
+| `STEAMLAN_UPSTREAM_TTL_MS` | 上游最新版本缓存 TTL 毫秒（默认 600000 = 10 分钟；`0` = 每次不用缓存）。 |
 | `STEAMLAN_RADMIN_STATE` | **测试钩子**：`notinstalled` 时检测一律返回未安装（用来在已装机器上看「未安装」界面 / 测安装流程）。 |
 | `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` | **测试钩子**：覆盖 `presets/tools.json` 里的官方 / 镜像下载地址（本地路径或 URL；可用来模拟官网失败→镜像回退、校验失败）。 |
 | `STEAMLAN_RADMIN_NO_ELEVATE` | **测试钩子**：`1` 时启动 Radmin 安装器不加 `runas`（不弹 UAC，自动化测试用；正常使用不要设）。 |
@@ -95,6 +99,7 @@ SteamLAN-Manager-v1.4.exe --check-update                                    # �
 - 退出码：0 成功；1 失败（`[install] ERROR: …` / `[uninstall] ERROR: …` / `[radmin] ERROR: …` / `[update] ERROR: …`）。
 - `--radmin-*` 输出行前缀：`[tools]` / `[radmin]`（详见 §8.5）；`--check-update` 输出 `[update] source=… current=… latest=… newer=0|1`（有新版时再打印 url/size/sha256/notes）与 `[update] OK`，失败 `[update] ERROR: …` rc=1。
 - `--install` 的下载来源日志（v1.4）：`Nexus 优先：mod 3…` / `Nexus：mod 3 · file 222 v1.3.0 · xxx.zip` / `已安装：…（来源：Nexus mod 3，file 222）`；回退时 `Nexus 未配置 API Key → 使用 GitHub 仓库：…` 或 `Nexus 失败（<原因>）→ 回退 GitHub 仓库…`，最后 `已安装：…（来源：GitHub 仓库）`。
+- v2.2 带 `upstream` 的组件日志：`下载：…（上游优先：Minidoracat/Defilade_zh v0.5.4…）` / `校验（上游 v0.5.4）：SHA256SUMS 校验通过` / `来源：上游 Minidoracat/Defilade_zh v0.5.4（直连） · 已安装：…`（镜像时 `（镜像 gh-proxy.com）`）；失败回退：`上游不可用（<原因>）→ 回退仓库组件…`，随后走原 GitHub 仓库日志，`SteamLAN_<id>.json` 的 `source` 为 `upstream` 或 `github`。
 - `--dir` 省略：`--install` 用 `STEAMLAN_GAME_DIR`，否则自动挑扫描结果里第一个 supported 游戏；`--uninstall` 用 `STEAMLAN_GAME_DIR`（都没有就报错）。
 - `--components` 省略：`--install` = 预设里的全部组件（核心组件 + mod）；`--uninstall` = 目录里所有 `SteamLAN_*.json` 对应的组件 id。
 - `--components cheatmenu`（只写依赖方）：自动带上前置 `defiladese`（未装时先装它，输出 `组件「…」需要前置「…」，已自动加入安装。`）；`--uninstall --components defiladese` 在 `cheatmenu` 还装着时直接报错；一次卸多个/全部卸载按依赖逆序（先卸依赖方）。详见 §9.3。
@@ -1289,3 +1294,87 @@ dist\SteamLAN-Manager-v2.0.exe  = stub（118,272 B）
 - GitHub Actions：`gh workflow run sync-defilade-zh.yml` rc=0 → run 52526430577 success（Checkout / Python / Sync / Commit 全 success）：脚本发现 preset 已 0.5.3（旧版脚本 `mode=same` 仍重打了一次，Linux 打的 zip 23,784,898 B sha256 `fd518f50…` 上传覆盖 components-v1 的 `defilade-zh-v0.5.3.zip`），CI 以 `github-actions[bot]` 提交 `a3f7511 chore(zh): auto-sync Defilade_zh v0.5.3`（只改 `presets/defilade.json` 的 size/sha256 2 行）并 push main；随后修了脚本的 `same` 分支（同版本默认 no-op，`--force` 才重传），再 `gh workflow run` 一次验证无操作。
 - 未验证：Nexus 分支的更新（`PrepareUpdate` 在 Nexus 分支同样插入，逻辑相同，未跑真实 Nexus Premium 下载）；旧 manifest 卸载失败时的降级分支（代码有 try/catch，未造故障）。
 - 截图：`docs/v2.1-update.png`。
+
+## 19. v2.2：优先上游直连（失败回退仓库）+ 显眼「↻ 刷新」
+
+> 2026-12-30。Defilade_zh 更新频繁，管理器改成**直接跟随上游 GitHub Release**，我们仓库的 `components-v1` zip 退居兜底；同时标题栏加显眼的「↻ 刷新」按钮（F5 同效）重做启动时所有网络/刷新流程。代码：`manager/ManagerGui.cs`（新增 `UpstreamConfig` / `UpstreamClient` / `Core.TargetVersion` / `TargetVersion` 接入 `HasUpdate` / `BuildRawManifest` / `ResolveExpectRoot` / 标题栏刷新与上游检测）；`presets/defilade.json` 的 `zh` 新增 `upstream`；`tools/sync_defilade_zh.py` 保留 `upstream`；版本 2.2。`Core.Version = "2.2"`、`build_manager.py VERSION = '2.2'`。
+
+### 19.1 preset schema：组件级 `upstream`（通用，不只 zh）
+
+```json
+"upstream": {
+  "type": "github-release",                         // 目前唯一支持的类型
+  "repo": "Minidoracat/Defilade_zh",                // owner/name
+  "asset": "Defilade_zh-win64-${TAG}.zip",          // ${TAG}=v0.5.4，${VERSION}=0.5.4（也认 {TAG}/{VERSION}）
+  "sums": "SHA256SUMS.txt",                         // 可选；默认 SHA256SUMS.txt，空串关闭
+  "expect": ["hid.dll", "defilade_zh/VERSION"],     // 无 manifest zip 的文件校验（复用 nexus 那套）
+  "remap": [],                                      // 可选：同 nexus
+  "backup": [],                                     // 可选：同 nexus（{file,to}）
+  "uninstall": { "restore": [], "remove": ["hid.dll", "defilade_zh"] }
+}
+```
+
+- 形状与 `nexus` 一致：`expect` 校验解压后的文件（允许一层包装目录），`remap`/`backup`/`uninstall restore/remove` 写进安装时生成的 manifest（`SteamLAN_<id>.json` 的 `source="upstream"`、`version`=去 v 的 tag 版本）；
+- `presets/defilade.json` 的 `zh` 仍保留原有 `url`/`size`/`sha256`/`version`（兜底 zip，`components-v1`，CI 继续每 2 小时同步）；`installed_if`/`details` 等原样保留，`details` 加了一行说明；
+- 组件级通用：以后任何游戏的组件加 `upstream` 就生效；没有 `upstream` 的组件行为完全不变（Nexus → GitHub 仓库）。
+
+### 19.2 查上游最新版本（`UpstreamClient.LatestTag`）
+
+- **主途径 `releases.atom`**：`https://github.com/<repo>/releases.atom` → 第一个 `<entry>` 的 `/releases/tag/<tag>`（兜底 `<id>…/Repository/<n>/<tag>`、标题里的版本号）。走 `GitHubMirror.Expand`：**直连 → 上次成功 → 前缀镜像（gh-proxy.com 等）**，直连 12s / 镜像 7s 超时，带 no-cache。
+  - 2026-12-30 实测：直连 `https://github.com/Minidoracat/Defilade_zh/releases.atom` → **200（47,843 B）**，第一个 entry 是 `v0.5.4`；`https://gh-proxy.com/https://github.com/Minidoracat/Defilade_zh/releases.atom` → **200（47,843 B）**。选定它作为主途径。
+- **兜底 `api.github.com`**：`https://api.github.com/repos/<repo>/releases/latest` → `tag_name`（atom 全部失败才试）。实测：`curl --proxy http://127.0.0.1:7890 https://api.github.com/...` → **403 rate limit**（共享代理出口 IP 不含鉴权配额，60/h 不够稳）；但 **`https://gh-proxy.com/https://api.github.com/repos/Minidoracat/Defilade_zh/releases/latest` → 200（9,547 B）**，说明前缀镜像对 `api.github.com` 也有效，所以直连失败会自动走镜像。
+- **缓存**：`%LOCALAPPDATA%\SteamLAN\upstream_cache.json`，按 repo 存 `{tag, ts}`，TTL 10 分钟（600000 ms，`STEAMLAN_UPSTREAM_TTL_MS` 可改；`0` 立即过期）。启动/重绘/卡片重画不重复打 API；**刷新按钮 / F5** 用 `force=true` 跳过缓存并覆盖写入。
+- 查不到（断网 / 404 / 解析失败 / `STEAMLAN_UPSTREAM_OFFLINE=1`）→ 静默回退 preset 的 `version`；卡片元信息 `上游不可用 · 仓库 vX`，详情「下载」行写原因；更新/安装逻辑照 v2.1。
+- `Core.TargetVersion(c)`：`upstream` 且已解析到上游版本（且不旧于 preset `version`）→ 用上游版本；否则用 preset `Version`。`HasUpdate`、卡片、详情、底部状态行都用它。
+
+### 19.3 安装/更新：上游优先，失败回退仓库（`Core.InstallComponents`）
+
+顺序：`upstream` → `nexus` → 仓库 zip（无 `upstream` 的组件跳过第一步，行为不变）。
+
+1. 解析 tag（`LatestTag(force=false)`，可吃 10 分钟缓存）；若 preset `version` 比上游 tag 新则改用仓库组件；
+2. `https://github.com/<repo>/releases/download/<tag>/<asset>` 经 `PresetClient.DownloadToFile`（直连 30s / 镜像 8s 短超时、带进度、逐个镜像重试）；`LastDownloadSource` 显示直连/镜像；
+3. 可选 `SHA256SUMS.txt`：拿得到且有条目就校验 sha256（不一致 → 上游失败）；拿不到/无条目 → 跳过（不阻断）；
+4. 解压（防 zip-slip）→ `expect` 校验 → `BuildUpstreamManifest`（`source="upstream"`、`version`=去 v、`remap`/`backup`/`restore`/`remove`）→ `PrepareUpdate`（按旧 `SteamLAN_<id>.json` 卸载/还原旧版）→ `ApplyInstall`（写 `SteamLAN_<id>.json` + `installed_files`）；
+5. 成功日志/状态：`来源：上游 Minidoracat/Defilade_zh v0.5.4（直连） · 已安装：…`（镜像时 `（镜像 gh-proxy.com）`，本地假上游 `（本地）`）；
+6. 任何一步失败：`上游不可用（<原因>）→ 回退仓库组件…`，然后走原路径（`preset.url` + `size`/`sha256` + zip 内 `manifest.json`，`source="github"`），日志 `已安装：…（来源：GitHub 仓库）`。
+7. 卸载仍用保存的 manifest：上游装的 `uninstall.remove = ["hid.dll","defilade_zh"]` 能卸干净。
+
+### 19.4 UI
+
+- 卡片：`可更新 v0.5.3 → v0.5.4`（金色）+ 元信息 `上游 v0.5.4`（仓库版本不同时显示 `仓库 vX`；上游失败 `上游不可用 · 仓库 vX`）；未装时元信息同样显示 `上游 vX`；
+- 详情弹窗：状态 `已安装 · 可更新 v0.5.3 → v0.5.4`，版本行 `v0.5.4（上游）` / `v0.5.4（仓库回退）`，新增「下载：上游优先（Minidoracat/Defilade_zh v0.5.4，失败回退 GitHub 仓库）」或上游不可用原因；
+- 底部状态行：`有 1 个组件可更新（完整汉化 + 字体加粗 → 上游 v0.5.4，已自动勾选）：点「更新所选」一键更新（先还原旧版再装新版）。`
+- 截图：`docs/v2.2-upstream-update.png`（0.5.3 已装、上游 v0.5.4 可更新）、`docs/v2.2-upstream-updated.png`（一键更新完成：`已安装 · 上游 v0.5.4` + 绿色安装完成提示）。
+
+### 19.5 显眼「↻ 刷新」按钮 / F5
+
+- 位置：标题栏「设置」右边，金色高亮按钮 **`↻ 刷新`**（原「重新扫描」）；`F5`、`OnRefresh()` 同效；`AnalyseDialog` 草稿保存后的刷新也走它。
+- 一键重做：① 重拉 `presets/index.json` + 各预设 + `presets/tools.json`（`HttpGetText`/`DownloadOne` 加 `CachePolicy=NoCacheNoStore`，本地 base 直接读文件；**不读缓存**）；② 重扫本机 Steam 库（`Core.ScanGames`）；③ 重查管理器更新 `manager/latest.json`（`force=true`：有新版显示「发现新版本」pill，无新版清掉旧 pill）；④ 强制重查上游最新版本（忽略 10 分钟 TTL 缓存）；⑤ 重查 Radmin VPN 状态（工具列表也重拉）；⑥ 状态行反馈：成功 `✓ 已刷新 · presets 更新于 HH:mm · 来源：GitHub / gh-proxy.com 镜像 / 本地/自定义`；部分失败 `已刷新（部分失败：…）`；presets 加载失败 `✗ 刷新失败：presets 加载失败（…），已保留旧数据`（保留旧 presets/列表）。
+- 勾选状态：刷新时按组件 id **保留已勾选**（`CaptureChecked` + `ResetChecked(keep)`）；新出现/新变为可更新的组件自动勾选；用户手动取消勾选的记在 `_explicitUnchecked`，刷新后仍保持取消。
+- 截图：`docs/v2.2-refresh.png`（不重开软件，改本地 preset 版本 0.5.4→0.5.5 + 上游 atom 0.5.4→v0.5.6 后按 F5：卡片立刻变 `可更新 v0.5.3 → v0.5.6 · 上游 v0.5.6 · 仓库 v0.5.5`，状态行 `✓ 已刷新 · presets 更新于 19:08 · 来源：本地/自定义`）。
+
+### 19.6 测试钩子（v2.2 新增；配合 §2.1）
+
+| 变量 | 作用 |
+| --- | --- |
+| `STEAMLAN_UPSTREAM_OFFLINE=1` | 上游版本查询 + 下载强制失败 → 回退 `preset.url` |
+| `STEAMLAN_UPSTREAM_BASE=<本地目录\|http(s) URL>` | 替换 `https://github.com`：读取 `<base>/<repo>/releases.atom`、下载 `<base>/<repo>/releases/download/<tag>/<asset>`（`sums` 同目录）；设了它不吃缓存 |
+| `STEAMLAN_UPSTREAM_TTL_MS` | 上游版本缓存 TTL（默认 600000） |
+| `STEAMLAN_GH_DIRECT_BLOCK=1` | 已有：模拟直连被墙 → 上游查询/下载走镜像 |
+
+### 19.7 验证记录（2026-12-30，v2.2 = 125,440 B / sha256 `5a23044725c54d13b59b1f8b8eb84fa11a5a3f044b09beccb51cda8fc7c822e0`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 236,544 B → payload 97,792 B → stub 125,440 B / `1e8ee1a7…`）→ `dist\SteamLAN-Manager-v2.2.exe`；`--version` rc=0 → `SteamLAN Manager v2.2`；`--analyse --appid 322330 --json` rc=0（输出 2,671 字符）。
+- 上游查版本 URL 实测（curl --proxy http://127.0.0.1:7890）：`api.github.com/.../releases/latest` 直连 403 rate limit；`gh-proxy.com/https://api.github.com/...` 200（9,547 B）；`github.com/.../releases.atom` 直连 200（47,843 B，首 entry `v0.5.4`）；`gh-proxy.com/https://github.com/.../releases.atom` 200（47,843 B）→ 选 atom 为主途径 + api 镜像兜底。
+- 上游包：`gh release download v0.5.4 --repo Minidoracat/Defilade_zh` → `Defilade_zh-win64-v0.5.4.zip` 23,794,444 B sha256 `14991d2411d8b75848f720d3ae42b83853a380de2f4ce63e672071dc53710162`（SHA256SUMS.txt 一致）。
+- 测试副本 `D:\SteamLANTest\def_zh_v22`（`DefiladeTest.exe` / `Defilade.pck` 硬链到正版；因正版 `Defilade.exe` 进程在运行，测试预设副本的 `game_exe` 改成同名硬链 `DefiladeTest.exe`，不改仓库 preset 的 `Defilade.exe`）：
+  - 装旧版 0.5.3：`STEAMLAN_PRESETS_BASE=<旧预设 v0.5.3> STEAMLAN_ASSETS_BASE=<dl>` `--install --components zh` rc=0 → `defilade_zh/VERSION = v0.5.3`，`SteamLAN_zh.json` `version=0.5.3, source=github`。
+  - **GUI 一键更新（真上游）**：`STEAMLAN_GAME_DIR=<副本> STEAMLAN_PRESETS_BASE=<presets_new>` 启动 exe（不设 upstream 钩子）→ 卡片金色 `可更新 v0.5.3 → v0.5.4 · 上游 v0.5.4`、底部 `有 1 个组件可更新（完整汉化 + 字体加粗 → 上游 v0.5.4，已自动勾选）…`、按钮 `更新所选（1）`（`docs/v2.2-upstream-update.png`）→ 回车/点更新 → 约 20s 完成，绿色 `✓ 安装完成：完整汉化 + 字体加粗（Defilade_zh v0.5.4）…`（`docs/v2.2-upstream-updated.png`）；`defilade_zh/VERSION = v0.5.4`，`SteamLAN_zh.json` `version=0.5.4, source=upstream, files=22`，只有 zh 被装（其它组件仍 未安装）；`--uninstall --components zh` rc=0 → `hid.dll` / `defilade_zh/` / `SteamLAN_zh.json` 全删，副本只剩 exe/pck。
+  - **回退**：`STEAMLAN_UPSTREAM_OFFLINE=1`（preset 为 v0.5.4、资产本地 `D:\SteamLANTest\dl`）从 0.5.3 更新 rc=0，日志 `上游不可用（上游离线（STEAMLAN_UPSTREAM_OFFLINE=1））→ 回退仓库组件…` → `已安装：…（来源：GitHub 仓库）`；`SteamLAN_zh.json` `version=0.5.4, source=github`。
+  - **校验失败回退**：假上游 `STEAMLAN_UPSTREAM_BASE=<up_fake_bad>`（SHA256SUMS 改坏）→ `上游不可用（上游 SHA256SUMS 校验失败（Defilade_zh-win64-v0.5.4.zip 期望 0000000011d8… 实际 14991D2411D8…））→ 回退仓库组件…`，最终 `version=0.5.4, source=github` rc=0。
+  - **假上游成功**：`STEAMLAN_UPSTREAM_BASE=<up_fake>`（本地目录：`Minidoracat/Defilade_zh/releases.atom` + `releases/download/v0.5.4/…`）rc=0 → `校验（上游 v0.5.4）：SHA256SUMS 校验通过`、`来源：上游 Minidoracat/Defilade_zh v0.5.4（本地） · 已安装：…`、`version=0.5.4, source=upstream`。
+  - **直连被墙（`STEAMLAN_GH_DIRECT_BLOCK=1`）**：GUI 不设 upstream base，仍显示 `可更新 v0.5.3 → v0.5.4 · 上游 v0.5.4`（atom 走 gh-proxy.com 镜像）；CLI `--install --components zh` rc=0 → `来源：上游 Minidoracat/Defilade_zh v0.5.4（镜像 gh-proxy.com） · 已安装：…`，`version=0.5.4, source=upstream`（23.8 MB 经镜像下载成功）。
+  - **刷新 / F5**：本地 preset 副本 zh `version` 0.5.4→0.5.5、假上游 atom v0.5.4→v0.5.6 后不重开软件按 F5 → 卡片变 `可更新 v0.5.3 → v0.5.6 · 上游 v0.5.6 · 仓库 v0.5.5`，状态行 `✓ 已刷新 · presets 更新于 19:08 · 来源：本地/自定义`（`docs/v2.2-refresh.png`）；`%LOCALAPPDATA%\SteamLAN\upstream_cache.json` 从 `v0.5.4` 更新为 `v0.5.6`（TTL 缓存被 force 重查覆盖）；勾选状态不变。点标题栏「↻ 刷新」按钮同样触发（首轮测试点按钮后缓存从 v0.5.4 更新到 v0.5.6）。
+  - **sync 工具**：对 preset 副本调用 `update_preset(..., '0.5.99', 123, 'a'*64)` → 只改 name/version/url/size/sha256(+details)，`upstream` 块完全相等（`upstream_equal: True`，`expect: ['hid.dll','defilade_zh/VERSION']`）。
+  - 正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 未做任何写入（只从它硬链 exe/pck 到测试副本；测试副本及临时文件测后删除）。
+- 未验证：真实上游发布一个 >0.5.4 的新 tag 后的自动更新（用假上游 atom v0.5.6 验证了查询/刷新路径，未下载不存在的新包）；上游 zip 结构变化（缺 `hid.dll`/`VERSION`）时 `expect` 失败回退（逻辑与 Nexus 的 `expect` 相同，未造真包）；`STEAMLAN_UPSTREAM_BASE` 用 HTTP URL（只测了本地目录）；管理器更新 pill 在刷新后出现（`StartUpdateCheck(force=true)` 代码路径已接，未用假 `latest.json` 9.9 截图）；真实 `api.github.com` 直连兜底成功（本机直连 403、镜像 200，未在有配额的 IP 上直连成功）；`mirror_url` 之外的其它镜像前缀对 api.github.com 未逐个实测（只测 gh-proxy.com/gh-proxy.org 200）。

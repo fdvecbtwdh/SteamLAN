@@ -6,15 +6,16 @@
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
-| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化 + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE；Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v1.4 安装 |
+| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化（v2.2 起优先直连上游最新 release，失败回退仓库 zip） + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE；Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v2.2 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
-## 下载 · SteamLAN 管理器（Windows，v2.1）
+## 下载 · SteamLAN 管理器（Windows，v2.2）
 
-管理器是个**薄客户端**（v2.0 起为压缩加载壳 stub，约 116 KB，原 237 KB；C# WinForms 单文件 EXE，不内嵌任何游戏 payload）：
+管理器是个**薄客户端**（v2.0 起为压缩加载壳 stub，v2.2 约 122.5 KB / 125,440 B，原 237 KB；C# WinForms 单文件 EXE，不内嵌任何游戏 payload）：
 
 - **支持哪些游戏 / 每个游戏有哪些组件**：来自本仓库 [`presets/`](presets/)（`presets/index.json` → `presets/<id>.json`）。
-- **组件本体**（联机补丁、汉化、mod 等 zip）：**带 Nexus 配置的 mod（DefiladeSE、Cheat & Sandbox Menu）优先从 Nexus Mods 下载**（需要在「设置」里填 Nexus API Key，且 Nexus API 取下载链接仅 Premium 账号可用）；没有 Key / 超时 / 失败 / 校验不过自动回退 GitHub **Release 附件**（`components-v1` tag）。
+- **组件本体**（联机补丁、汉化、mod 等 zip）：**带 `upstream` 配置的组件（Defilade_zh 汉化，v2.2）优先直连上游 GitHub Release**（自动跟随上游最新版；查版本用 `releases.atom`，直连失败走 gh-proxy 等镜像，10 分钟缓存；可选 SHA256SUMS + `expect` 校验）；上游访问不了 / 资产不对 / 校验失败自动**回退本仓库 `components-v1` 的组件 zip**（`size`/`sha256` 校验）。**带 `nexus` 配置的 mod（DefiladeSE、Cheat & Sandbox Menu）优先从 Nexus Mods 下载**（需要在「设置」里填 Nexus API Key，且 Nexus API 取下载链接仅 Premium 账号可用）；没有 Key / 超时 / 失败 / 校验不过自动回退 GitHub **Release 附件**（`components-v1` tag）。
+- **「↻ 刷新」按钮 / F5（v2.2）**：标题栏金色按钮，一键重拉 presets + tools（不读缓存）、重扫本机 Steam 库、重查管理器更新 / 上游最新版本 / Radmin VPN 状态，状态行给反馈（`✓ 已刷新 · presets 更新于 HH:mm · 来源：…`）；保留已勾选组件。
 - **Radmin VPN 安装包**：不内嵌，运行时从 Famatech 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像）；下载信息在 [`presets/tools.json`](presets/tools.json)。
 - **自动更新**：启动时读仓库 [`manager/latest.json`](manager/latest.json)，有新版本会提示 `发现新版本 vX.Y · 立即更新`，点一下下载校验后替换自身并重启。\n- **国内网络 / GitHub 镜像兜底（v1.6）**：直连 GitHub 拉不下 presets、组件 zip、更新 exe 或 Radmin 镜像时，自动按 [`manager/mirrors.json`](manager/mirrors.json) 里的镜像（`gh-proxy.com` 等前缀镜像 + jsDelivr 等 raw CDN）重试并校验 size/sha256；标题栏「设置」里可切「自动 / 关闭 / 自定义前缀」。
 
@@ -22,12 +23,12 @@
 
 用法：
 
-1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v2.1.exe`，双击。
+1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v2.2.exe`，双击。
 2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets（和 `presets/tools.json`、`manager/latest.json`）→ 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）→ 检查管理器更新（有新版时标题栏右上角提示）。
 3. 选中 `Defilade` → 右栏上方是**核心组件卡片**，下方是可折叠的 **`MOD（2）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片右侧有「详情」看完整信息（作者/版本/大小/依赖/来源链接/完整说明）→ 勾选 → 点「安装所选（N）」：
    - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；
-   - `完整汉化 + 字体加粗（Defilade_zh v0.5.3）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）；
-   - **组件可更新（v2.1）**：已装组件版本（`SteamLAN_<id>.json` 的 `version`）比预设旧时，卡片状态显示金色「**可更新 v0.5.2 → v0.5.3**」并自动勾选，主按钮变「更新所选（n）」；点一下先卸载/还原旧版再装新版（lan / zh / mod 通用）。上游 Defilade_zh 的同步方式见 [`docs/zh-update.md`](docs/zh-update.md)。
+   - `完整汉化 + 字体加粗（Defilade_zh v0.5.4）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）；**v2.2 起优先直连上游最新 release 下载（直连/镜像），上游不可用或校验失败自动回退本仓库 `components-v1` 组件 zip**；卡片元信息显示 `上游 v0.5.4`，日志/状态写 `来源：上游 Minidoracat/Defilade_zh v0.5.4（直连/镜像）` 或 `上游不可用（…）→ 回退仓库组件`；
+   - **组件可更新（v2.1，v2.2 用上游版本）**：已装组件版本（`SteamLAN_<id>.json` 的 `version`）比目标版本旧时，卡片状态显示金色「**可更新 v0.5.3 → v0.5.4**」并自动勾选，主按钮变「更新所选（n）」；点一下先卸载/还原旧版再装新版（lan / zh / mod 通用）。Defilade_zh 的优先上游 + 同步兜底机制见 [`docs/zh-update.md`](docs/zh-update.md)。
    - MOD 区：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / 前置）：把 `libsentry.windows.release.x86_64.dll` 换成 DefiladeSE（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` 与示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板，**依赖 DefiladeSE**）：勾它会自动勾上/先装 DefiladeSE；仅单人/沙盒生效，在线/LAN 多人自动禁用。v1.4 起这两个 mod **优先从 Nexus Mods 下载**（`NEXUS_API_KEY` 或标题栏「设置」里填 Key；Nexus 取下载链接仅 Premium 账号可用），没有 Key/超时/失败/包校验不过自动回退 GitHub `components-v1`；安装日志/底部状态会显示来源（`来源：Nexus mod 1，file …` 或 `Nexus 失败（…）→ 回退 GitHub 仓库…`）。
 4. 卸载：卡片右侧「卸载」（只卸那一个），或「全部卸载」（点两次确认）；lan 会还原原版 `steam_api64.dll`，DefiladeSE 会还原原版 `libsentry…dll`。**前置/依赖**：DefiladeSE 还装着 Cheat & Sandbox Menu 时不能单独卸（会提示先卸依赖它的）；「全部卸载」/一次卸多个按依赖逆序（先卸 mod 再卸前置）。游戏目录里也会放一份独立的 `SteamLAN_卸载.cmd`。
 5. **玩的时候**：每个人把 Steam 切成**离线模式**后启动游戏 → 多人游戏 → 创建房间 / 在公开房间列表里看到彼此 → 加入 → 开战。**所有人要在同一个局域网里**（异地的用 Radmin VPN / ZeroTier 组虚拟局域网；Windows 防火墙要放行游戏）。
@@ -35,8 +36,8 @@
 6. **Radmin VPN（v1.2 新增，v1.3 加运行状态）**：窗口底部状态条启动时自动检测本机是否已装 + 是否运行（`未安装` / `已安装 · 未运行 · 2.1.2（2.1.4952.2）` / `已安装 · 运行中 · 2.1.2（2.1.4952.2）`）。未装时点「安装 Radmin VPN…」→ 在对话框里选安装位置（默认 `C:\Program Files\Radmin VPN`，可「浏览…」）→「开始静默安装」：管理器从官网下载（失败自动回退 GitHub 镜像）→ 校验 sha256/size → 弹 UAC 管理员确认（Radmin VPN Setup，发布者 Famatech）→ 静默安装到所选目录 → 自动重新检测。不想自动装就点对话框里的「手动安装…」：下载后打开官方安装向导，装完回管理器点「刷新」。**已装未运行**时状态条上有「运行」按钮 → 启动 `RvRvpnGui.exe` 并刷新为「运行中」。工具数据在 [`presets/tools.json`](presets/tools.json)，细节见 [`docs/manager.md`](docs/manager.md) §8。
 7. **设置 + 自动更新（v1.4）**：标题栏右上角「设置」→ 填 Nexus Mods API Key（密码框不回显；存 `%APPDATA%\SteamLAN\settings.json`，环境变量 `NEXUS_API_KEY` 优先；有「清除已保存的 Key」）。管理器启动时自动检查 `manager/latest.json`：有新版时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` → 点它下载+校验新 EXE → 旧 EXE 改名 `.old`、写入新版并自动重启（新进程启动时清理 `.old`）；下载/校验/写入失败会红字提示且当前版本不受影响。细节见 [`docs/manager.md`](docs/manager.md) §10、§11。
 
-> 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）；Nexus：`NEXUS_API_KEY` / `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS`；更新：`STEAMLAN_UPDATE_BASE` / `STEAMLAN_UPDATE_DISABLE=1`；Radmin 测试钩子 `STEAMLAN_RADMIN_STATE=notinstalled` / `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` / `STEAMLAN_RADMIN_NO_ELEVATE=1`（见 `docs/manager.md` §2.1）。
-> Defilade_zh（汉化）上游更新由 `.github/workflows/sync-defilade-zh.yml` 每 2 小时检查并自动同步（`tools/sync_defilade_zh.py`），见 [`docs/zh-update.md`](docs/zh-update.md)。
+> 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）；Nexus：`NEXUS_API_KEY` / `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS`；更新：`STEAMLAN_UPDATE_BASE` / `STEAMLAN_UPDATE_DISABLE=1`；上游（v2.2）：`STEAMLAN_UPSTREAM_OFFLINE=1`（强制上游失败→回退仓库）/ `STEAMLAN_UPSTREAM_BASE=<本地目录|URL>`（假上游）/ `STEAMLAN_UPSTREAM_TTL_MS`；Radmin 测试钩子 `STEAMLAN_RADMIN_STATE=notinstalled` / `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` / `STEAMLAN_RADMIN_NO_ELEVATE=1`（见 `docs/manager.md` §2.1、§19）。
+> Defilade_zh（汉化）：管理器 v2.2 **优先直连上游 GitHub Release**（自动跟随最新版，失败回退 `components-v1` 仓库 zip）；`.github/workflows/sync-defilade-zh.yml` 每 2 小时同步仓库兜底 zip（`tools/sync_defilade_zh.py`，保留 `upstream` 块），见 [`docs/zh-update.md`](docs/zh-update.md)。
 > v1.0 的「懒人包」（单文件 `.cmd`，内嵌 payload 的旧方案）仍在 Releases 里保留，已被管理器取代（记录见 `docs/installer.md`）。
 
 ## 文档

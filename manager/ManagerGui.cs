@@ -406,6 +406,25 @@ namespace SteamLAN
         public List<string> Remove = new List<string>();
     }
 
+    // v2.2: optional upstream-first download config (preset component `upstream`).
+    // Currently type "github-release": the upstream repo's latest GitHub release
+    // (tag resolved from releases.atom -> api.github.com fallback, with mirrors)
+    // is downloaded directly; the preset `url` zip stays as the fallback.  Like
+    // `nexus`, the upstream zip has no manifest.json: `expect` validates it and
+    // `remap`/`backup`/`uninstall` describe how to install/uninstall it.
+    class UpstreamConfig
+    {
+        public string Type = "github-release";
+        public string Repo = "";           // owner/name, e.g. "Minidoracat/Defilade_zh"
+        public string Asset = "";          // "Defilade_zh-win64-${TAG}.zip" (${TAG} = v0.5.4, ${VERSION} = 0.5.4)
+        public string Sums = "SHA256SUMS.txt"; // optional asset with sha256sum lines; "" = disabled
+        public List<string> Expect = new List<string>();
+        public List<FileMap> Remap = new List<FileMap>();
+        public List<BackupRule> Backup = new List<BackupRule>();
+        public List<RestoreRule> Restore = new List<RestoreRule>();
+        public List<string> Remove = new List<string>();
+    }
+
     class ComponentDef
     {
         public string Id = "";
@@ -428,6 +447,14 @@ namespace SteamLAN
         public string TargetDir = "";
         // v1.4: Nexus-first download (null = GitHub repo zip only)
         public NexusConfig Nexus;
+        // v2.2: upstream-first download (null = preset url only)
+        public UpstreamConfig Upstream;
+        // v2.2 runtime-only: latest upstream release resolved for this component
+        // (tag "v0.5.4" / version "0.5.4"); empty when not resolved (use preset Version).
+        public string UpstreamTag = "";
+        public string UpstreamVersion = "";
+        public string UpstreamError = "";
+        public bool UpstreamChecked;
     }
 
     // ------------------------------------------------------------- tools
@@ -850,6 +877,325 @@ namespace SteamLAN
             {
                 if (ex.Status == WebExceptionStatus.Timeout) throw new Exception("Nexus 下载超时（" + timeoutMs + " ms）");
                 throw new Exception("Nexus 下载失败：" + ex.Message);
+            }
+        }
+    }
+
+    // ------------------------------------------------- upstream release source (v2.2)
+    // Preset component `upstream` block: resolve the latest GitHub release tag
+    // of an upstream repo and download its release asset directly (upstream-
+    // first); any failure falls back to the preset's own component zip.
+    //   version discovery: https://github.com/<repo>/releases.atom
+    //     (worked direct AND through the gh-proxy prefix mirrors in testing);
+    //     fallback: https://api.github.com/repos/<repo>/releases/latest
+    //     (gh-proxy mirrors also proxy api.github.com; direct is often 403
+    //      rate-limited on shared IPs).
+    //   latest tag cached for 10 minutes in
+    //     %LOCALAPPDATA%\SteamLAN\upstream_cache.json (per repo).
+    // Test hooks:
+    //   STEAMLAN_UPSTREAM_OFFLINE=1       force query + download to fail (fallback test)
+    //   STEAMLAN_UPSTREAM_BASE=<dir|url>  replace https://github.com:
+    //        <base>/<repo>/releases.atom
+    //        <base>/<repo>/releases/download/<tag>/<asset>
+    //   STEAMLAN_UPSTREAM_TTL_MS=<ms>     cache TTL override (default 600000)
+    static class UpstreamClient
+    {
+        public const int DefaultTtlMs = 600000;
+
+        public static string CacheDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteamLAN");
+        }
+        public static string CacheFile() { return Path.Combine(CacheDir(), "upstream_cache.json"); }
+
+        public static bool Offline()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_UPSTREAM_OFFLINE");
+            return e == "1" || string.Equals((e ?? "").Trim(), "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string BaseOverride()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_UPSTREAM_BASE");
+            return string.IsNullOrEmpty(e) ? "" : e.Trim();
+        }
+
+        public static int TtlMs()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_UPSTREAM_TTL_MS");
+            int n;
+            if (!string.IsNullOrEmpty(e) && int.TryParse(e.Trim(), out n) && n >= 0) return n;
+            return DefaultTtlMs;
+        }
+
+        public static string VersionOfTag(string tag)
+        {
+            string s = (tag ?? "").Trim();
+            if (s.Length > 0 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1).Trim();
+            return s;
+        }
+
+        public static string AssetName(UpstreamConfig u, string tag)
+        {
+            string ver = VersionOfTag(tag);
+            string a = u != null ? (u.Asset ?? "") : "";
+            a = a.Replace("${TAG}", tag ?? "").Replace("${VERSION}", ver)
+                 .Replace("{TAG}", tag ?? "").Replace("{VERSION}", ver);
+            return a.Trim();
+        }
+
+        static long NowMs()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+        }
+
+        static Dictionary<string, object> ReadCache()
+        {
+            try
+            {
+                string p = CacheFile();
+                if (!File.Exists(p)) return new Dictionary<string, object>();
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = ser.DeserializeObject(File.ReadAllText(p, Encoding.UTF8)) as Dictionary<string, object>;
+                return d ?? new Dictionary<string, object>();
+            }
+            catch { return new Dictionary<string, object>(); }
+        }
+
+        static bool TryCacheGet(string repo, out string tag)
+        {
+            tag = "";
+            try
+            {
+                Dictionary<string, object> all = ReadCache();
+                object raw;
+                if (!all.TryGetValue((repo ?? "").ToLowerInvariant(), out raw)) return false;
+                Dictionary<string, object> e = raw as Dictionary<string, object>;
+                if (e == null) return false;
+                long ts = JsonHelp.Long(e, "ts");
+                long age = NowMs() - ts;
+                if (age < 0 || age > TtlMs()) return false;
+                string t = (JsonHelp.Str(e, "tag") ?? "").Trim();
+                if (t.Length == 0) return false;
+                tag = t;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        static void SaveCache(string repo, string tag)
+        {
+            try
+            {
+                Dictionary<string, object> all = ReadCache();
+                Dictionary<string, object> e = new Dictionary<string, object>();
+                e["tag"] = tag;
+                e["ts"] = NowMs();
+                all[(repo ?? "").ToLowerInvariant()] = e;
+                Directory.CreateDirectory(CacheDir());
+                File.WriteAllText(CacheFile(), new JavaScriptSerializer().Serialize(all), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        static string XmlUnescape(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            s = s.Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"").Replace("&apos;", "'");
+            try { s = Uri.UnescapeDataString(s); } catch { }
+            return s.Trim();
+        }
+
+        static string ParseAtomTag(string xml)
+        {
+            if (string.IsNullOrEmpty(xml)) return "";
+            Match em = Regex.Match(xml, "<entry[\\s>][\\s\\S]*?</entry>");
+            string entry = em.Success ? em.Value : xml;
+            Match lm = Regex.Match(entry, "<link[^>]*href=\"[^\"]*/releases/tag/([^\"]+)\"");
+            if (lm.Success)
+            {
+                string t = XmlUnescape(lm.Groups[1].Value);
+                if (t.Length > 0) return t;
+            }
+            Match im = Regex.Match(entry, "<id>[^<]*Repository/[0-9]+/([^<]+)</id>");
+            if (im.Success)
+            {
+                string t = XmlUnescape(im.Groups[1].Value);
+                if (t.Length > 0) return t;
+            }
+            Match tm = Regex.Match(entry, "<title>\\s*([^<]+?)\\s*</title>");
+            if (tm.Success)
+            {
+                Match vm = Regex.Match(tm.Groups[1].Value, @"[vV]?[0-9]+(?:\.[0-9]+)+");
+                if (vm.Success) return vm.Value;
+            }
+            return "";
+        }
+
+        static string ParseApiTag(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return "";
+            Match m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            return m.Success ? XmlUnescape(m.Groups[1].Value) : "";
+        }
+
+        // canonical URL candidates (direct -> mirrors) or the test base override
+        static List<KeyValuePair<string, string>> Sources(string canonicalUrl, string relPath)
+        {
+            List<KeyValuePair<string, string>> r = new List<KeyValuePair<string, string>>();
+            string ov = BaseOverride();
+            if (!string.IsNullOrEmpty(ov))
+            {
+                string u;
+                if (PresetClient.IsLocal(ov))
+                    u = Path.Combine(ov.Trim().Trim('"'), relPath.Replace('/', '\\'));
+                else
+                    u = ov.TrimEnd('/') + "/" + relPath;
+                r.Add(new KeyValuePair<string, string>("测试上游源", u));
+                return r;
+            }
+            foreach (GitHubMirror.Candidate c in GitHubMirror.Expand(canonicalUrl))
+                r.Add(new KeyValuePair<string, string>(c.Label, c.Url));
+            return r;
+        }
+
+        static string FetchSourceText(string url, int timeoutMs)
+        {
+            if (PresetClient.IsLocal(url))
+            {
+                if (!File.Exists(url)) throw new Exception("本地找不到上游文件：" + url);
+                return File.ReadAllText(url, Encoding.UTF8);
+            }
+            return PresetClient.HttpGetText(url, timeoutMs);
+        }
+
+        public static string LatestTag(UpstreamConfig u, bool force, out string sourceLabel)
+        {
+            if (u == null) throw new Exception("缺少上游配置");
+            sourceLabel = "";
+            if (Offline()) throw new Exception("上游离线（STEAMLAN_UPSTREAM_OFFLINE=1）");
+            if (!force && string.IsNullOrEmpty(BaseOverride()))
+            {
+                string ct;
+                if (TryCacheGet(u.Repo, out ct)) { sourceLabel = "缓存"; return ct; }
+            }
+            List<string> errors = new List<string>();
+            string repo = u.Repo;
+
+            // 1) releases.atom (direct -> prefix mirrors)
+            foreach (KeyValuePair<string, string> s in Sources("https://github.com/" + repo + "/releases.atom", repo + "/releases.atom"))
+            {
+                try
+                {
+                    string txt = FetchSourceText(s.Value, s.Key == "直连" ? 12000 : 7000);
+                    string tag = ParseAtomTag(txt);
+                    if (tag.Length == 0) throw new Exception("atom 里没有 release tag");
+                    SaveCache(repo, tag);
+                    sourceLabel = s.Key;
+                    return tag;
+                }
+                catch (Exception ex) { errors.Add(s.Key + "：" + GitHubMirror.ShortErr(ex.Message, 60)); }
+            }
+
+            // 2) api.github.com fallback (skipped when a local/base test override is set)
+            if (string.IsNullOrEmpty(BaseOverride()))
+            {
+                foreach (KeyValuePair<string, string> s in Sources("https://api.github.com/repos/" + repo + "/releases/latest", ""))
+                {
+                    try
+                    {
+                        string txt = FetchSourceText(s.Value, s.Key == "直连" ? 10000 : 7000);
+                        string tag = ParseApiTag(txt);
+                        if (tag.Length == 0) throw new Exception("API 返回里没有 tag_name");
+                        SaveCache(repo, tag);
+                        sourceLabel = s.Key;
+                        return tag;
+                    }
+                    catch (Exception ex) { errors.Add(s.Key + "：" + GitHubMirror.ShortErr(ex.Message, 60)); }
+                }
+            }
+            if (errors.Count == 0) errors.Add("没有可用的上游来源");
+            throw new Exception(string.Join("；", errors.ToArray()));
+        }
+
+        public static string DownloadAsset(UpstreamConfig u, string tag, string destPath, Action<long, long> progress, out string sourceLabel)
+        {
+            if (Offline()) throw new Exception("上游离线（STEAMLAN_UPSTREAM_OFFLINE=1）");
+            if (u == null) throw new Exception("缺少上游配置");
+            string asset = AssetName(u, tag);
+            if (asset.Length == 0) throw new Exception("上游 asset 为空");
+            if (asset.IndexOfAny(new char[] { '/', '\\', ':' }) >= 0 || asset.IndexOf("..", StringComparison.Ordinal) >= 0)
+                throw new Exception("上游 asset 名称非法：" + asset);
+            string rel = u.Repo + "/releases/download/" + tag + "/" + asset;
+            string url = "https://github.com/" + rel;
+            string ov = BaseOverride();
+            if (!string.IsNullOrEmpty(ov))
+            {
+                if (PresetClient.IsLocal(ov)) url = Path.Combine(ov.Trim().Trim('"'), rel.Replace('/', '\\'));
+                else url = ov.TrimEnd('/') + "/" + u.Repo + "/releases/download/" + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(asset);
+            }
+            else
+            {
+                url = "https://github.com/" + u.Repo + "/releases/download/" + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(asset);
+            }
+            PresetClient.DownloadToFile(url, destPath, 0, null, progress);
+            string src = PresetClient.LastDownloadSource ?? "";
+            if (src == "本地") sourceLabel = "本地";
+            else if (src == "直连") sourceLabel = "直连";
+            else if (src.EndsWith("镜像", StringComparison.Ordinal))
+                sourceLabel = "镜像 " + src.Substring(0, src.Length - 2).Trim();
+            else sourceLabel = src.Length > 0 ? src : "直连";
+            return asset;
+        }
+
+        // Optional sha256 check: if the release ships SHA256SUMS.txt (or the
+        // configured `sums` asset) and it has an entry for `asset`, verify it;
+        // missing/unreachable sums file just skips the check.
+        public static string VerifySumsIfAvailable(UpstreamConfig u, string tag, string asset, string zipPath, string tmpDir)
+        {
+            if (u == null || string.IsNullOrEmpty(u.Sums)) return "未启用 SHA256SUMS";
+            string sumsName = u.Sums;
+            string url;
+            string ov = BaseOverride();
+            if (!string.IsNullOrEmpty(ov))
+            {
+                string rel = u.Repo + "/releases/download/" + tag + "/" + sumsName;
+                url = PresetClient.IsLocal(ov) ? Path.Combine(ov.Trim().Trim('"'), rel.Replace('/', '\\')) : ov.TrimEnd('/') + "/" + rel;
+            }
+            else
+            {
+                url = "https://github.com/" + u.Repo + "/releases/download/" + Uri.EscapeDataString(tag) + "/" + Uri.EscapeDataString(sumsName);
+            }
+            string sp = Path.Combine(tmpDir, "up_sums_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
+            try
+            {
+                PresetClient.DownloadToFile(url, sp, 0, null, null);
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(sp)) File.Delete(sp); } catch { }
+                return "未取到 " + sumsName + "（" + GitHubMirror.ShortErr(ex.Message, 40) + "），跳过";
+            }
+            try
+            {
+                string want = null;
+                foreach (string line in File.ReadAllLines(sp, Encoding.UTF8))
+                {
+                    Match m = Regex.Match((line ?? "").Trim(), "^([0-9a-fA-F]{64})\\s+\\*?(.+)$");
+                    if (!m.Success) continue;
+                    string name = m.Groups[2].Value.Trim().TrimStart('.', '/', '\\');
+                    if (string.Equals(Path.GetFileName(name), asset, StringComparison.OrdinalIgnoreCase))
+                    { want = m.Groups[1].Value.ToLowerInvariant(); break; }
+                }
+                if (want == null) return sumsName + " 无 " + asset + " 条目（跳过）";
+                string got = Core.Sha256Hex(zipPath);
+                if (!string.Equals(got, want, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("上游 SHA256SUMS 校验失败（" + asset + " 期望 " + want.Substring(0, 12) + "… 实际 " + got.Substring(0, 12) + "…）");
+                return "SHA256SUMS 校验通过";
+            }
+            finally
+            {
+                try { if (File.Exists(sp)) File.Delete(sp); } catch { }
             }
         }
     }
@@ -1480,6 +1826,8 @@ namespace SteamLAN
             req.ReadWriteTimeout = timeoutMs;
             req.AllowAutoRedirect = true;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            // v2.2: the refresh button must always get fresh presets/tools/latest.json
+            try { req.CachePolicy = new System.Net.Cache.HttpRequestCachePolicy(System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore); } catch { }
             ApplyProxy(req);
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             using (Stream s = resp.GetResponseStream())
@@ -1730,6 +2078,51 @@ namespace SteamLAN
                     }
                     if (nc.Game.Length > 0 && nc.ModId > 0) c.Nexus = nc;
                 }
+                Dictionary<string, object> up = JsonHelp.DictAt(cd, "upstream");
+                if (up != null)
+                {
+                    UpstreamConfig uc = new UpstreamConfig();
+                    uc.Type = (JsonHelp.Str(up, "type") ?? "github-release").Trim();
+                    uc.Repo = (JsonHelp.Str(up, "repo") ?? "").Trim().Trim('/');
+                    uc.Asset = (JsonHelp.Str(up, "asset") ?? "").Trim();
+                    if (up.ContainsKey("sums")) uc.Sums = (JsonHelp.Str(up, "sums") ?? "").Trim();
+                    uc.Expect = JsonHelp.StrListAt(up, "expect");
+                    foreach (object o in JsonHelp.ListAt(up, "remap"))
+                    {
+                        Dictionary<string, object> r = o as Dictionary<string, object>;
+                        if (r == null) continue;
+                        FileMap fm = new FileMap();
+                        fm.From = JsonHelp.Str(r, "from") ?? "";
+                        fm.To = JsonHelp.Str(r, "to") ?? "";
+                        if (fm.From.Length > 0 && fm.To.Length > 0) uc.Remap.Add(fm);
+                    }
+                    foreach (object o in JsonHelp.ListAt(up, "backup"))
+                    {
+                        Dictionary<string, object> b = o as Dictionary<string, object>;
+                        if (b == null) continue;
+                        BackupRule br = new BackupRule();
+                        br.File = JsonHelp.Str(b, "file") ?? "";
+                        br.To = JsonHelp.Str(b, "to") ?? "";
+                        if (br.File.Length > 0 && br.To.Length > 0) uc.Backup.Add(br);
+                    }
+                    Dictionary<string, object> uu = JsonHelp.DictAt(up, "uninstall");
+                    if (uu != null)
+                    {
+                        foreach (object o in JsonHelp.ListAt(uu, "restore"))
+                        {
+                            Dictionary<string, object> r = o as Dictionary<string, object>;
+                            if (r == null) continue;
+                            RestoreRule rr = new RestoreRule();
+                            rr.From = JsonHelp.Str(r, "from") ?? "";
+                            rr.To = JsonHelp.Str(r, "to") ?? "";
+                            if (rr.From.Length > 0 && rr.To.Length > 0) uc.Restore.Add(rr);
+                        }
+                        uc.Remove = JsonHelp.StrListAt(uu, "remove");
+                    }
+                    if (string.Equals(uc.Type, "github-release", StringComparison.OrdinalIgnoreCase) &&
+                        uc.Repo.IndexOf('/') > 0 && uc.Asset.Length > 0)
+                        c.Upstream = uc;
+                }
                 if (c.Id.Length > 0) p.Components.Add(c);
             }
             return p;
@@ -1769,6 +2162,7 @@ namespace SteamLAN
             req.ReadWriteTimeout = 60000;
             req.AllowAutoRedirect = true;
             req.AutomaticDecompression = DecompressionMethods.None;
+            try { req.CachePolicy = new System.Net.Cache.HttpRequestCachePolicy(System.Net.Cache.HttpRequestCacheLevel.NoCacheNoStore); } catch { }
             ApplyProxy(req);
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             {
@@ -2051,7 +2445,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.1";
+        public const string Version = "2.2";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -2882,11 +3276,23 @@ namespace SteamLAN
         // Installed version = `version` in the game dir's SteamLAN_<id>.json
         // (written at install time); preset version = ComponentDef.Version.
         // Missing manifest / empty version => unknown, never report an update.
-        static string NormalizeVer(string v)
+        public static string NormalizeVer(string v)
         {
             string s = (v ?? "").Trim();
             if (s.Length > 0 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1).Trim();
             return s;
+        }
+
+        // v2.2: the version a component would install right now. Components with
+        // an `upstream` block use the resolved upstream release version when we
+        // have one (upstream-first); otherwise (no upstream / offline / error)
+        // fall back to the preset `version` (our repository zip).
+        public static string TargetVersion(ComponentDef c)
+        {
+            if (c == null) return "";
+            if (c.Upstream != null && !string.IsNullOrEmpty(c.UpstreamVersion))
+                return NormalizeVer(c.UpstreamVersion);
+            return NormalizeVer(c.Version);
         }
 
         // Numeric dot-segment comparison (0.5.10 > 0.5.9); strips a leading v;
@@ -2925,13 +3331,13 @@ namespace SteamLAN
         }
 
         // True when the component is installed, its recorded version is known,
-        // and the preset offers a newer version.
+        // and the preset / resolved upstream offers a newer version.
         public static bool HasUpdate(string dir, ComponentDef c)
         {
             if (c == null) return false;
             if (!IsInstalled(dir, c)) return false;
             string cur = InstalledVersion(dir, c.Id);
-            return IsNewerVersion(c.Version, cur);
+            return IsNewerVersion(TargetVersion(c), cur);
         }
 
         public static string SizeText(long size)
@@ -3285,46 +3691,52 @@ namespace SteamLAN
             return true;
         }
 
-        static string ResolveNexusRoot(string xdir, NexusConfig nx)
+        // v2.2: shared by Nexus and upstream raw (no manifest.json) zips.
+        static string ResolveExpectRoot(string xdir, List<string> expect, string label)
         {
-            if (ExpectPresent(xdir, nx.Expect) && Directory.GetFiles(xdir, "*", SearchOption.AllDirectories).Length > 0)
+            if (ExpectPresent(xdir, expect) && Directory.GetFiles(xdir, "*", SearchOption.AllDirectories).Length > 0)
                 return xdir;
             // tolerate a single wrapper folder inside the upstream zip
             string[] dirs = Directory.GetDirectories(xdir);
             string[] files = Directory.GetFiles(xdir);
-            if (dirs.Length == 1 && files.Length == 0 && ExpectPresent(dirs[0], nx.Expect) &&
+            if (dirs.Length == 1 && files.Length == 0 && ExpectPresent(dirs[0], expect) &&
                 Directory.GetFiles(dirs[0], "*", SearchOption.AllDirectories).Length > 0)
                 return dirs[0];
             string miss = "";
-            if (nx.Expect != null)
+            if (expect != null)
             {
-                foreach (string e in nx.Expect)
+                foreach (string e in expect)
                 {
                     bool present = false;
                     try { present = File.Exists(SafePath(xdir, e)) || Directory.Exists(SafePath(xdir, e)); } catch { }
                     if (!present) { miss = e; break; }
                 }
             }
-            throw new Exception("Nexus 包缺少预期文件（校验不过）" + (miss.Length > 0 ? "：" + miss : "（空压缩包？）"));
+            throw new Exception(label + "缺少预期文件（校验不过）" + (miss.Length > 0 ? "：" + miss : "（空压缩包？）"));
         }
 
-        static ComponentManifest BuildNexusManifest(Preset preset, ComponentDef c, string rootDir, NexusResult nr)
+        static string ResolveNexusRoot(string xdir, NexusConfig nx)
         {
-            NexusConfig nx = c.Nexus;
+            return ResolveExpectRoot(xdir, nx.Expect, "Nexus 包");
+        }
+
+        static ComponentManifest BuildRawManifest(Preset preset, ComponentDef c, string rootDir, string source, string version,
+            List<FileMap> remapList, List<BackupRule> backupList, List<RestoreRule> restoreList, List<string> removeList)
+        {
             ComponentManifest m = new ComponentManifest();
             m.Id = c.Id;
             m.Name = c.Name;
-            m.Version = nr != null && !string.IsNullOrEmpty(nr.Version) ? nr.Version : c.Version;
+            m.Version = !string.IsNullOrEmpty(version) ? version : c.Version;
             m.Game = preset != null ? preset.Id : "";
-            m.Source = "nexus";
+            m.Source = source;
             m.Requires = new List<string>(c.Requires);
-            if (nx.Backup != null) foreach (BackupRule b in nx.Backup) { BackupRule x = new BackupRule(); x.File = b.File; x.To = b.To; m.Backup.Add(x); }
-            if (nx.Restore != null) foreach (RestoreRule r in nx.Restore) { RestoreRule x = new RestoreRule(); x.From = r.From; x.To = r.To; m.Restore.Add(x); }
-            if (nx.Remove != null) foreach (string s in nx.Remove) m.Remove.Add(s);
+            if (backupList != null) foreach (BackupRule b in backupList) { BackupRule x = new BackupRule(); x.File = b.File; x.To = b.To; m.Backup.Add(x); }
+            if (restoreList != null) foreach (RestoreRule r in restoreList) { RestoreRule x = new RestoreRule(); x.From = r.From; x.To = r.To; m.Restore.Add(x); }
+            if (removeList != null) foreach (string s in removeList) m.Remove.Add(s);
             Dictionary<string, string> remap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (nx.Remap != null)
+            if (remapList != null)
             {
-                foreach (FileMap rm in nx.Remap)
+                foreach (FileMap rm in remapList)
                 {
                     string f = (rm.From ?? "").Replace('\\', '/').TrimStart('/');
                     string t = (rm.To ?? "").Replace('\\', '/').TrimStart('/');
@@ -3344,8 +3756,28 @@ namespace SteamLAN
                 fm.To = to;
                 m.Files.Add(fm);
             }
-            if (m.Files.Count == 0) throw new Exception("Nexus 包是空的（校验不过）");
+            if (m.Files.Count == 0) throw new Exception(EmptyPackLabel(source) + "是空的（校验不过）");
             return m;
+        }
+
+        static string EmptyPackLabel(string source)
+        {
+            if (string.Equals(source, "nexus", StringComparison.OrdinalIgnoreCase)) return "Nexus 包";
+            if (string.Equals(source, "upstream", StringComparison.OrdinalIgnoreCase)) return "上游包";
+            return "组件包";
+        }
+
+        static ComponentManifest BuildNexusManifest(Preset preset, ComponentDef c, string rootDir, NexusResult nr)
+        {
+            NexusConfig nx = c.Nexus;
+            return BuildRawManifest(preset, c, rootDir, "nexus", nr != null ? nr.Version : "", nx.Remap, nx.Backup, nx.Restore, nx.Remove);
+        }
+
+        static ComponentManifest BuildUpstreamManifest(Preset preset, ComponentDef c, string rootDir, string tag)
+        {
+            UpstreamConfig up = c.Upstream;
+            string ver = UpstreamClient.VersionOfTag(tag);
+            return BuildRawManifest(preset, c, rootDir, "upstream", ver, up.Remap, up.Backup, up.Restore, up.Remove);
         }
 
         // v2.1: before installing a component that is already present (update or
@@ -3361,7 +3793,7 @@ namespace SteamLAN
                 ComponentManifest old = ComponentManifest.FromJson(File.ReadAllText(cf, Encoding.UTF8));
                 if (string.IsNullOrEmpty(old.Id)) old.Id = c.Id;
                 string ov = (old.Version ?? "").Trim();
-                Report(report, p, "更新：" + c.Name + "（已装 v" + (ov.Length > 0 ? ov : "?") + " → 新版 v" + (c.Version ?? "") + "），先卸载旧版本并还原…");
+                Report(report, p, "更新：" + c.Name + "（已装 v" + (ov.Length > 0 ? ov : "?") + " → 新版 v" + TargetVersion(c) + "），先卸载旧版本并还原…");
                 ApplyUninstall(gameDir, old);
             }
             catch (Exception ex)
@@ -3403,7 +3835,58 @@ namespace SteamLAN
                     ComponentDef c = comps[ci];
                     int p0 = 4 + ci * span;
                     string zip = Path.Combine(tmp, c.Id + ".zip");
+                    bool installedFromUpstream = false;
                     bool installedFromNexus = false;
+
+                    // ---- v2.2: upstream first (GitHub release asset, preset `upstream` rules) ----
+                    if (c.Upstream != null)
+                    {
+                        try
+                        {
+                            string qsrc;
+                            string tag = UpstreamClient.LatestTag(c.Upstream, false, out qsrc);
+                            if (string.IsNullOrEmpty(tag)) throw new Exception("没有解析到上游 tag");
+                            string uver = UpstreamClient.VersionOfTag(tag);
+                            if (Core.IsNewerVersion(c.Version, uver))
+                                throw new Exception("仓库版本 v" + c.Version + " 新于上游 " + tag + "，改用仓库组件");
+                            c.UpstreamTag = tag;
+                            c.UpstreamVersion = uver;
+                            c.UpstreamError = "";
+                            c.UpstreamChecked = true;
+                            Report(report, p0, "下载：" + c.Name + "（上游优先：" + c.Upstream.Repo + " " + tag + "…）");
+                            string uzip = Path.Combine(tmp, c.Id + "_upstream.zip");
+                            string usrc = "";
+                            int lastUP = -1;
+                            string asset = UpstreamClient.DownloadAsset(c.Upstream, tag, uzip, delegate(long done, long total)
+                            {
+                                int pct = total > 0 ? (int)(done * 100 / total) : 0;
+                                int pp = p0 + 1 + (int)(pct * (span * 0.42) / 100.0);
+                                if (pp != lastUP) { lastUP = pp; Report(report, pp, "上游下载：" + c.Name + " " + pct + "%"); }
+                            }, out usrc);
+                            string sumsNote = UpstreamClient.VerifySumsIfAvailable(c.Upstream, tag, asset, uzip, tmp);
+                            Report(report, p0 + (int)(span * 0.48), "校验（上游 " + tag + "）：" + sumsNote);
+                            Report(report, p0 + (int)(span * 0.54), "解压（上游 " + tag + "）：" + c.Name + "…");
+                            string udir = Path.Combine(tmp, "up_" + c.Id);
+                            Directory.CreateDirectory(udir);
+                            ExtractZipSafe(uzip, udir);
+                            string uroot = ResolveExpectRoot(udir, c.Upstream.Expect, "上游包");
+                            ComponentManifest um = BuildUpstreamManifest(preset, c, uroot, tag);
+                            um.Prefix = c.TargetDir;
+                            PrepareUpdate(gameDir, c, report, p0 + (int)(span * 0.68));
+                            Report(report, p0 + (int)(span * 0.74), "写入文件：" + c.Name + "（来源：上游 " + c.Upstream.Repo + " " + tag + " · " + usrc + "）…");
+                            ApplyInstall(gameDir, uroot, um, nick, sid, preset.AppId, preset.DlcLines(), preset.DlcUnlockAllText());
+                            Report(report, p0 + span - 1, "来源：上游 " + c.Upstream.Repo + " " + tag + "（" + usrc + "） · 已安装：" + c.Name);
+                            installedFromUpstream = true;
+                        }
+                        catch (Exception uex)
+                        {
+                            c.UpstreamTag = "";
+                            c.UpstreamVersion = "";
+                            c.UpstreamError = uex.Message;
+                            Report(report, p0, "上游不可用（" + GitHubMirror.ShortErr(uex.Message, 90) + "）→ 回退仓库组件…");
+                        }
+                    }
+                    if (installedFromUpstream) continue;
 
                     // ---- v1.4: Nexus first (upstream zip, preset `nexus` install rules) ----
                     if (c.Nexus != null)
@@ -3964,6 +4447,12 @@ namespace SteamLAN
         bool _presetsLoaded;
         string _presetsError = "";
         string _presetsSource = "";
+        // v2.2 refresh-all state (refresh button / F5) + user-unchecked memory
+        bool _refreshActive;
+        int _refreshPending;
+        List<string> _refreshErrors = new List<string>();
+        string _refreshPresetErr = "";
+        HashSet<string> _explicitUnchecked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<GameItem> _items = new List<GameItem>();
         int _sel = -1;
         bool[] _checked = new bool[0];
@@ -4055,7 +4544,7 @@ namespace SteamLAN
             _list.HasInstalled = delegate(GameItem it) { return AnyInstalled(it); };
             Controls.Add(_list);
 
-            _btnScan = MakeButton("重新扫描", _fButton, false);
+            _btnScan = MakeButton("↻ 刷新", _fButton, true);
             _btnClose = MakeButton("×", _fClose, false);
             _btnMax = MakeButton("□", _fClose, false);
             _btnMin = MakeButton("—", _fClose, false);
@@ -4090,7 +4579,7 @@ namespace SteamLAN
                 _btnCardDetail[i] = MakeMiniDetail(i);
             }
 
-            _btnScan.Click += delegate(object s, EventArgs e) { OnRescan(); };
+            _btnScan.Click += delegate(object s, EventArgs e) { OnRefresh(); };
             _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
             _btnMin.Click += delegate(object s, EventArgs e) { WindowState = FormWindowState.Minimized; };
             _btnMax.Click += delegate(object s, EventArgs e) { ToggleZoom(); };
@@ -4217,18 +4706,60 @@ namespace SteamLAN
         }
 
         // -------------------------------------------------------- scan/fetch
-        void OnRescan()
+        // v2.2: the prominent 刷新 button / F5 re-runs every startup flow
+        // (presets + tools + manager update + upstream versions + Radmin + local
+        // scan) without restarting; checked components are preserved.
+        void OnRescan() { OnRefresh(); }
+
+        void OnRefresh()
         {
-            if (_busy || _radminBusy || _updateBusy) return;
-            RefreshLocal(false);
-            StartPresetFetch(false);
-            StartToolsFetch();
-            if (!_radminChecking) StartRadminCheck();
+            if (_busy || _radminBusy || _updateBusy || _refreshActive || _presetsLoading) return;
+            _refreshActive = true;
+            _refreshPending = 0;
+            _refreshErrors.Clear();
+            _refreshPresetErr = "";
+            Dictionary<string, bool> keep = CaptureChecked();
+            RefreshLocal(false, keep);
+            SetStatus("正在刷新…（presets / 游戏列表 / 管理器更新 / 上游版本 / Radmin VPN）", P.Sub);
+            UpdateUi();
+            StartPresetFetch(false, true);
+            StartToolsFetch(true);
+            if (!_radminChecking) StartRadminCheck(true);
+            StartUpdateCheck(true, true);
+        }
+
+        Dictionary<string, bool> CaptureChecked()
+        {
+            Dictionary<string, bool> d = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            GameItem it = Selected;
+            if (it == null || it.Preset == null) return d;
+            for (int i = 0; i < it.Preset.Components.Count && i < _checked.Length; i++)
+                d[it.Preset.Components[i].Id] = _checked[i];
+            return d;
+        }
+
+        void RefreshStepDone(string label, string err)
+        {
+            if (!_refreshActive) return;
+            if (!string.IsNullOrEmpty(err)) _refreshErrors.Add(label + "：" + GitHubMirror.ShortErr(err, 70));
+            _refreshPending--;
+            if (_refreshPending > 0) return;
+            _refreshPending = 0;
+            _refreshActive = false;
+            string time = DateTime.Now.ToString("HH:mm");
+            if (!string.IsNullOrEmpty(_refreshPresetErr))
+                SetStatus("✗ 刷新失败：presets 加载失败（" + GitHubMirror.ShortErr(_refreshPresetErr, 120) + "），已保留旧数据", P.Err);
+            else if (_refreshErrors.Count > 0)
+                SetStatus("已刷新（部分失败：" + string.Join("；", _refreshErrors.ToArray()) + "）· presets 更新于 " + time + " · 来源：" + SourceShort(), P.Warn);
+            else
+                SetStatus("✓ 已刷新 · presets 更新于 " + time + " · 来源：" + SourceShort(), P.Good);
+            UpdateUi();
         }
 
         // -------------------------------------------------------- Radmin VPN
-        void StartToolsFetch()
+        void StartToolsFetch(bool forRefresh = false)
         {
+            if (forRefresh) _refreshPending++;
             _toolsLoading = true;
             _toolsError = "";
             UpdateUi();
@@ -4236,11 +4767,11 @@ namespace SteamLAN
             {
                 string src, err;
                 List<ToolDef> list = ToolClient.Load(out src, out err);
-                UiInvoke(delegate { ToolsFetchFinished(list, src, err); });
+                UiInvoke(delegate { ToolsFetchFinished(list, src, err, forRefresh); });
             });
         }
 
-        void ToolsFetchFinished(List<ToolDef> list, string src, string err)
+        void ToolsFetchFinished(List<ToolDef> list, string src, string err, bool forRefresh = false)
         {
             if (IsDisposed) return;
             _toolsLoading = false;
@@ -4262,11 +4793,13 @@ namespace SteamLAN
                 if (_radminTool == null) _toolsError = "工具列表里没有 radmin-vpn";
             }
             UpdateUi();
+            if (forRefresh) RefreshStepDone("工具列表", err);
         }
 
-        void StartRadminCheck()
+        void StartRadminCheck(bool forRefresh = false)
         {
             if (_radminBusy) return;
+            if (forRefresh) _refreshPending++;
             _radminChecking = true;
             _radminMsg = "正在检测 Radmin VPN…";
             _radminMsgColor = P.Sub;
@@ -4277,11 +4810,11 @@ namespace SteamLAN
                 Exception err = null;
                 try { info = Core.DetectRadmin(); }
                 catch (Exception ex) { err = ex; }
-                UiInvoke(delegate { RadminCheckFinished(info, err); });
+                UiInvoke(delegate { RadminCheckFinished(info, err, forRefresh); });
             });
         }
 
-        void RadminCheckFinished(RadminInfo info, Exception err)
+        void RadminCheckFinished(RadminInfo info, Exception err, bool forRefresh = false)
         {
             if (IsDisposed) return;
             _radminChecking = false;
@@ -4297,6 +4830,7 @@ namespace SteamLAN
                 _radmin = info;
             }
             UpdateUi();
+            if (forRefresh) RefreshStepDone("Radmin VPN", err != null ? err.Message : null);
         }
 
         void RadminProgress(int p, string msg)
@@ -4467,26 +5001,41 @@ namespace SteamLAN
             }
         }
 
-        void StartUpdateCheck()
+        void StartUpdateCheck(bool force = false, bool forRefresh = false)
         {
             string dis = Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_DISABLE");
             if (!string.IsNullOrEmpty(dis) && dis.Trim() == "1") return;
+            if (forRefresh) _refreshPending++;
             ThreadPool.QueueUserWorkItem(delegate(object st)
             {
                 string src, err;
                 UpdateInfo info = UpdateClient.Load(out src, out err);
-                UiInvoke(delegate { UpdateCheckFinished(info, src, err); });
+                UiInvoke(delegate { UpdateCheckFinished(info, src, err, force, forRefresh); });
             });
         }
 
-        void UpdateCheckFinished(UpdateInfo info, string src, string err)
+        void UpdateCheckFinished(UpdateInfo info, string src, string err, bool force = false, bool forRefresh = false)
         {
             if (IsDisposed) return;
-            if (err != null || info == null) return;   // silent: do not bother the user if the check fails
-            if (!UpdateClient.IsNewer(info.Version, Core.Version)) return;
-            _update = info;
-            _updateError = "";
+            if (err != null || info == null)
+            {
+                // silent on startup: do not bother the user if the check fails
+                if (forRefresh) RefreshStepDone("管理器更新", err ?? "检查失败");
+                return;
+            }
+            bool newer = UpdateClient.IsNewer(info.Version, Core.Version);
+            if (newer)
+            {
+                _update = info;
+                _updateError = "";
+            }
+            else if (force || forRefresh)
+            {
+                _update = null;
+                _updateError = "";
+            }
             UpdateUi();
+            if (forRefresh) RefreshStepDone("管理器更新", null);
         }
 
         void OnUpdateClick()
@@ -4830,7 +5379,7 @@ namespace SteamLAN
             }
         }
 
-        void RefreshLocal(bool initial)
+        void RefreshLocal(bool initial, Dictionary<string, bool> keepChecked = null)
         {
             string prevDir = (_sel >= 0 && _sel < _items.Count) ? _items[_sel].Dir : null;
             _items = Core.ScanGames(_presets);
@@ -4867,16 +5416,17 @@ namespace SteamLAN
             _sel = sel;
             _list.SetSel(sel);
             _confirmAll = false;
-            ResetChecked();
+            ResetChecked(keepChecked);
             if (_presetsLoaded) SetDefaultStatus();
             UpdateUi();
         }
 
-        void StartPresetFetch(bool initial)
+        void StartPresetFetch(bool initial, bool forRefresh = false)
         {
             if (_busy) return;
+            if (forRefresh) _refreshPending++;
             _presetsLoading = true;
-            _presetsLoaded = false;
+            if (!forRefresh) _presetsLoaded = false;
             _presetsError = "";
             string env = Environment.GetEnvironmentVariable("STEAMLAN_PRESETS_BASE");
             SetStatus(string.IsNullOrEmpty(env) ? "正在从 GitHub 读取兼容列表…" : ("正在读取兼容列表（" + env + "）…"), P.Sub);
@@ -4885,32 +5435,128 @@ namespace SteamLAN
             {
                 string src, err;
                 List<Preset> list = PresetClient.Load(out src, out err);
-                UiInvoke(delegate { PresetFetchFinished(list, src, err, initial); });
+                UiInvoke(delegate { PresetFetchFinished(list, src, err, initial, forRefresh); });
             });
         }
 
-        void PresetFetchFinished(List<Preset> list, string src, string err, bool initial)
+        void PresetFetchFinished(List<Preset> list, string src, string err, bool initial, bool forRefresh = false)
         {
             if (IsDisposed) return;
             _presetsLoading = false;
             if (err != null)
             {
-                _presetsError = err;
-                _presetsLoaded = false;
-                _presets = new List<Preset>();
-                _presetsSource = "";
-                RefreshLocal(initial);
-                SetStatus("✗ 读取兼容列表失败（详见右栏提示）。", P.Err);
-                UpdateUi();
+                bool keepOld = !initial && _presetsLoaded && _presets != null && _presets.Count > 0;
+                if (keepOld)
+                {
+                    _presetsError = err;
+                    SetStatus("✗ 刷新失败：presets 加载失败（" + GitHubMirror.ShortErr(err, 120) + "），已保留旧数据", P.Err);
+                    UpdateUi();
+                }
+                else
+                {
+                    _presetsError = err;
+                    _presetsLoaded = false;
+                    _presets = new List<Preset>();
+                    _presetsSource = "";
+                    RefreshLocal(initial);
+                    SetStatus("✗ 读取兼容列表失败（详见右栏提示）。", P.Err);
+                    UpdateUi();
+                }
+                if (forRefresh) { _refreshPresetErr = err; RefreshStepDone("presets", err); }
                 return;
             }
+            Dictionary<string, bool> keep = CaptureChecked();
             _presets = list;
             _presetsSource = src;
             _presetsError = "";
             _presetsLoaded = true;
-            RefreshLocal(initial);
+            RefreshLocal(initial, keep);
             SetDefaultStatus();
             UpdateUi();
+            if (HasAnyUpstream()) StartUpstreamCheck(forRefresh, forRefresh);
+            if (forRefresh) RefreshStepDone("presets", null);
+        }
+
+        // v2.2: upstream latest-version lookup (GitHub releases.atom -> api fallback,
+        // direct -> mirrors, 10-min cache; force=true on the 刷新 button).
+        bool HasAnyUpstream()
+        {
+            foreach (Preset p in _presets)
+                foreach (ComponentDef c in p.Components)
+                    if (c.Upstream != null) return true;
+            return false;
+        }
+
+        void StartUpstreamCheck(bool force, bool forRefresh)
+        {
+            List<UpstreamConfig> ups = new List<UpstreamConfig>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Preset p in _presets)
+                foreach (ComponentDef c in p.Components)
+                    if (c.Upstream != null && seen.Add(c.Upstream.Repo.ToLowerInvariant())) ups.Add(c.Upstream);
+            if (ups.Count == 0) return;
+            if (forRefresh) _refreshPending++;
+            ThreadPool.QueueUserWorkItem(delegate(object st)
+            {
+                Dictionary<string, string> tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, string> errs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (UpstreamConfig u in ups)
+                {
+                    string key = u.Repo.ToLowerInvariant();
+                    try
+                    {
+                        string qsrc;
+                        string tag = UpstreamClient.LatestTag(u, force, out qsrc);
+                        if (string.IsNullOrEmpty(tag)) throw new Exception("没有解析到上游 tag");
+                        tags[key] = tag;
+                    }
+                    catch (Exception ex) { errs[key] = ex.Message; }
+                }
+                UiInvoke(delegate { UpstreamCheckFinished(tags, errs, forRefresh); });
+            });
+        }
+
+        void UpstreamCheckFinished(Dictionary<string, string> tags, Dictionary<string, string> errs, bool forRefresh)
+        {
+            if (IsDisposed) return;
+            foreach (Preset p in _presets)
+            {
+                foreach (ComponentDef c in p.Components)
+                {
+                    if (c.Upstream == null) continue;
+                    string key = c.Upstream.Repo.ToLowerInvariant();
+                    string tag, err;
+                    c.UpstreamChecked = true;
+                    if (tags.TryGetValue(key, out tag) && !string.IsNullOrEmpty(tag))
+                    {
+                        string upver = UpstreamClient.VersionOfTag(tag);
+                        if (Core.IsNewerVersion(c.Version, upver))
+                        {
+                            // repository fallback version is ahead of upstream (rare) -> keep repo version
+                            c.UpstreamTag = "";
+                            c.UpstreamVersion = "";
+                            c.UpstreamError = "上游 " + tag + " 旧于仓库 v" + c.Version;
+                        }
+                        else
+                        {
+                            c.UpstreamTag = tag;
+                            c.UpstreamVersion = upver;
+                            c.UpstreamError = "";
+                        }
+                    }
+                    else
+                    {
+                        c.UpstreamTag = "";
+                        c.UpstreamVersion = "";
+                        c.UpstreamError = errs.TryGetValue(key, out err) ? err : "上游查询失败";
+                    }
+                }
+            }
+            Dictionary<string, bool> keep = CaptureChecked();
+            ResetChecked(keep);
+            if (!_busy && !_radminBusy && !_updateBusy) SetDefaultStatus();
+            UpdateUi();
+            if (forRefresh) RefreshStepDone("上游版本", null);
         }
 
         string SourceShort()
@@ -4928,12 +5574,16 @@ namespace SteamLAN
         {
             _sel = _list.Sel;
             _confirmAll = false;
+            _explicitUnchecked.Clear();
             ResetChecked();
             SetDefaultStatus();
             UpdateUi();
         }
 
-        void ResetChecked()
+        // Default = not installed or update available. `keep` preserves the
+        // previously checked components across upstream/refresh updates; a
+        // component the user explicitly unchecked stays unchecked.
+        void ResetChecked(Dictionary<string, bool> keep = null)
         {
             GameItem it = Selected;
             if (it == null || it.Preset == null || !it.Preset.IsSupported)
@@ -4943,7 +5593,15 @@ namespace SteamLAN
             }
             int n = it.Preset.Components.Count;
             bool[] c = new bool[n];
-            for (int i = 0; i < n; i++) c[i] = !Core.IsInstalled(it.Dir, it.Preset.Components[i]) || Core.HasUpdate(it.Dir, it.Preset.Components[i]);
+            for (int i = 0; i < n; i++)
+            {
+                ComponentDef comp = it.Preset.Components[i];
+                bool v = !Core.IsInstalled(it.Dir, comp) || Core.HasUpdate(it.Dir, comp);
+                bool prev;
+                if (keep != null && keep.TryGetValue(comp.Id, out prev) && prev) v = true;
+                if (_explicitUnchecked.Contains(comp.Id)) v = false;
+                c[i] = v;
+            }
             _checked = c;
         }
 
@@ -4999,13 +5657,19 @@ namespace SteamLAN
             if (it.Planned) { SetStatus("", P.Sub); return; }
             int total = it.Preset.Components.Count;
             int inst = 0, upd = 0;
+            string upNote = "";
             foreach (ComponentDef c in it.Preset.Components)
             {
                 if (Core.IsInstalled(it.Dir, c)) inst++;
-                if (Core.HasUpdate(it.Dir, c)) upd++;
+                if (Core.HasUpdate(it.Dir, c))
+                {
+                    upd++;
+                    if (upNote.Length == 0 && c.Upstream != null && !string.IsNullOrEmpty(c.UpstreamVersion))
+                        upNote = "（" + Core.ComponentShortName(it.Preset, c.Id) + " → 上游 v" + c.UpstreamVersion + "，已自动勾选）";
+                }
             }
             if (total == 0) SetStatus("这个预设没有可安装的组件。", P.Sub);
-            else if (upd > 0) SetStatus("有 " + upd + " 个组件可更新（已自动勾选）：点「更新所选」一键更新（先还原旧版再装新版）。", P.Accent);
+            else if (upd > 0) SetStatus("有 " + upd + " 个组件可更新" + (upNote.Length > 0 ? upNote : "（已自动勾选）") + "：点「更新所选」一键更新（先还原旧版再装新版）。", P.Accent);
             else if (inst == 0) SetStatus("勾选要安装的组件，点「安装所选」开始。", P.Sub);
             else if (inst >= total) SetStatus("已全部安装。Steam 切离线模式 → 启动游戏 → 多人游戏。", P.Sub);
             else SetStatus("已安装 " + inst + " / " + total + " 个组件，可继续勾选其余组件安装。", P.Sub);
@@ -5141,6 +5805,7 @@ namespace SteamLAN
                     break;
                 }
             _confirmAll = false;
+            _explicitUnchecked.Clear();
             ResetChecked();
             SetDefaultStatus();
             UpdateUi();
@@ -5205,6 +5870,7 @@ namespace SteamLAN
             {
                 // checking on: auto-check missing prerequisites, hint about them
                 _checked[i] = true;
+                _explicitUnchecked.Remove(c.Id);
                 List<string> added = new List<string>();
                 string err = CheckRequires(it.Preset, it.Dir, c, _checked, added, null);
                 if (err != null)
@@ -5228,6 +5894,7 @@ namespace SteamLAN
             {
                 // checking off: also uncheck components that depend on this one
                 _checked[i] = false;
+                _explicitUnchecked.Add(c.Id);
                 List<string> dropped = new List<string>();
                 for (int j = 0; j < it.Preset.Components.Count && j < _checked.Length; j++)
                 {
@@ -5235,6 +5902,7 @@ namespace SteamLAN
                     if (RequiresTransitively(it.Preset, it.Preset.Components[j], c.Id, null))
                     {
                         _checked[j] = false;
+                        _explicitUnchecked.Add(it.Preset.Components[j].Id);
                         dropped.Add(it.Preset.Components[j].Name);
                     }
                 }
@@ -5306,6 +5974,7 @@ namespace SteamLAN
                 foreach (ComponentDef c in comps) { if (sb.Length > 0) sb.Append("、"); sb.Append(c.Name); }
                 SetStatus("✓ 安装完成：" + sb.ToString() + " · Steam 切离线模式 → 启动游戏 → 多人游戏。", P.Good);
             }
+            _explicitUnchecked.Clear();
             ResetChecked();
             UpdateUi();
         }
@@ -5371,6 +6040,7 @@ namespace SteamLAN
             _confirmAll = false;
             if (err != null) SetStatus("✗ 卸载失败：" + err.Message, P.Err);
             else SetStatus(okText, P.Good);
+            _explicitUnchecked.Clear();
             ResetChecked();
             UpdateUi();
         }
@@ -5486,7 +6156,7 @@ namespace SteamLAN
             }
             if (e.KeyCode == Keys.F5)
             {
-                OnRescan();
+                OnRefresh();
                 e.Handled = true;
                 return;
             }
@@ -5737,7 +6407,7 @@ namespace SteamLAN
             Color stCol;
             if (inst && Core.HasUpdate(sel.Dir, c))
             {
-                st = "可更新 v" + Core.InstalledVersion(sel.Dir, c.Id) + " → v" + c.Version;
+                st = "可更新 v" + Core.InstalledVersion(sel.Dir, c.Id) + " → v" + Core.TargetVersion(c);
                 stCol = P.Accent;
             }
             else
@@ -5749,7 +6419,18 @@ namespace SteamLAN
             DrawOne(g, st, _fTiny, new Rectangle(r.X + S(44), metaY, sts.Width + S(2), metaH), stCol,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             List<string> metas = new List<string>();
-            if (!string.IsNullOrEmpty(c.Version)) metas.Add("v" + c.Version);
+            if (c.Upstream != null)
+            {
+                if (!string.IsNullOrEmpty(c.UpstreamVersion))
+                {
+                    metas.Add("上游 v" + c.UpstreamVersion);
+                    if (!string.Equals(Core.NormalizeVer(c.Version), c.UpstreamVersion, StringComparison.OrdinalIgnoreCase))
+                        metas.Add("仓库 v" + c.Version);
+                }
+                else if (c.UpstreamChecked) metas.Add("上游不可用 · 仓库 v" + c.Version);
+                else if (!string.IsNullOrEmpty(c.Version)) metas.Add("v" + c.Version);
+            }
+            else if (!string.IsNullOrEmpty(c.Version)) metas.Add("v" + c.Version);
             if (c.Size > 0) metas.Add(Core.SizeText(c.Size));
             if (!string.IsNullOrEmpty(c.Author)) metas.Add(c.Author);
             if (c.Requires != null && c.Requires.Count > 0)
@@ -6210,7 +6891,7 @@ namespace SteamLAN
             _installed = installed;
             _gameDir = gameDir ?? "";
             _hasUpdate = installed && comp != null && Core.HasUpdate(_gameDir, comp);
-            _rowCount = 6 + (comp != null && comp.Nexus != null ? 1 : 0);
+            _rowCount = 6 + (comp != null && comp.Upstream != null ? 1 : 0) + (comp != null && comp.Nexus != null ? 1 : 0);
             Text = comp != null && !string.IsNullOrEmpty(comp.Name) ? comp.Name : "组件详情";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterParent;
@@ -6381,7 +7062,10 @@ namespace SteamLAN
             string title = _comp != null ? _comp.Name : "";
             DrawWrapped(g, title, _fTitle, new Rectangle(S(24), S(14), S(512), S(46)), P.Text);
 
-            string ver = _comp != null && !string.IsNullOrEmpty(_comp.Version) ? "v" + _comp.Version : "—";
+            string targetVer = _comp != null ? Core.TargetVersion(_comp) : "";
+            string ver = !string.IsNullOrEmpty(targetVer) ? "v" + targetVer : "—";
+            if (_comp != null && _comp.Upstream != null)
+                ver += !string.IsNullOrEmpty(_comp.UpstreamVersion) ? "（上游）" : "（仓库回退）";
             string size = _comp != null && _comp.Size > 0 ? Core.SizeText(_comp.Size) + "（" + _comp.Size.ToString("N0") + " 字节）" : "—";
             string author = _comp != null && !string.IsNullOrEmpty(_comp.Author) ? _comp.Author : "—";
             string page = _comp != null && !string.IsNullOrEmpty(_comp.Page) ? _comp.Page : "—";
@@ -6389,10 +7073,19 @@ namespace SteamLAN
             if (pageShort.Length > 64) pageShort = pageShort.Substring(0, 61) + "…";
             string st = _installed ? "已安装" : "未安装";
             if (_hasUpdate && _comp != null)
-                st += " · 可更新 v" + Core.InstalledVersion(_gameDir, _comp.Id) + " → v" + _comp.Version;
+                st += " · 可更新 v" + Core.InstalledVersion(_gameDir, _comp.Id) + " → v" + targetVer;
             if (_installed && !string.IsNullOrEmpty(_gameDir)) st += " · " + _gameDir;
             List<string> labels = new List<string>(new string[] { "状态", "版本", "大小", "作者", "依赖", "来源" });
             List<string> values = new List<string>(new string[] { st, ver, size, author, _depsText, pageShort });
+            if (_comp != null && _comp.Upstream != null)
+            {
+                labels.Add("下载");
+                string utxt = "上游优先（" + _comp.Upstream.Repo +
+                    (!string.IsNullOrEmpty(_comp.UpstreamTag) ? " " + _comp.UpstreamTag : "") + "，失败回退 GitHub 仓库）";
+                if (string.IsNullOrEmpty(_comp.UpstreamVersion) && !string.IsNullOrEmpty(_comp.UpstreamError))
+                    utxt = "上游不可用（" + GitHubMirror.ShortErr(_comp.UpstreamError, 40) + "）→ 回退仓库 v" + _comp.Version;
+                values.Add(utxt);
+            }
             if (_comp != null && _comp.Nexus != null)
             {
                 labels.Add("下载");

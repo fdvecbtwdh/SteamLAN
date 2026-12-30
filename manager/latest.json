@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.1",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.1/SteamLAN-Manager-v2.1.exe",
+  "version": "2.2",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.2/SteamLAN-Manager-v2.2.exe",
   "mirror_url": "",
-  "size": 119296,
-  "sha256": "84ecbd0891fa74ebe8b2b8d130109fe285f59310cb3031056a5a8119119bbe32",
-  "notes": "v2.1：组件「可更新」检测 + 一键更新——已装组件版本（SteamLAN_<id>.json 的 version）旧于预设时，卡片显示「可更新 vX → vY」并自动勾选，主按钮变「更新所选（n）」，点击先卸载/还原旧版再装新版（lan/zh/mod 通用）；Defilade_zh 0.5.2 → 0.5.3。",
+  "size": 125440,
+  "sha256": "5a23044725c54d13b59b1f8b8eb84fa11a5a3f044b09beccb51cda8fc7c822e0",
+  "notes": "v2.2：Defilade_zh 优先直连上游 GitHub release（自动跟随最新版；直连失败走镜像；可校验 SHA256SUMS/expect；失败自动回退仓库 components-v1 组件 zip）；preset 新增组件级 upstream 块；标题栏显眼「↻ 刷新」按钮 / F5 一键重拉 presets+tools、重扫游戏、重查管理器更新/上游版本/Radmin；卡片与详情显示「上游 vX」；Defilade_zh 0.5.4。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

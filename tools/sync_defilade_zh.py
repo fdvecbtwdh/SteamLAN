@@ -18,7 +18,8 @@ version comes from the upstream tag instead of being hard-coded):
   5. upload the new zip to the `components-v1` release as a NEW asset name
      (old zips are kept; only the same new filename is clobbered on re-run);
   6. update presets/defilade.json component "zh": name / version / url / size /
-     sha256 / details version strings, keeping every other field intact;
+     sha256 / details version strings, keeping every other field intact
+     (including the v2.2 `upstream` block);
   7. print a change summary. When run from GitHub Actions, writes
      `ZH_VERSION=<ver>` to $GITHUB_ENV so the workflow can build its commit
      message.
@@ -253,6 +254,10 @@ def update_preset(preset_path, ver, size, sha, dry_run=False):
         die('%s has no component id=zh' % preset_path)
     url = '%s/%s/defilade-zh-v%s.zip' % (RELEASE_DOWNLOAD_BASE, COMPONENT_RELEASE, ver)
     changes = []
+    # v2.2: `upstream` (GitHub-release direct source config) and every other
+    # field not listed below are kept verbatim; only name/version/url/size/
+    # sha256/details (and textual version mentions) are rewritten.
+    upstream_before = zh.get('upstream')
     new = dict(zh)  # keeps key order of the original component
     new['name'] = ZH_NAME_TMPL % ver
     new['version'] = ver
@@ -274,6 +279,8 @@ def update_preset(preset_path, ver, size, sha, dry_run=False):
                 os_, ns_ = os_[:90] + '...', ns_[:90] + '...'
             changes.append('  %s: %s -> %s' % (k, os_, ns_))
     zh.update(new)
+    if 'upstream' in zh and zh.get('upstream') != upstream_before:
+        die('internal error: upstream block changed while updating the preset')
     if not changes:
         log('preset already up to date: %s' % preset_path)
         return changes
