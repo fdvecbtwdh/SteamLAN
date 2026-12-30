@@ -7,7 +7,7 @@ Defilade 的「完整汉化 + 字体加粗」组件（`presets/defilade.json` �
 所以这条线分两层：
 
 1. **仓库端（数据侧）**：`tools/sync_defilade_zh.py` 把上游新版本重打包成我们的组件 zip、传到 `components-v1`、改 preset；
-   `.github/workflows/sync-defilade-zh.yml` 每天自动跑一次。
+   `.github/workflows/sync-defilade-zh.yml` 每 2 小时自动跑一次。
 2. **管理器端（客户端，v2.1）**：已装组件的版本旧于预设时，界面提示「可更新 vX → vY」，点一下先卸载/还原旧版再装新版。
 
 ## 1. 上游 → 我们的组件 zip
@@ -72,11 +72,11 @@ git commit -m "chore(zh): auto-sync Defilade_zh v0.5.3"
 git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main
 ```
 
-## 3. GitHub Actions：每日自动跟进
+## 3. GitHub Actions：定时自动跟进（每 2 小时）
 
 `.github/workflows/sync-defilade-zh.yml`
 
-- 触发：`schedule` 每天 `23 3 * * *`（UTC，= 11:23 CST）+ `workflow_dispatch`（可选 `tag`、`dry_run`）；
+- 触发：`schedule` 每 2 小时 `17 */2 * * *`（UTC；上游常在每日窗口外发版，从每天一次改为每 2 小时）+ `workflow_dispatch`（可选 `tag`、`dry_run`）；
 - `permissions: contents: write`（需要上传 release 资产 + push main）；
 - 步骤：checkout main → setup-python 3.12 → `python tools/sync_defilade_zh.py`（`GH_TOKEN: secrets.GITHUB_TOKEN`）→
   若 `presets/defilade.json` 有变化且不是 dry-run：`git config user.name 'github-actions[bot]'` /

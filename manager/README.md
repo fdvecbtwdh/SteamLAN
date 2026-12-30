@@ -115,7 +115,7 @@ python manager\build_components.py --update-presets
 #   没有 proxy dll 时用 --only defiladese,cheatmenu 只打两个 mod zip
 ```
 
-上游汉化同步：`python tools\sync_defilade_zh.py`（默认取上游最新；`--tag v0.5.3`、`--dry-run`、`--no-upload`、`--force`）；CI `.github/workflows/sync-defilade-zh.yml` 每日自动跑并提交 preset，详见 `docs/zh-update.md`。
+上游汉化同步：`python tools\sync_defilade_zh.py`（默认取上游最新；`--tag v0.5.3`、`--dry-run`、`--no-upload`、`--force`）；CI `.github/workflows/sync-defilade-zh.yml` 每 2 小时自动跑并提交 preset，详见 `docs/zh-update.md`。
 
 上传组件资产：`gh release create components-v1 dist\defilade-lan-v1.zip dist\defilade-zh-v0.5.2.zip --latest=false`（已存在则 `gh release upload components-v1 <zip> --clobber`；v1.3 另传 `defilade-defiladese-v1.3.0.zip`、`defilade-cheatmenu-v1.1.4.zip`）。
 

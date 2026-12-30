@@ -1,7 +1,7 @@
 name: sync-defilade-zh
 
 # Follow upstream Minidoracat/Defilade_zh releases automatically.
-# Daily: if upstream has a newer release than presets/defilade.json (component "zh"),
+# Every 2 hours: if upstream has a newer release than presets/defilade.json (component "zh"),
 # tools/sync_defilade_zh.py downloads + verifies it, repacks defilade-zh-v<ver>.zip,
 # uploads it to the components-v1 release (old zips are kept) and updates the preset;
 # this workflow then commits only presets/defilade.json as
@@ -10,8 +10,8 @@ name: sync-defilade-zh
 
 on:
   schedule:
-    # 03:23 UTC daily (11:23 CST)
-    - cron: '23 3 * * *'
+    # every 2 hours at :17 UTC (upstream releases often land outside a daily window)
+    - cron: '17 */2 * * *'
   workflow_dispatch:
     inputs:
       tag:

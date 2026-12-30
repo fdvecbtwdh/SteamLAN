@@ -36,7 +36,7 @@
 7. **设置 + 自动更新（v1.4）**：标题栏右上角「设置」→ 填 Nexus Mods API Key（密码框不回显；存 `%APPDATA%\SteamLAN\settings.json`，环境变量 `NEXUS_API_KEY` 优先；有「清除已保存的 Key」）。管理器启动时自动检查 `manager/latest.json`：有新版时标题栏右上角出现 `发现新版本 vX.Y · 立即更新` → 点它下载+校验新 EXE → 旧 EXE 改名 `.old`、写入新版并自动重启（新进程启动时清理 `.old`）；下载/校验/写入失败会红字提示且当前版本不受影响。细节见 [`docs/manager.md`](docs/manager.md) §10、§11。
 
 > 离线 / 测试：`STEAMLAN_PRESETS_BASE` 可指向本地 `presets` 目录（或镜像 URL），`STEAMLAN_ASSETS_BASE` 可覆盖组件下载地址，`STEAMLAN_GAME_DIR` 可指定自定义游戏目录（测试副本）；Nexus：`NEXUS_API_KEY` / `STEAMLAN_NEXUS_API_BASE` / `STEAMLAN_NEXUS_TIMEOUT_MS`；更新：`STEAMLAN_UPDATE_BASE` / `STEAMLAN_UPDATE_DISABLE=1`；Radmin 测试钩子 `STEAMLAN_RADMIN_STATE=notinstalled` / `STEAMLAN_RADMIN_OFFICIAL_URL` / `STEAMLAN_RADMIN_MIRROR_URL` / `STEAMLAN_RADMIN_NO_ELEVATE=1`（见 `docs/manager.md` §2.1）。
-> Defilade_zh（汉化）上游更新由 `.github/workflows/sync-defilade-zh.yml` 每日检查并自动同步（`tools/sync_defilade_zh.py`），见 [`docs/zh-update.md`](docs/zh-update.md)。
+> Defilade_zh（汉化）上游更新由 `.github/workflows/sync-defilade-zh.yml` 每 2 小时检查并自动同步（`tools/sync_defilade_zh.py`），见 [`docs/zh-update.md`](docs/zh-update.md)。
 > v1.0 的「懒人包」（单文件 `.cmd`，内嵌 payload 的旧方案）仍在 Releases 里保留，已被管理器取代（记录见 `docs/installer.md`）。
 
 ## 文档
