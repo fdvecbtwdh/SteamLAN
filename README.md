@@ -9,12 +9,13 @@
 | **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化（v2.2 起优先直连上游最新 release，失败回退仓库 zip） + DefiladeSE v1.3.2（F9 Mod 菜单，全部 mod 前置）+ 6 个 mod：Cheat & Sandbox Menu v1.2.5（F10）、Low Tide 僵尸撤离模式 v0.60.0、Mayo Defense Pack v0.16.5、Mega City Generator v1.8.0、Smooth Camera Rotation v1.3.3（均 Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v2.2 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
-## 下载 · SteamLAN 管理器（Windows，v2.2）
+## 下载 · SteamLAN 管理器（Windows，v2.3）
 
-管理器是个**薄客户端**（v2.0 起为压缩加载壳 stub，v2.2 约 122.5 KB / 125,440 B，原 237 KB；C# WinForms 单文件 EXE，不内嵌任何游戏 payload）：
+管理器是个**薄客户端**（v2.0 起为压缩加载壳 stub，v2.3 约 124.5 KB / 127,488 B，原 237 KB；C# WinForms 单文件 EXE，不内嵌任何游戏 payload）：
 
 - **支持哪些游戏 / 每个游戏有哪些组件**：来自本仓库 [`presets/`](presets/)（`presets/index.json` → `presets/<id>.json`）。
 - **组件本体**（联机补丁、汉化、mod 等 zip）：**带 `upstream` 配置的组件（Defilade_zh 汉化，v2.2）优先直连上游 GitHub Release**（自动跟随上游最新版；查版本用 `releases.atom`，直连失败走 gh-proxy 等镜像，10 分钟缓存；可选 SHA256SUMS + `expect` 校验）；上游访问不了 / 资产不对 / 校验失败自动**回退本仓库 `components-v1` 的组件 zip**（`size`/`sha256` 校验）。**带 `nexus` 配置的 mod（DefiladeSE、Cheat & Sandbox Menu）优先从 Nexus Mods 下载**（需要在「设置」里填 Nexus API Key，且 Nexus API 取下载链接仅 Premium 账号可用）；没有 Key / 超时 / 失败 / 校验不过自动回退 GitHub **Release 附件**（`components-v1` tag）。
+- **右侧列表滚动（v2.3）**：核心组件 + MOD（6 个）统一为可滚动区（垂直裁剪、滚轮 / 滚动条拖动、细滚动条、卡片 详情/卸载 按钮随滚动显示隐藏），不会再压到底部状态行 / 按钮上；MOD 折叠后滚动归零。
 - **「↻ 刷新」按钮 / F5（v2.2）**：标题栏金色按钮，一键重拉 presets + tools（不读缓存）、重扫本机 Steam 库、重查管理器更新 / 上游最新版本 / Radmin VPN 状态，状态行给反馈（`✓ 已刷新 · presets 更新于 HH:mm · 来源：…`）；保留已勾选组件。
 - **Radmin VPN 安装包**：不内嵌，运行时从 Famatech 官网下载（失败回退 GitHub Release `radmin-vpn` 镜像）；下载信息在 [`presets/tools.json`](presets/tools.json)。
 - **自动更新**：启动时读仓库 [`manager/latest.json`](manager/latest.json)，有新版本会提示 `发现新版本 vX.Y · 立即更新`，点一下下载校验后替换自身并重启。\n- **国内网络 / GitHub 镜像兜底（v1.6）**：直连 GitHub 拉不下 presets、组件 zip、更新 exe 或 Radmin 镜像时，自动按 [`manager/mirrors.json`](manager/mirrors.json) 里的镜像（`gh-proxy.com` 等前缀镜像 + jsDelivr 等 raw CDN）重试并校验 size/sha256；标题栏「设置」里可切「自动 / 关闭 / 自定义前缀」。
@@ -23,7 +24,7 @@
 
 用法：
 
-1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v2.2.exe`，双击。
+1. 从 [Releases](https://github.com/fdvecbtwdh/SteamLAN/releases/latest) 下载 `SteamLAN-Manager-v2.3.exe`，双击。
 2. 管理器每次打开都会：扫描本机 Steam 库（注册表 + `libraryfolders.vdf` + `appmanifest_*.acf`）→ 从 GitHub 拉取 presets（和 `presets/tools.json`、`manager/latest.json`）→ 列出所有已装游戏（`Defilade` 标「已支持」；其它灰显「未支持」）→ 检查管理器更新（有新版时标题栏右上角提示）。
 3. 选中 `Defilade` → 右栏上方是**核心组件卡片**，下方是可折叠的 **`MOD（2）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片右侧有「详情」看完整信息（作者/版本/大小/依赖/来源链接/完整说明）→ 勾选 → 点「安装所选（N）」：
    - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；

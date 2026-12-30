@@ -1,5 +1,6 @@
-# SteamLAN 管理器（v2.2，薄客户端）
+# SteamLAN 管理器（v2.3，薄客户端）
 
+> 日期：2026-12-30（v2.3：**修复右侧组件 / MOD 列表溢出**——核心组件 + MOD 标题头 + MOD 卡片统一为可滚动内容区（可视区裁剪、滚轮 + 细滚动条拖动、命中测试随滚动偏移、按钮随可视区显示/隐藏、MOD 折叠滚动归零）；卡片 详情/卸载 按钮数组扩到 16（Defilade 8 个组件都能点）；详见 §21、截图 `docs/v2.3-modlist-scroll.png`）。
 > 日期：2026-12-30（v2.2：**Defilade_zh 优先上游直连下载（自动跟随上游最新版）→ 失败回退仓库 zip** + **标题栏显眼「↻ 刷新」按钮 / F5 全部重刷**；preset 组件级 `upstream` 块（GitHub Releases：releases.atom 查最新 tag，直连→镜像，10 分钟缓存；下载上游 release 资产，可选 SHA256SUMS + `expect` 校验；任何一步失败自动回退 preset 的 `url`）；卡片/详情/状态行显示「上游 vX」；无 `upstream` 的组件行为不变；详见 §19 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.1：**组件可更新检测 + 一键更新**——已装组件的 `SteamLAN_<id>.json` 里 `version` 对比预设 `version`（数字点分比较，`0.5.10 > 0.5.9`）；预设更新时卡片显示金色「**可更新 v0.5.2 → v0.5.3**」并自动勾选、主按钮变「更新所选（n）」，点击先按旧 manifest 卸载/还原再装新版；Defilade_zh 0.5.2 → 0.5.3；仓库端 `tools/sync_defilade_zh.py` + `.github/workflows/sync-defilade-zh.yml` 每日跟进上游，见 §18 与 `docs/zh-update.md`）。
 > 日期：2026-12-29（v2.0：压缩加载壳 stub 打包——118,272 B / 约 115.5 KB（v1.9 242,688 B），功能不变，图标/清单在 stub，详见 §17。v1.9：管理器「未知游戏」流程——选未支持游戏 → 分析 → 推荐方法 → 自动尝试/手动尝试 → 卸载还原/保存预设草稿；通用 EOS 基座 eos-base-v1.zip；CLI `--try`；详见 §16。v1.8：gbe_fork DLC 列表接入通用基座——preset `dlc`/`dlc_unlock_all` → `steam_settings/configs.app.ini [app::dlcs]`、模板 `${DLC}`/`${DLC_UNLOCK_ALL}`、`tools/fetch_dlc_list.py`、`presets/hoi4.json`；详见 §15.5。v1.7：静态侦察器 `--analyse` + 通用基座 `steam-base-v1.zip` + `${APPID}` 模板 + 预设 schema 扩展 + PZ 试点；详见 §15）。历史：v1.6 日期 2026-12-28，产物 `dist\SteamLAN-Manager-v1.6.exe`（170,496 字节，sha256 `7c331e2b…`；`dist/` 不进 git，用 `manager/build_manager.py` 重建；csc 编译非确定性，每次构建 sha256 不同）。
@@ -1432,3 +1433,29 @@ dist\SteamLAN-Manager-v2.2.exe --install --dir D:\SteamLibrary\steamapps\common\
 - 结果 rc=0（约 2.6 s）：旧 `defiladese 1.3.0` / `cheatmenu 1.1.4` 走 `PrepareUpdate` 先卸载/还原旧版再装新版；4 个新 mod 自动按 `requires` 排在 `defiladese` 之后；日志每条 `Nexus 未配置 API Key → 使用 GitHub 仓库：…` → `已安装：…（来源：GitHub 仓库）` → `安装完成` / `OK`。
 - 装后核对：`SteamLAN_{defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam}.json` 的 `version` = `1.3.2 / 1.2.5 / 0.60.0 / 0.16.5 / 1.8.0 / 1.3.3`（`source=github`，`requires` 后 4 个为 `["defiladese"]`）；`mods/` 下 `DefiladeSE`(4 文件)、`defilade_cheat_menu`(4，含 `i18n.gd`)、`example_tactical_tweaks`(2)、`zombie_mode`(244)、`hesco_guard_tower`(54)、`mega_city_generator`(3)、`smooth_camera_rotation`(3)，游戏根目录**没有**误落 `hesco_guard_tower/`；`libsentry.windows.release.x86_64.dll` 44,544 B（sha256 `4dcc402795f83e68e78d444374bbd26c5b4e13b5010fe1314adbe0cadffe422a`）、`libsentry_orig.dll` 仍为原版 1,666,560 B（sha256 `ffe77c03e570968b34f0302503927bad00912e9fe2ce52b46b8c65080199d7c8`）；`SteamLAN_安装信息.txt` `version=2.2`、`components=lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam`；`SteamLAN_lan.json` / `SteamLAN_zh.json` 字节未变（sha256 仍 `b46e00de…` / `918e4682…`）。
 - 未做/未验证：没有启动游戏做运行时验证（按主人要求）；没有真实 Nexus Premium API Key，所以 6 个 mod 的 Nexus 下载路径（`files.json → download_link.json` + `expect`/`remap`）未实跑（本机安装走本地 GitHub zip 回退路径；216 的 `remap` 54 条按管理器 `BuildRawManifest` 的精确匹配规则生成/核对，`expect` 在 remap 前校验原包 `hesco_guard_tower/` 路径）。
+
+## 21. v2.3：右侧组件 / MOD 列表滚动（修复溢出压到底部按钮）
+
+> 2026-12-30。加完 6 个 mod 后 Defilade 为 2 张核心卡 + 6 张 mod 卡，旧 `GetCompRect` 把卡片最小高度 clamp 到 40 又把 6 张硬塞进 `_rModArea`（128 px）且 `OnPaint` 不裁剪 → 卡片画到状态行 / 进度条 / 底部按钮上；另外 `_btnCardDetail/_btnCardUn` 数组只有 6 格，索引 6/7 的 megacity/smoothcam 根本没有 详情/卸载 按钮。仅改 UI 布局与按钮槽位，不动 presets / 组件资产 / 版本数据。
+
+### 21.1 改动（`manager/ManagerGui.cs`）
+
+- 右侧统一滚动内容区：`_rRightView = (356,186,404,300)`（到进度条 `S(488)` / 状态行 `S(494)` 上方）；`RightMetrics(preset)` 统一算核心卡（`_rCompArea` 名义 136 px；无 MOD 时沿用满高，卡片高 clamp 52..112）、MOD 标题头（`S(26)`，前后间距 6/4 px，保持老版 2 mod 时总高恰好 300 不出现滚动条）、MOD 卡（名义 128 px，高 clamp 52..112；6 张需要 6*52+5*8=352 px）。`contentH` 超出 300 才有滚动。
+- 垂直裁剪：`OnPaint` 用 `g.Save()/g.SetClip(_rRightView, Intersect)` 包住核心卡 + MOD 头 + MOD 卡绘制，只画与可视区相交的卡片；滚动条 `DrawRightScrollbar` 画在视图右侧（5 px 宽，颜色同左栏 `GameList`，thumb 高 = `viewH*viewH/contentH` 最小 22 px）；`g.Restore` 后再画进度条与状态文字。
+- 滚轮：`WheelMessageFilter`（`Application.AddMessageFilter`）拦截 `WM_MOUSEWHEEL`，指针在 `_rRightView` 内就滚右侧（每格 72 逻辑 px），不再要求右侧有焦点（左栏 GameList 聚焦时滚轮优先给右侧；指针在左栏仍滚左栏）；`OnMouseWheel` 与卡片按钮的 `MouseWheel` 也接上 `ScrollRightByWheel` 兜底。
+- 滚动条拖动：`OnMouseDown` 命中 `InRightScrollbar` 开始拖，`OnMouseMove` 按拖动距离换算 `_rScroll`，`OnMouseUp` 结束。
+- 命中测试随滚动：`GetCompRect` / `GetModHeaderRect` 返回屏幕坐标（`view.Y + contentY - _rScroll`）；`OnMouseDown/OnMouseMove` 只在 `_rRightView.Contains(point)` 时命中卡片勾选 / MOD 标题折叠 / hover，被裁掉的区域点不到。`OnSelectionChanged`、`ApplyManualDir` 重置 `_rScroll=0`；折叠 MOD 标题时 `_rScroll=0`；`RefreshLocal`/`UpdateUi`/`ApplyLayout` 都 `ClampRightScroll`（切游戏/刷新/缩放后不越界）。
+- 卡片按钮：`UpdateUi` 里按滚动后的卡片矩形算 详情/卸载 bounds，只有整颗按钮都在 `_rRightView` 内才 `Visible=true`（子控件不会被 GDI 裁剪，避免残留在状态行/进度条上）；`FlatButton[6]` → `[16]`，修复第 7/8 个组件（megacity/smoothcam）没有 详情/卸载 按钮。
+- 无溢出时（如 Big Walk 2 个组件 / MOD 折叠后）保持原样，不画滚动条。
+
+### 21.2 验证记录（2026-12-30，v2.3 = 127,488 B / sha256 `7519ac67f4f56045d4ce7f2326dd72ff650b775e79c60b1324f084b2c627675a`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 240,640 B → payload 99,625 B → stub 127,488 B / `7519ac67…`）→ `dist\SteamLAN-Manager-v2.3.exe`；`--version` rc=0 → `SteamLAN Manager v2.3`；`--analyse --appid 322330 --json` rc=0。
+- GUI 测试副本 `D:\SteamLANTest\def_ui_v23`（`D:\SteamLibrary\steamapps\common\Defilade` 的 exe/pck 硬链 + 其余复制，含已装的 lan/zh + 6 个 mod 状态；本地 presets + dist）；`STEAMLAN_GAME_DIR=<副本>`、`STEAMLAN_PRESETS_BASE=<repo>\presets`、`STEAMLAN_UPDATE_DISABLE=1` 启动：
+  - 顶部：2 张核心卡 + `MOD（6）` 展开，第 3 张 mod 卡在 y≈486 处被**垂直裁剪**（像素检查 y≤608 物理是卡片、y≥609 恢复右栏面板底色），状态行 / 进度条 / 底部按钮区域干净；右侧出现细滚动条（截图 `docs/v2.3-modlist-scroll.png`）。
+  - 滚轮：把 `WM_MOUSEWHEEL` 发到左栏 GameList 窗口（lParam 指向右栏）也能滚右侧（`WheelMessageFilter` 生效，左栏列表不动）；滚 4 格到底 `_rScroll` clamp 到 max，看到 CheatMenu → Smooth Camera Rotation（6 张 mod 全部），Smooth Camera 卡片 详情/卸载 按钮出现（修复数组槽位后；截图 `docs/v2.3-modlist-bottom.png`）。
+  - 点击命中：滚到底后点 Smooth Camera Rotation 卡片（逻辑 430,460）→ 勾选响应（卡片高亮 `✓`、主按钮从 `安装所选` 变 `安装所选（1）`；截图 `docs/v2.3-modlist-toggled.png`）；卡片 详情/卸载 子按钮 bounds 与滚后卡片对齐（详情按钮 rect 逻辑 x706..750 y436..459；`ChildAt` 命中，子按钮点击自动化受锁屏/最小化影响未触发弹窗，但可见性与位置已核对）。
+  - MOD 折叠：滚回顶部点 `MOD（6）` 标题头（逻辑 500,341）→ 折叠为 `MOD（6）▸`，总高 168 < 300，滚动条消失、`_rScroll=0`，状态行正常（截图 `docs/v2.3-modlist-collapsed.png`）；再点展开恢复 6 张卡 + 滚动条。
+  - 无溢出回归：MOD 折叠态（相当于少量组件）无滚动条、卡片按原布局；`--analyse` 正常；未改 presets/组件数据/其他游戏面板代码路径。
+- 未验证：真实鼠标在物理屏幕上的滚轮/拖动（自动化环境桌面锁屏，用 `PostMessage` + 消息过滤器验证）；详情弹窗按钮真实点击（子控件 `PostMessage` 在锁屏下不触发 Click，但滚动后按钮 rect/可见性与截图已核对，勾选点击已验证命中）；触摸板惯性滚动。
+- 截图：`docs/v2.3-modlist-scroll.png`、`docs/v2.3-modlist-bottom.png`、`docs/v2.3-modlist-toggled.png`、`docs/v2.3-modlist-collapsed.png`。

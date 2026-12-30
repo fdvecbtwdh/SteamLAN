@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.2",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.2/SteamLAN-Manager-v2.2.exe",
+  "version": "2.3",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.3/SteamLAN-Manager-v2.3.exe",
   "mirror_url": "",
-  "size": 125440,
-  "sha256": "5a23044725c54d13b59b1f8b8eb84fa11a5a3f044b09beccb51cda8fc7c822e0",
-  "notes": "v2.2：Defilade_zh 优先直连上游 GitHub release（自动跟随最新版；直连失败走镜像；可校验 SHA256SUMS/expect；失败自动回退仓库 components-v1 组件 zip）；preset 新增组件级 upstream 块；标题栏显眼「↻ 刷新」按钮 / F5 一键重拉 presets+tools、重扫游戏、重查管理器更新/上游版本/Radmin；卡片与详情显示「上游 vX」；Defilade_zh 0.5.4。",
+  "size": 127488,
+  "sha256": "7519ac67f4f56045d4ce7f2326dd72ff650b775e79c60b1324f084b2c627675a",
+  "notes": "v2.3：修复右侧组件 / MOD 列表溢出——核心组件 + MOD 标题头 + MOD 卡片统一为可滚动内容区（垂直裁剪、滚轮/滚动条拖动、细滚动条、命中测试随滚动偏移；卡片按钮随可视区显示/隐藏；MOD 折叠时滚动归零）；.NET 组件按钮数组扩到 16 个（Defilade 现在 8 个组件，Megacity / Smooth Camera 的 详情 / 卸载 按钮恢复）；Defilade MOD 区显示全部 6 个 mod。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

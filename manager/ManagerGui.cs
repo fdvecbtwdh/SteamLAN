@@ -2445,7 +2445,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.2";
+        public const string Version = "2.3";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -4430,6 +4430,27 @@ namespace SteamLAN
         }
     }
 
+    // v2.3: mouse wheel over the right panel scrolls the component/mod list even
+    // when keyboard focus is still on the left GameList (or any other child).
+    class WheelMessageFilter : IMessageFilter
+    {
+        public MainForm Form;
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x020A || Form == null) return false;   // WM_MOUSEWHEEL
+            try
+            {
+                if (!Form.Enabled || !Form.Visible || Form.IsDisposed) return false;
+                long lp = m.LParam.ToInt64();
+                int sx = (short)(lp & 0xFFFF);
+                int sy = (short)((lp >> 16) & 0xFFFF);
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                return Form.HandleRightWheelScreen(new Point(sx, sy), delta);
+            }
+            catch { return false; }
+        }
+    }
+
     // -------------------------------------------------------------- main form
     class MainForm : Form
     {
@@ -4465,6 +4486,14 @@ namespace SteamLAN
         int _hoverCard = -1;          // preset component index
         bool _modsExpanded = true;    // collapsible MOD section in the right panel
         bool _hoverModHeader;
+        // v2.3: right panel (core components + MOD header + MOD cards) scrolls as
+        // one clipped content area. _rRightView is the visible viewport; layout is
+        // computed in content coordinates starting at 0 and shifted by -_rScroll.
+        Rectangle _rRightView;
+        int _rScroll;
+        bool _rScrollDrag;
+        int _rScrollDragY, _rScrollDragScroll;
+        WheelMessageFilter _wheelFilter;
 
         // Radmin VPN strip state
         List<ToolDef> _toolsList = new List<ToolDef>();
@@ -4497,13 +4526,13 @@ namespace SteamLAN
         float _baseS = 1f;
         Rectangle _zoomRestoreBounds;
         FlatButton _btnRadminRefresh, _btnRadminInstall, _btnRadminRun;
-        FlatButton[] _btnCardUn = new FlatButton[6];
-        FlatButton[] _btnCardDetail = new FlatButton[6];
+        // v2.3: enough slots for the card 详情/卸载 buttons on long presets (Defilade has 8 components now)
+        FlatButton[] _btnCardUn = new FlatButton[16];
+        FlatButton[] _btnCardDetail = new FlatButton[16];
 
         Font _fTitle, _fSub, _fCaption, _fBody, _fSmall, _fButton, _fLogo, _fClose, _fListName, _fCardName, _fTiny, _fCheck, _fGameTitle, _fMiniButton;
 
         RectangleF _rLeftPanel, _rRightPanel, _rRadminStrip;
-        Rectangle _rCompArea, _rModHeader, _rModArea;
 
         public MainForm()
         {
@@ -4543,6 +4572,9 @@ namespace SteamLAN
             _list.SelChanged += delegate(object s, EventArgs e) { OnSelectionChanged(); };
             _list.HasInstalled = delegate(GameItem it) { return AnyInstalled(it); };
             Controls.Add(_list);
+            _wheelFilter = new WheelMessageFilter();
+            _wheelFilter.Form = this;
+            Application.AddMessageFilter(_wheelFilter);
 
             _btnScan = MakeButton("↻ 刷新", _fButton, true);
             _btnClose = MakeButton("×", _fClose, false);
@@ -4577,7 +4609,11 @@ namespace SteamLAN
             {
                 _btnCardUn[i] = MakeMiniUninstall(i);
                 _btnCardDetail[i] = MakeMiniDetail(i);
+                // wheel over the card action buttons should still scroll the right panel
+                _btnCardUn[i].MouseWheel += delegate(object s, MouseEventArgs e) { ScrollRightByWheel(e.Delta); };
+                _btnCardDetail[i].MouseWheel += delegate(object s, MouseEventArgs e) { ScrollRightByWheel(e.Delta); };
             }
+            _rRightView = RightViewRect();
 
             _btnScan.Click += delegate(object s, EventArgs e) { OnRefresh(); };
             _btnClose.Click += delegate(object s, EventArgs e) { if (!_busy && !_radminBusy && !_updateBusy) Close(); };
@@ -5416,6 +5452,8 @@ namespace SteamLAN
             _sel = sel;
             _list.SetSel(sel);
             _confirmAll = false;
+            _rScrollDrag = false;
+            ClampRightScroll(Selected != null ? Selected.Preset : null);
             ResetChecked(keepChecked);
             if (_presetsLoaded) SetDefaultStatus();
             UpdateUi();
@@ -5574,6 +5612,10 @@ namespace SteamLAN
         {
             _sel = _list.Sel;
             _confirmAll = false;
+            _rScroll = 0;
+            _rScrollDrag = false;
+            _hoverCard = -1;
+            _hoverModHeader = false;
             _explicitUnchecked.Clear();
             ResetChecked();
             SetDefaultStatus();
@@ -5731,14 +5773,16 @@ namespace SteamLAN
             _btnRadminRun.Enabled = !locked && !_radminChecking && rInstalled && !rRunning;
             _btnRadminRun.Accent = true;
 
+            if (supported && it != null && it.Preset != null) ClampRightScroll(it.Preset);
+            else { _rScroll = 0; _rScrollDrag = false; }
+
             int compCount = supported ? it.Preset.Components.Count : 0;
             for (int i = 0; i < _btnCardUn.Length; i++)
             {
                 Rectangle r = (supported && i < compCount) ? GetCompRect(it.Preset, i) : Rectangle.Empty;
                 bool has = supported && i < compCount && !r.IsEmpty && !locked;
                 bool inst = has && Core.IsInstalled(it.Dir, it.Preset.Components[i]);
-                _btnCardDetail[i].Visible = has;
-                _btnCardUn[i].Visible = has && inst;
+                Rectangle db = Rectangle.Empty, ub = Rectangle.Empty;
                 if (has)
                 {
                     int bw = S(44);
@@ -5746,17 +5790,23 @@ namespace SteamLAN
                     int bx = r.Right - S(10) - bw;
                     if (inst)
                     {
-                        _btnCardDetail[i].Bounds = new Rectangle(bx, r.Y + r.Height / 2 - bh - S(1), bw, bh);
-                        _btnCardUn[i].Bounds = new Rectangle(bx, r.Y + r.Height / 2 + S(2), bw, bh);
+                        db = new Rectangle(bx, r.Y + r.Height / 2 - bh - S(1), bw, bh);
+                        ub = new Rectangle(bx, r.Y + r.Height / 2 + S(2), bw, bh);
                     }
                     else
                     {
-                        _btnCardDetail[i].Bounds = new Rectangle(bx, r.Y + (r.Height - bh) / 2, bw, bh);
+                        db = new Rectangle(bx, r.Y + (r.Height - bh) / 2, bw, bh);
                     }
+                    _btnCardDetail[i].Bounds = db;
+                    _btnCardUn[i].Bounds = ub;
                     Color cb0 = (_checked.Length > i && _checked[i]) ? P.CardCheckedBg : P.CardBg;
                     _btnCardUn[i].BackColor = cb0;
                     _btnCardDetail[i].BackColor = cb0;
                 }
+                // child controls are not clipped by GDI: only show them when the
+                // whole button lies inside the scroll viewport
+                _btnCardDetail[i].Visible = has && _rRightView.Contains(db);
+                _btnCardUn[i].Visible = has && inst && _rRightView.Contains(ub);
             }
             Invalidate();
         }
@@ -5805,6 +5855,8 @@ namespace SteamLAN
                     break;
                 }
             _confirmAll = false;
+            _rScroll = 0;
+            _rScrollDrag = false;
             _explicitUnchecked.Clear();
             ResetChecked();
             SetDefaultStatus();
@@ -6081,23 +6133,36 @@ namespace SteamLAN
                 if (!onUnAll) { _confirmAll = false; UpdateUi(); }
             }
             GameItem it = Selected;
+            if (!_busy && !_radminBusy && !_updateBusy && InRightScrollbar(e.Location))
+            {
+                _rScrollDrag = true;
+                _rScrollDragY = e.Y;
+                _rScrollDragScroll = _rScroll;
+                return;
+            }
             if (!_busy && !_radminBusy && !_updateBusy && _presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported)
             {
-                // collapsible MOD section header
-                if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
+                // collapsible MOD section header (follows the right-panel scroll offset)
+                Rectangle hr = GetModHeaderRect(it.Preset);
+                if (!hr.IsEmpty && _rRightView.Contains(e.Location) && hr.Contains(e.Location))
                 {
                     _modsExpanded = !_modsExpanded;
+                    _rScroll = 0;
+                    _rScrollDrag = false;
                     _hoverCard = -1;
                     _hoverModHeader = false;
                     SetDefaultStatus();
                     UpdateUi();
                     return;
                 }
-                int n = it.Preset.Components.Count;
-                for (int i = 0; i < n; i++)
+                if (_rRightView.Contains(e.Location))
                 {
-                    Rectangle cr = GetCompRect(it.Preset, i);
-                    if (!cr.IsEmpty && cr.Contains(e.Location)) { OnCardToggle(i); return; }
+                    int n = it.Preset.Components.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        Rectangle cr = GetCompRect(it.Preset, i);
+                        if (!cr.IsEmpty && cr.Contains(e.Location)) { OnCardToggle(i); return; }
+                    }
                 }
             }
             if (!_busy && !_radminBusy && !_updateBusy)
@@ -6107,25 +6172,49 @@ namespace SteamLAN
             }
         }
 
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left) _rScrollDrag = false;
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_rScrollDrag)
+            {
+                GameItem dit = Selected;
+                if (dit != null && dit.Preset != null && dit.Preset.IsSupported)
+                {
+                    int max = MaxRightScroll(dit.Preset);
+                    int track = _rRightView.Height - RightThumbH(dit.Preset);
+                    if (track < 1) track = 1;
+                    _rScroll = _rScrollDragScroll + (int)((double)(e.Y - _rScrollDragY) * max / track);
+                    ClampRightScroll(dit.Preset);
+                    UpdateUi();
+                }
+                return;
+            }
             int h = -1;
             bool hoverModHeader = false;
             GameItem it = Selected;
             if (_presetsLoaded && it != null && it.Preset != null && it.Preset.IsSupported && !_busy && !_radminBusy && !_updateBusy)
             {
-                if (CountMods(it.Preset) > 0 && _rModHeader.Contains(e.Location))
+                if (!InRightScrollbar(e.Location) && _rRightView.Contains(e.Location))
                 {
-                    hoverModHeader = true;
-                }
-                else
-                {
-                    int n = it.Preset.Components.Count;
-                    for (int i = 0; i < n; i++)
+                    Rectangle hr = GetModHeaderRect(it.Preset);
+                    if (!hr.IsEmpty && hr.Contains(e.Location))
                     {
-                        Rectangle cr = GetCompRect(it.Preset, i);
-                        if (!cr.IsEmpty && cr.Contains(e.Location)) { h = i; break; }
+                        hoverModHeader = true;
+                    }
+                    else
+                    {
+                        int n = it.Preset.Components.Count;
+                        for (int i = 0; i < n; i++)
+                        {
+                            Rectangle cr = GetCompRect(it.Preset, i);
+                            if (!cr.IsEmpty && cr.Contains(e.Location)) { h = i; break; }
+                        }
                     }
                 }
             }
@@ -6136,6 +6225,12 @@ namespace SteamLAN
                 Cursor = (h >= 0 || hoverModHeader) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (_rRightView.Contains(e.Location)) ScrollRightByWheel(e.Delta);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -6279,9 +6374,7 @@ namespace SteamLAN
             try { _list.EnsureVisible(_list.Sel); } catch { }
 
             _btnPick.Bounds = new Rectangle(S(40), S(518), S(108), S(28));
-            _rCompArea = new Rectangle(S(356), S(186), S(404), S(136));
-            _rModHeader = new Rectangle(S(356), S(328), S(404), S(26));
-            _rModArea = new Rectangle(S(356), S(358), S(404), S(128));
+            _rRightView = RightViewRect();
 
             _rRadminStrip = new RectangleF(S(24), S(566), S(752), S(54));
             _btnRadminRefresh.Bounds = new Rectangle(S(LOGIC_W - 24 - 16 - 64), S(579), S(64), S(28));
@@ -6310,38 +6403,181 @@ namespace SteamLAN
             return n;
         }
 
-        // Geometry of one component card (component index in the preset):
-        // core components live in _rCompArea, "mod" components in the collapsible
-        // MOD section (_rModHeader / _rModArea). Returns Empty when hidden/collapsed.
+        // v2.3: the right content column (core cards + MOD header + MOD cards) is
+        // one scrollable list. Geometry is computed in content coordinates (y=0 at
+        // the viewport top) and then shifted by -_rScroll for painting / hit tests.
+        Rectangle RightViewRect()
+        {
+            return new Rectangle(S(356), S(186), S(404), S(300));   // ends above progress bar (S(488)) / status (S(494))
+        }
+
+        struct RightMetricsData
+        {
+            public int NC, NM;
+            public int CoreH, ModH, HeaderY, ModsY, ContentH;
+        }
+
+        RightMetricsData RightMetrics(Preset p)
+        {
+            RightMetricsData m = new RightMetricsData();
+            if (p == null) return m;
+            for (int i = 0; i < p.Components.Count; i++)
+            {
+                if (IsModComponent(p.Components[i])) m.NM++;
+                else m.NC++;
+            }
+            int gap = S(8);
+            int viewH = _rRightView.Height > 0 ? _rRightView.Height : S(300);
+            if (m.NC > 0)
+            {
+                // no MOD section: keep the old full-height core cards; with MODs the
+                // core block keeps its nominal 136 px (same as v1.1-v2.2).
+                int nominal = m.NM > 0 ? S(136) : viewH;
+                int h = (nominal - gap * (m.NC - 1)) / m.NC;
+                if (h > S(112)) h = S(112);
+                if (h < S(52)) h = S(52);
+                m.CoreH = h;
+            }
+            m.HeaderY = -1;
+            m.ModsY = -1;
+            int y = 0;
+            if (m.NC > 0) y = m.NC * m.CoreH + (m.NC - 1) * gap;
+            if (m.NM > 0)
+            {
+                if (m.NC > 0) y += S(6);
+                m.HeaderY = y;
+                y += S(26);
+                if (_modsExpanded)
+                {
+                    y += S(4);
+                    m.ModsY = y;
+                    int h = (S(128) - gap * (m.NM - 1)) / m.NM;
+                    if (h > S(112)) h = S(112);
+                    if (h < S(52)) h = S(52);
+                    m.ModH = h;
+                    y = m.ModsY + m.NM * m.ModH + (m.NM - 1) * gap;
+                }
+            }
+            m.ContentH = y;
+            return m;
+        }
+
+        int MaxRightScroll(Preset p)
+        {
+            if (p == null || _rRightView.Height <= 0) return 0;
+            int m = RightMetrics(p).ContentH - _rRightView.Height;
+            return m < 0 ? 0 : m;
+        }
+
+        void ClampRightScroll(Preset p)
+        {
+            if (p == null) { _rScroll = 0; _rScrollDrag = false; return; }
+            int max = MaxRightScroll(p);
+            if (_rScroll > max) _rScroll = max;
+            if (_rScroll < 0) _rScroll = 0;
+        }
+
+        // Geometry of one component card in screen coordinates (already shifted by
+        // the right-panel scroll offset). Returns Empty when hidden/collapsed.
         Rectangle GetCompRect(Preset p, int compIdx)
         {
             if (p == null || compIdx < 0 || compIdx >= p.Components.Count) return Rectangle.Empty;
             ComponentDef c = p.Components[compIdx];
             bool isMod = IsModComponent(c);
             if (isMod && !_modsExpanded) return Rectangle.Empty;
-            int nC = 0, nM = 0, kC = 0, kM = 0;
-            for (int i = 0; i < p.Components.Count; i++)
-            {
-                bool m = IsModComponent(p.Components[i]);
-                if (m) { if (i < compIdx) kM++; nM++; }
-                else { if (i < compIdx) kC++; nC++; }
-            }
+            RightMetricsData m = RightMetrics(p);
             int gap = S(8);
-            Rectangle area;
-            int count, index;
-            if (isMod) { area = _rModArea; count = nM; index = kM; }
+            int kC = 0, kM = 0;
+            for (int i = 0; i < compIdx; i++)
+            {
+                if (IsModComponent(p.Components[i])) kM++;
+                else kC++;
+            }
+            int y, h;
+            if (isMod)
+            {
+                if (m.NM <= 0 || m.ModsY < 0) return Rectangle.Empty;
+                y = m.ModsY + kM * (m.ModH + gap);
+                h = m.ModH;
+            }
             else
             {
-                area = _rCompArea; count = nC; index = kC;
-                // no MOD section: let component cards use the whole lower area (same
-                // 86 px tall cards as v1.1, so longer descriptions still fit)
-                if (nM == 0) area = new Rectangle(_rCompArea.X, _rCompArea.Y, _rCompArea.Width, _rModArea.Bottom - _rCompArea.Y);
+                if (m.NC <= 0) return Rectangle.Empty;
+                y = kC * (m.CoreH + gap);
+                h = m.CoreH;
             }
-            if (count <= 0) return Rectangle.Empty;
-            int h = (area.Height - gap * (count - 1)) / count;
-            if (h > S(112)) h = S(112);
-            if (h < S(40)) h = S(40);
-            return new Rectangle(area.X, area.Y + index * (h + gap), area.Width, h);
+            return new Rectangle(_rRightView.X, _rRightView.Y + y - _rScroll, _rRightView.Width, h);
+        }
+
+        Rectangle GetModHeaderRect(Preset p)
+        {
+            if (p == null) return Rectangle.Empty;
+            RightMetricsData m = RightMetrics(p);
+            if (m.NM <= 0 || m.HeaderY < 0) return Rectangle.Empty;
+            return new Rectangle(_rRightView.X, _rRightView.Y + m.HeaderY - _rScroll, _rRightView.Width, S(26));
+        }
+
+        bool InRightScrollbar(Point pt)
+        {
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return false;
+            if (MaxRightScroll(it.Preset) <= 0) return false;
+            return _rRightView.Contains(pt) && pt.X >= _rRightView.Right - S(12);
+        }
+
+        int RightThumbH(Preset p)
+        {
+            int contentH = RightMetrics(p).ContentH;
+            int vh = _rRightView.Height;
+            int th = vh * vh / Math.Max(1, contentH);
+            int min = S(22);
+            return th < min ? min : th;
+        }
+
+        void ScrollRightByWheel(int delta)
+        {
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return;
+            if (MaxRightScroll(it.Preset) <= 0) return;
+            _rScroll -= (int)Math.Round(delta / 120.0 * S(72));
+            ClampRightScroll(it.Preset);
+            _rScrollDrag = false;
+            _hoverCard = -1;
+            _hoverModHeader = false;
+            UpdateUi();
+        }
+
+        public bool HandleRightWheelScreen(Point screenPt, int delta)
+        {
+            Point pt = PointToClient(screenPt);
+            if (!_rRightView.Contains(pt)) return false;
+            GameItem it = Selected;
+            if (it == null || it.Preset == null || !it.Preset.IsSupported) return false;
+            if (MaxRightScroll(it.Preset) <= 0) return false;
+            ScrollRightByWheel(delta);
+            return true;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            try { if (_wheelFilter != null) Application.RemoveMessageFilter(_wheelFilter); } catch { }
+            base.OnFormClosed(e);
+        }
+
+        void DrawRightScrollbar(Graphics g, Preset p)
+        {
+            int max = MaxRightScroll(p);
+            if (max <= 0) return;
+            int w = S(5);
+            int x = _rRightView.Right - w - S(3);
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(34, 34, 44)))
+            using (GraphicsPath tp = P.RoundRect(new RectangleF(x, _rRightView.Top, w, _rRightView.Height), w / 2f))
+                g.FillPath(tb, tp);
+            int th = RightThumbH(p);
+            int ty = _rRightView.Top + (int)((double)_rScroll / max * (_rRightView.Height - th));
+            using (SolidBrush sb = new SolidBrush(Color.FromArgb(76, 76, 92)))
+            using (GraphicsPath sp = P.RoundRect(new RectangleF(x, ty, w, th), w / 2f))
+                g.FillPath(sb, sp);
         }
 
         // --------------------------------------------------------------- paint
@@ -6550,29 +6786,37 @@ namespace SteamLAN
                 else
                 {
                     DrawWrapped(g, sel.Preset.Summary, _fSmall, new Rectangle(S(358), S(150), S(404), S(34)), P.Sub);
+                    ClampRightScroll(sel.Preset);
                     int n = sel.Preset.Components.Count;
+                    GraphicsState clipState = g.Save();
+                    g.SetClip(_rRightView, CombineMode.Intersect);
                     for (int i = 0; i < n; i++)
                     {
                         Rectangle cr = GetCompRect(sel.Preset, i);
-                        if (cr.IsEmpty) continue;
+                        if (cr.IsEmpty || !cr.IntersectsWith(_rRightView)) continue;
                         PaintComponentCard(g, sel, i, cr);
                     }
                     int modCount = CountMods(sel.Preset);
                     if (modCount > 0)
                     {
-                        Rectangle hr = _rModHeader;
-                        using (GraphicsPath hp = P.RoundRect(hr, SF(9f)))
+                        Rectangle hr = GetModHeaderRect(sel.Preset);
+                        if (!hr.IsEmpty && hr.IntersectsWith(_rRightView))
                         {
-                            using (SolidBrush b = new SolidBrush(_hoverModHeader ? P.RowHover : P.CardBg)) g.FillPath(b, hp);
-                            using (Pen pen = new Pen(_hoverModHeader ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64), Math.Max(1f, _s)))
-                                g.DrawPath(pen, hp);
+                            using (GraphicsPath hp = P.RoundRect(hr, SF(9f)))
+                            {
+                                using (SolidBrush b = new SolidBrush(_hoverModHeader ? P.RowHover : P.CardBg)) g.FillPath(b, hp);
+                                using (Pen pen = new Pen(_hoverModHeader ? Color.FromArgb(84, 84, 100) : Color.FromArgb(52, 52, 64), Math.Max(1f, _s)))
+                                    g.DrawPath(pen, hp);
+                            }
+                            string mtitle = "MOD（" + modCount + "）";
+                            DrawOne(g, mtitle, _fCardName, new Rectangle(hr.X + S(12), hr.Y, S(200), hr.Height), P.Text,
+                                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                            DrawOne(g, _modsExpanded ? "▾" : "▸", _fSmall, new Rectangle(hr.Right - S(28), hr.Y, S(18), hr.Height), P.Accent,
+                                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                         }
-                        string mtitle = "MOD（" + modCount + "）";
-                        DrawOne(g, mtitle, _fCardName, new Rectangle(hr.X + S(12), hr.Y, S(200), hr.Height), P.Text,
-                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-                        DrawOne(g, _modsExpanded ? "▾" : "▸", _fSmall, new Rectangle(hr.Right - S(28), hr.Y, S(18), hr.Height), P.Accent,
-                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                     }
+                    g.Restore(clipState);
+                    DrawRightScrollbar(g, sel.Preset);
                     if (_progress >= 0)
                     {
                         RectangleF bar = new RectangleF(SF(356f), SF(488f), SF(404f), SF(4f));
