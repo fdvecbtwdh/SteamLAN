@@ -6,7 +6,7 @@
 
 | 游戏 | AppID | 引擎 / Steam 接入 | 状态 |
 | --- | --- | --- | --- |
-| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化（v2.2 起优先直连上游最新 release，失败回退仓库 zip） + DefiladeSE（F9 Mod 菜单）/ Cheat & Sandbox Menu（F10 面板，依赖 DefiladeSE；Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v2.2 安装 |
+| **Defilade** | 5246700 | Godot 4.7.1 自定义构建 + GodotSteam GDExtension（静态导入 `steam_api64.dll`） | 已可用：gbe_fork 局域网大厅/P2P + Defilade_zh 中文化（v2.2 起优先直连上游最新 release，失败回退仓库 zip） + DefiladeSE v1.3.2（F9 Mod 菜单，全部 mod 前置）+ 6 个 mod：Cheat & Sandbox Menu v1.2.5（F10）、Low Tide 僵尸撤离模式 v0.60.0、Mayo Defense Pack v0.16.5、Mega City Generator v1.8.0、Smooth Camera Rotation v1.3.3（均 Nexus 优先下载/失败回退 GitHub），SteamLAN 管理器 v2.2 安装 |
 | **Big Walk** | 1478500 | Unity IL2CPP，联机走 Epic Online Services（EOSSDK 1.19 + Mirror/EpicTransport） | 已可用：EOS-Reimagined 分叉把 EOS 换成局域网 P2P（6 位 Join Code + 密码），gbe_fork 做 Steam 离线身份；管理器 presets 的 `bigwalk` |
 
 ## 下载 · SteamLAN 管理器（Windows，v2.2）
@@ -29,7 +29,13 @@
    - `联机补丁（SteamLAN）`：`steam_api64.dll`（我们的代理）+ `steam_api64_orig.dll`（gbe_fork）+ `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口；
    - `完整汉化 + 字体加粗（Defilade_zh v0.5.4）`：`hid.dll` + `defilade_zh\`（[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)）；**v2.2 起优先直连上游最新 release 下载（直连/镜像），上游不可用或校验失败自动回退本仓库 `components-v1` 组件 zip**；卡片元信息显示 `上游 v0.5.4`，日志/状态写 `来源：上游 Minidoracat/Defilade_zh v0.5.4（直连/镜像）` 或 `上游不可用（…）→ 回退仓库组件`；
    - **组件可更新（v2.1，v2.2 用上游版本）**：已装组件版本（`SteamLAN_<id>.json` 的 `version`）比目标版本旧时，卡片状态显示金色「**可更新 v0.5.3 → v0.5.4**」并自动勾选，主按钮变「更新所选（n）」；点一下先卸载/还原旧版再装新版（lan / zh / mod 通用）。Defilade_zh 的优先上游 + 同步兜底机制见 [`docs/zh-update.md`](docs/zh-update.md)。
-   - MOD 区：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / 前置）：把 `libsentry.windows.release.x86_64.dll` 换成 DefiladeSE（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` 与示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板，**依赖 DefiladeSE**）：勾它会自动勾上/先装 DefiladeSE；仅单人/沙盒生效，在线/LAN 多人自动禁用。v1.4 起这两个 mod **优先从 Nexus Mods 下载**（`NEXUS_API_KEY` 或标题栏「设置」里填 Key；Nexus 取下载链接仅 Premium 账号可用），没有 Key/超时/失败/包校验不过自动回退 GitHub `components-v1`；安装日志/底部状态会显示来源（`来源：Nexus mod 1，file …` 或 `Nexus 失败（…）→ 回退 GitHub 仓库…`）。
+   - MOD 区（6 个 mod，均 **依赖 DefiladeSE**，勾选会自动勾上/先装 DefiladeSE；均 **优先从 Nexus Mods 下载**，没 Key/超时/失败/校验不过自动回退 GitHub `components-v1`，安装日志显示来源）：
+     - `DefiladeSE — Script Extender`（v1.3.2，F9 Mod 菜单 / Mod 加载器 / **全部 mod 的前置**）：把 `libsentry.windows.release.x86_64.dll` 换成 DefiladeSE（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` 与示例 mod；
+     - `Defilade Cheat & Sandbox Menu`（v1.2.5，F10 作弊/沙盒面板）：仅单人/沙盒/私人合作主持人生效，PvP/在线/LAN 多人自动锁定；新增 `i18n.gd`（EN/简中/韩/TR）；
+     - `Low Tide — Zombie Evacuation Mode`（v0.60.0，退潮：僵尸撤离模式 Beta）：主菜单「退潮」进入，登船登陆、搜救平民撤回船上；单人可玩，双人合作测试中（需同一版）；需 DefiladeSE ≥ 1.3.2；
+     - `Mayo Defense Pack — HESCO, TOW, HMG & AA Defences`（v0.16.5）：DEFENCES 标签加 HESCO 哨塔（F7）、TOW 塔、HMG 巢、AA 炮/C-RAM、战壕顶棚；
+     - `Urban Warfare — Mega City Generator`（v1.8.0）：城市地图生成器（混合街区 / Autumn V2 / 单人与 RTS 大厅 Beta）；
+     - `Smooth Camera Rotation`（v1.3.3，平滑相机旋转）：Q/E 旋转、Shift+中键倾斜、Left Alt+Q/E 90° 转向、F7 Freecam、F9 设置。
 4. 卸载：卡片右侧「卸载」（只卸那一个），或「全部卸载」（点两次确认）；lan 会还原原版 `steam_api64.dll`，DefiladeSE 会还原原版 `libsentry…dll`。**前置/依赖**：DefiladeSE 还装着 Cheat & Sandbox Menu 时不能单独卸（会提示先卸依赖它的）；「全部卸载」/一次卸多个按依赖逆序（先卸 mod 再卸前置）。游戏目录里也会放一份独立的 `SteamLAN_卸载.cmd`。
 5. **玩的时候**：每个人把 Steam 切成**离线模式**后启动游戏 → 多人游戏 → 创建房间 / 在公开房间列表里看到彼此 → 加入 → 开战。**所有人要在同一个局域网里**（异地的用 Radmin VPN / ZeroTier 组虚拟局域网；Windows 防火墙要放行游戏）。
    - **Big Walk**：管理器里选中 `Big Walk`，装 `EOS 局域网联机补丁` + `Steam 离线身份补丁` 两个组件；主机「建立主机」拿到 **6 位房间代码**，其他人「加入游戏 → 通过代码加入」输代码 + 主机存档密码。详见 [`docs/bigwalk-eos.md`](docs/bigwalk-eos.md)。
@@ -75,8 +81,8 @@ Defilade 用 GodotSteam 调 steam_api64：大厅（ISteamMatchmaking）+ SteamNe
 
 - 只替换/新增游戏目录里的 DLL；不修改 `Defilade.exe` / `Defilade.pck` / `libgodotsteam*.dll`，卸载可还原。
 - 仅限已购买/家庭库共享的自用游戏、好友间联机使用；不用于绕过 DRM 或商业分发。
-- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）、[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.2，含其 `hid.dll` 与 `defilade_zh/`）、[EOS-Reimagined](https://github.com/anishgoyal1108/EOS-Reimagined)（**GPL-3.0**，Big Walk 用的分叉源码在本仓库 `third_party/eos-reimagined/`）与 [DefiladeSE](https://github.com/P3LAYModding/DefiladeSE)（**MIT**，v1.3.0，作者 P3LAYModding）。
-- **Defilade Cheat & Sandbox Menu** v1.1.4 是第三方 mod（Nexus Mods：https://www.nexusmods.com/defilade/mods/1 ，作者 P3LAY / DefiladeSE Team），按原样打包为 `components-v1` 资产 `defilade-cheatmenu-v1.1.4.zip`；**如作者要求可下架**（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。v1.4 起管理器可配置 Nexus API Key 优先从 Nexus Mods 下载（需要 Premium 才能通过 API 取下载链接），失败回退上述 GitHub 资产；DefiladeSE 对应 Nexus mod 3，CheatMenu 对应 mod 1。
+- 依赖 [gbe_fork](https://github.com/Detanup01/gbe_fork)（**LGPL-3.0**，以独立 DLL 动态加载方式随包分发，源码见上游）、[Defilade_zh](https://github.com/Minidoracat/Defilade_zh)（**MIT**，v0.5.4，含其 `hid.dll` 与 `defilade_zh/`）、[EOS-Reimagined](https://github.com/anishgoyal1108/EOS-Reimagined)（**GPL-3.0**，Big Walk 用的分叉源码在本仓库 `third_party/eos-reimagined/`）与 [DefiladeSE](https://github.com/P3LAYModding/DefiladeSE)（**MIT**，v1.3.2，作者 P3LAYModding）。
+- 第三方 Defilade mod（Nexus Mods；**如作者要求可下架**，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）：**Defilade Cheat & Sandbox Menu** v1.2.5（mods/1，作者 DefiladeSE Team）、**Low Tide — Zombie Evacuation Mode (Beta)** v0.60.0（mods/338，作者 WEIK3）、**Mayo Defense Pack — HESCO, TOW, HMG & AA Defences** v0.16.5（mods/216，作者 Mayo）、**Urban Warfare — Mega City Generator** v1.8.0（mods/167）、**Smooth Camera Rotation** v1.3.3（mods/119）；按原样重打包为 `components-v1` 资产（`defilade-cheatmenu-v1.2.5.zip`、`defilade-lowtide-v0.60.0.zip`、`defilade-mayodefense-v0.16.5.zip`、`defilade-megacity-v1.8.0.zip`、`defilade-smoothcam-v1.3.3.zip`；旧版资产保留）。管理器可配置 Nexus API Key 优先从 Nexus Mods 下载（需要 Premium 才能通过 API 取下载链接），失败回退上述 GitHub 资产；DefiladeSE 对应 Nexus mod 3，CheatMenu mod 1。
 - Radmin VPN（Radmin LAN）是 **Famatech Corp.** 的免费虚拟局域网工具（https://www.radmin-vpn.com/ ）；管理器只提供「检测 + 下载官方原版安装包并调用其安装器」的入口，安装包不随本仓库/管理器分发（GitHub Release `radmin-vpn` 里的镜像也是官方原包未修改，仅作官网下载失败时的回退）。
 
 ## 许可（License）

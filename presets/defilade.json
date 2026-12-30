@@ -62,15 +62,15 @@
     },
     {
       "id": "defiladese",
-      "name": "DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器）",
-      "description": "F9 Mod 菜单 / 加载器；其他 mod 的前置。",
-      "version": "1.3.0",
+      "name": "DefiladeSE — Script Extender v1.3.2（F9 Mod 菜单 / Mod 加载器）",
+      "description": "F9 Mod 菜单 / 加载器；其他 mod 的前置（v1.3.2）。",
+      "version": "1.3.2",
       "author": "P3LAY（P3LAYModding）",
       "page": "https://github.com/P3LAYModding/DefiladeSE",
-      "details": "DefiladeSE v1.3.0（Defilade Script Extender / Mod Loader / F9 Mod Menu，MIT，P3LAYModding）：\n• 替换游戏根目录 libsentry.windows.release.x86_64.dll（原版约 1.6 MB 自动备份为 libsentry_orig.dll，卸载还原）\n• mods\\DefiladeSE\\：Modder API / UnitKit / F9 Mod 菜单（ModMenu.gd）；mods\\example_tactical_tweaks：示例 mod（F8 慢动作等）\n• 附带 docs\\MODDER_SDK_GUIDE.md、README.md、LICENSE\n• 基于 Godot GDExtension C ABI，不改 Defilade.exe / Defilade.pck\n• 热键：F9 打开 Mod 菜单；屏幕上方有 Mods 药丸\n• 是 Cheat & Sandbox Menu 等 mod 的前置（管理器会自动先装它）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
-      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-defiladese-v1.3.0.zip",
-      "size": 85170,
-      "sha256": "3735b10d77a6f9aa0a869912e3ff55e6236d3e70e2a1aa28f06eb7851eb6ca80",
+      "details": "DefiladeSE v1.3.2（Defilade Script Extender / Mod Loader / F9 Mod Menu，MIT，P3LAYModding）：\n• 替换游戏根目录 libsentry.windows.release.x86_64.dll（44,544 B；原版约 1.6 MB 自动备份为 libsentry_orig.dll，卸载还原）\n• mods\\DefiladeSE\\：Modder API v4 / UnitKit / F9 Mod 菜单（ModMenu.gd）；mods\\example_tactical_tweaks：示例 mod（F8 慢动作等）\n• 附带 docs\\MODDER_SDK_GUIDE.md、README.md、LICENSE\n• 基于 Godot GDExtension C ABI，不改 Defilade.exe / Defilade.pck\n• 热键：F9 打开 Mod 菜单；屏幕上方有 Mods 药丸；支持英/简中/韩/土 UI\n• 是 Cheat & Sandbox Menu、Low Tide、Mayo Defense Pack、Mega City、Smooth Camera Rotation 等 mod 的前置（管理器会自动先装它）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-defiladese-v1.3.2.zip",
+      "size": 90763,
+      "sha256": "312838f6f687e25f0005d7f59451d5150aa02aa234b683b27e446274e69824fb",
       "requires": [],
       "installed_if": [
         "libsentry_orig.dll",
@@ -109,15 +109,15 @@
     },
     {
       "id": "cheatmenu",
-      "name": "Defilade Cheat & Sandbox Menu（F10 作弊 / 沙盒面板）",
-      "description": "F10 作弊 / 沙盒面板（仅单人）；需要前置 DefiladeSE。",
-      "version": "1.1.4",
-      "author": "P3LAY",
+      "name": "Defilade Cheat & Sandbox Menu v1.2.5（F10 作弊 / 沙盒面板）",
+      "description": "F10 作弊 / 沙盒面板（仅单人 / 私人合作）；需要前置 DefiladeSE。",
+      "version": "1.2.5",
+      "author": "DefiladeSE Team（P3LAY）",
       "page": "https://www.nexusmods.com/defilade/mods/1",
-      "details": "Defilade Tactical Cheat & Sandbox Menu v1.1.4（第三方 mod，Nexus Mods: https://www.nexusmods.com/defilade/mods/1，作者 P3LAY / DefiladeSE Team；如作者要求可下架）：\n• F10 打开作弊 / 沙盒面板（热键可改）：多模式兵力上限、补给 / 人力 / 空袭 / 喷气机 / JDAM / 凝固汽油弹 / 地雷 / 核弹、士兵 / 车辆 / 建筑无敌、无限弹药、揭开迷雾、AI 补给加成、跨阵营沙盒刷兵\n• 仅单人 / 沙盒 / 战役等生效；在线 / LAN 多人会自动锁定禁用\n• 依赖前置 Defilade SE（defiladese）：管理器勾选它会自动勾选 / 先安装 Defilade SE；卸载它之前需先卸载本组件\n• 安装到 mods\\defilade_cheat_menu\\（main.gd、mod.json、README.md）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
-      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-cheatmenu-v1.1.4.zip",
-      "size": 45595,
-      "sha256": "fc3bf62fa20a46372fc1650caf8619081b9e490ce3ebdeafcb6868b45e83bdfa",
+      "details": "Defilade Tactical Cheat & Sandbox Menu v1.2.5（第三方 mod，Nexus Mods: https://www.nexusmods.com/defilade/mods/1，作者 DefiladeSE Team；如作者要求可下架）：\n• F10 打开作弊 / 沙盒面板（热键可改；内置 EN / 简体中文 / 한국어 / TR）：多模式兵力上限、补给 / 人力 / 空袭 / 喷气机 / JDAM / 凝固汽油弹 / 地雷 / 核弹、士兵 / 车辆 / 建筑无敌、无限弹药、揭开迷雾、AI 补给加成、跨阵营沙盒刷兵；新增 Co-op Host Only、可暂停安全的补给倍率、单位军衔/经验等\n• 仅单人 / 沙盒 / 战役 / 私人合作主持人生效；PvP / 在线 / LAN 多人自动锁定禁用\n• 依赖前置 DefiladeSE（defiladese，建议 ≥ 1.3.2）：管理器勾选它会自动勾选 / 先安装 DefiladeSE；卸载它之前需先卸载本组件\n• 安装到 mods\\defilade_cheat_menu\\（main.gd、i18n.gd、mod.json、README.md）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-cheatmenu-v1.2.5.zip",
+      "size": 84943,
+      "sha256": "e9e4e9d3193ed00855fd456c6466ca85840b304cfbb9c586e523593a095de190",
       "requires": [
         "defiladese"
       ],
@@ -143,6 +143,357 @@
           "restore": [],
           "remove": [
             "mods/defilade_cheat_menu"
+          ]
+        }
+      }
+    },
+    {
+      "id": "lowtide",
+      "name": "Low Tide — Zombie Evacuation Mode（退潮：殭屍模式）",
+      "description": "僵尸撤离模式（Beta）：登船登陆、搜救平民并撤回船上；需要前置 DefiladeSE ≥ 1.3.2。",
+      "version": "0.60.0",
+      "author": "WEIK3",
+      "page": "https://www.nexusmods.com/defilade/mods/338",
+      "details": "Low Tide — Zombie Evacuation Mode (Beta) v0.60.0（作者 WEIK3，Nexus Mods: https://www.nexusmods.com/defilade/mods/338）：\n• 从主菜单「退潮」进入：坐船登陆感染区，派兵把躲藏的平民带回船上；救到四成即可叫船撤离，也可呼叫最后撤离再守 4 分钟\n• 白天僵尸慢、夜晚变快；每 2–3 晚有血月 / 浓雾 / 奔跑 / 夹攻等特殊夜晚；可建前哨基地、兵营、停机坪、工厂、研究所、医疗 / 检疫帐篷，呼叫 AC-130 / 舰炮 / 空袭 / 直升机\n• 单人可玩；双人合作仍在测试（两台都要装同一版 0.60.0）；普通联机对战不受影响\n• 需要 DefiladeSE ≥ 1.3.2（先装 DefiladeSE）；装到 mods\\zombie_mode\\（244 个文件）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lowtide-v0.60.0.zip",
+      "size": 33542376,
+      "sha256": "8191ff16a157ad2c4366c86acecfc39643a7c23cdf881ab1fdd0674a5b725f2b",
+      "requires": [
+        "defiladese"
+      ],
+      "installed_if": [
+        "mods/zombie_mode/mod.json"
+      ],
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 338,
+        "expect": [
+          "mods/zombie_mode/mod.json",
+          "mods/zombie_mode/boot.gd",
+          "mods/zombie_mode/main.gd"
+        ],
+        "uninstall": {
+          "restore": [],
+          "remove": [
+            "mods/zombie_mode"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mayodefense",
+      "name": "Mayo Defense Pack — HESCO, TOW, HMG & AA Defences",
+      "description": "防御工事包：HESCO 哨塔 / TOW 塔 / HMG 巢 / AA 炮（C-RAM）/ 战壕顶棚；需要前置 DefiladeSE。",
+      "version": "0.16.5",
+      "author": "Mayo",
+      "page": "https://www.nexusmods.com/defilade/mods/216",
+      "details": "Mayo Defense Pack — HESCO, TOW, HMG & AA Defences v0.16.5（作者 Mayo，Nexus Mods: https://www.nexusmods.com/defilade/mods/216）：\n• 在 DEFENCES 标签新增：HESCO 哨塔（F7；九人平台 + 伪装网 / 围墙 / 大门）、TOW 塔（需前哨基地 60m 内、1500 补给；放置时 R 旋转，自动打击 25–300m 敌方车辆）、HMG 巢、AA 炮（BLUFOR 为 C-RAM）、战壕顶棚（挡炮击 / 迫击炮 / 无人机）\n• 各阵营有对应外观（BLUFOR 伪装网 / REDFOR 木顶 / Rebels 废料顶），可在 mod 设置里切换；TOW 塔可点开窗口雇 gunner / observer / runner\n• 需 DefiladeSE；Nexus 原包根目录是 hesco_guard_tower/，管理器自动映射到 mods\\hesco_guard_tower\\（54 个文件）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-mayodefense-v0.16.5.zip",
+      "size": 78869363,
+      "sha256": "9975f0b9666e7a03c95677534340f4e89d119e3a1d1141fe18f8d12687162c14",
+      "requires": [
+        "defiladese"
+      ],
+      "installed_if": [
+        "mods/hesco_guard_tower/mod.json"
+      ],
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 216,
+        "expect": [
+          "hesco_guard_tower/mod.json",
+          "hesco_guard_tower/main.gd"
+        ],
+        "remap": [
+          {
+            "from": "hesco_guard_tower/README.md",
+            "to": "mods/hesco_guard_tower/README.md"
+          },
+          {
+            "from": "hesco_guard_tower/aa_fit.gd",
+            "to": "mods/hesco_guard_tower/aa_fit.gd"
+          },
+          {
+            "from": "hesco_guard_tower/aa_gun.gd",
+            "to": "mods/hesco_guard_tower/aa_gun.gd"
+          },
+          {
+            "from": "hesco_guard_tower/aa_main.gd",
+            "to": "mods/hesco_guard_tower/aa_main.gd"
+          },
+          {
+            "from": "hesco_guard_tower/aa_shells.gd",
+            "to": "mods/hesco_guard_tower/aa_shells.gd"
+          },
+          {
+            "from": "hesco_guard_tower/cram_site.gd",
+            "to": "mods/hesco_guard_tower/cram_site.gd"
+          },
+          {
+            "from": "hesco_guard_tower/hesco_netline.gd",
+            "to": "mods/hesco_guard_tower/hesco_netline.gd"
+          },
+          {
+            "from": "hesco_guard_tower/hesco_sidebar.gd",
+            "to": "mods/hesco_guard_tower/hesco_sidebar.gd"
+          },
+          {
+            "from": "hesco_guard_tower/hesco_tower.gd",
+            "to": "mods/hesco_guard_tower/hesco_tower.gd"
+          },
+          {
+            "from": "hesco_guard_tower/main.gd",
+            "to": "mods/hesco_guard_tower/main.gd"
+          },
+          {
+            "from": "hesco_guard_tower/mod.json",
+            "to": "mods/hesco_guard_tower/mod.json"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa23_gun_card.png",
+            "to": "mods/hesco_guard_tower/model/aa23_gun_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa23_parts.glb",
+            "to": "mods/hesco_guard_tower/model/aa23_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa23_rebel_card.png",
+            "to": "mods/hesco_guard_tower/model/aa23_rebel_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa23_rebel_parts.glb",
+            "to": "mods/hesco_guard_tower/model/aa23_rebel_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa23_rebel_skin.jpg",
+            "to": "mods/hesco_guard_tower/model/aa23_rebel_skin.jpg"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa_gun_card.png",
+            "to": "mods/hesco_guard_tower/model/aa_gun_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/aa_parts.glb",
+            "to": "mods/hesco_guard_tower/model/aa_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/cram_card.png",
+            "to": "mods/hesco_guard_tower/model/cram_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/cram_parts.glb",
+            "to": "mods/hesco_guard_tower/model/cram_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/hesco_tower_card.png",
+            "to": "mods/hesco_guard_tower/model/hesco_tower_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/hesco_tower_parts.glb",
+            "to": "mods/hesco_guard_tower/model/hesco_tower_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/hmg_nest_card.png",
+            "to": "mods/hesco_guard_tower/model/hmg_nest_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/nest_dress.glb",
+            "to": "mods/hesco_guard_tower/model/nest_dress.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/nest_red.glb",
+            "to": "mods/hesco_guard_tower/model/nest_red.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/nest_red_card.png",
+            "to": "mods/hesco_guard_tower/model/nest_red_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/rebel_parts.glb",
+            "to": "mods/hesco_guard_tower/model/rebel_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/rebel_tower_card.png",
+            "to": "mods/hesco_guard_tower/model/rebel_tower_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/redfor_parts.glb",
+            "to": "mods/hesco_guard_tower/model/redfor_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/redfor_tower_card.png",
+            "to": "mods/hesco_guard_tower/model/redfor_tower_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_parts.glb",
+            "to": "mods/hesco_guard_tower/model/tow_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_rebel_card.png",
+            "to": "mods/hesco_guard_tower/model/tow_rebel_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_rebel_parts.glb",
+            "to": "mods/hesco_guard_tower/model/tow_rebel_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_redfor_card.png",
+            "to": "mods/hesco_guard_tower/model/tow_redfor_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_redfor_parts.glb",
+            "to": "mods/hesco_guard_tower/model/tow_redfor_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/model/tow_tower_card.png",
+            "to": "mods/hesco_guard_tower/model/tow_tower_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/trench_roof_card.png",
+            "to": "mods/hesco_guard_tower/model/trench_roof_card.png"
+          },
+          {
+            "from": "hesco_guard_tower/model/trench_roof_parts.glb",
+            "to": "mods/hesco_guard_tower/model/trench_roof_parts.glb"
+          },
+          {
+            "from": "hesco_guard_tower/nest_fob.gd",
+            "to": "mods/hesco_guard_tower/nest_fob.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_garrison.gd",
+            "to": "mods/hesco_guard_tower/nest_garrison.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_main.gd",
+            "to": "mods/hesco_guard_tower/nest_main.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_outpost.gd",
+            "to": "mods/hesco_guard_tower/nest_outpost.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_panel.gd",
+            "to": "mods/hesco_guard_tower/nest_panel.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_place.gd",
+            "to": "mods/hesco_guard_tower/nest_place.gd"
+          },
+          {
+            "from": "hesco_guard_tower/nest_plan.gd",
+            "to": "mods/hesco_guard_tower/nest_plan.gd"
+          },
+          {
+            "from": "hesco_guard_tower/roof_nets.gd",
+            "to": "mods/hesco_guard_tower/roof_nets.gd"
+          },
+          {
+            "from": "hesco_guard_tower/sound/cram_echo.wav",
+            "to": "mods/hesco_guard_tower/sound/cram_echo.wav"
+          },
+          {
+            "from": "hesco_guard_tower/sound/cram_roar.wav",
+            "to": "mods/hesco_guard_tower/sound/cram_roar.wav"
+          },
+          {
+            "from": "hesco_guard_tower/tow_crew.gd",
+            "to": "mods/hesco_guard_tower/tow_crew.gd"
+          },
+          {
+            "from": "hesco_guard_tower/tow_footprint.gd",
+            "to": "mods/hesco_guard_tower/tow_footprint.gd"
+          },
+          {
+            "from": "hesco_guard_tower/tow_launcher.gd",
+            "to": "mods/hesco_guard_tower/tow_launcher.gd"
+          },
+          {
+            "from": "hesco_guard_tower/tow_missile.gd",
+            "to": "mods/hesco_guard_tower/tow_missile.gd"
+          },
+          {
+            "from": "hesco_guard_tower/tow_panel.gd",
+            "to": "mods/hesco_guard_tower/tow_panel.gd"
+          },
+          {
+            "from": "hesco_guard_tower/trench_roofs.gd",
+            "to": "mods/hesco_guard_tower/trench_roofs.gd"
+          }
+        ],
+        "uninstall": {
+          "restore": [],
+          "remove": [
+            "mods/hesco_guard_tower"
+          ]
+        }
+      }
+    },
+    {
+      "id": "megacity",
+      "name": "Urban Warfare — Mega City Generator",
+      "description": "城市地图生成器：混合街区 / 秋日 V2 地形 / RTS 大厅；需要前置 DefiladeSE。",
+      "version": "1.8.0",
+      "author": "Nexus Mods（Urban warfare）",
+      "page": "https://www.nexusmods.com/defilade/mods/167",
+      "details": "Urban Warfare — Mega City Generator v1.8.0（Nexus Mods: https://www.nexusmods.com/defilade/mods/167）：\n• 城市地图生成器：沿街混合 15/30/45/60 m 建筑，内城更密更高；新增 Autumn V2 地形（农田 / 树篱 / 湖岸等），支持单人生成器与 RTS 大厅（Beta）\n• 单人：选 Dense / Packed / solo Skirmish Packed+ 即生效（Standard 保持原版布局）；预览里深色地块 = 更高楼\n• RTS 大厅（Beta）：房主在 MEGA CITY 选好设置点 APPLY TO LOBBY；所有人需装同一版本 + DefiladeSE；无法校验他人文件，建议私密 / 加密码房间，同局玩家都要更新\n• 需 DefiladeSE；装到 mods\\mega_city_generator\\（main.gd + mod.json + README.txt）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-megacity-v1.8.0.zip",
+      "size": 33611,
+      "sha256": "f459eedb4f9d8855f05b88dafa12529a867d4b05f4485bd24960bd07dbe53375",
+      "requires": [
+        "defiladese"
+      ],
+      "installed_if": [
+        "mods/mega_city_generator/mod.json"
+      ],
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 167,
+        "expect": [
+          "mods/mega_city_generator/mod.json",
+          "mods/mega_city_generator/main.gd"
+        ],
+        "uninstall": {
+          "restore": [],
+          "remove": [
+            "mods/mega_city_generator"
+          ]
+        }
+      }
+    },
+    {
+      "id": "smoothcam",
+      "name": "Smooth Camera Rotation（平滑相机旋转）",
+      "description": "平滑相机旋转 / 倾斜 / Freecam（Alt+Q/E 90° 转向）；需要前置 DefiladeSE。",
+      "version": "1.3.3",
+      "author": "Nexus Mods（Smooth Camera Rotation）",
+      "page": "https://www.nexusmods.com/defilade/mods/119",
+      "details": "Smooth Camera Rotation v1.3.3（Nexus Mods: https://www.nexusmods.com/defilade/mods/119）：\n• RTS 视角平滑旋转 / 倾斜 / 自由视角（Freecam）：默认按住 Q/E 平滑旋转、中键拖动平移、Shift+中键旋转倾斜、滚轮缩放、F7 切 Freecam；按住左 Alt 点 Q/E 可 90° 转向（F9 里可改 / 禁用）\n• F9 → Smooth Camera Rotation 调整旋转 / 倾斜速度、初始倾角、FOV / 视野跨度、小地图与 3D 远景等；可保存诊断报告\n• 同一时间只用一套 RTS 相机旋转 mod；需 DefiladeSE；装到 mods\\smooth_camera_rotation\\（main.gd + mod.json + README.txt）\n· 下载：优先 Nexus（设置里填 API Key；Nexus API 取下载链接仅 Premium 账号可用），没有 Key / 超时 / 失败 / 校验不过时回退 GitHub 仓库 zip。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-smoothcam-v1.3.3.zip",
+      "size": 33099,
+      "sha256": "a25002851831a602285ee57d76cc9681b0cbe105a23c1cef6835137e22122932",
+      "requires": [
+        "defiladese"
+      ],
+      "installed_if": [
+        "mods/smooth_camera_rotation/mod.json"
+      ],
+      "kind": "mod",
+      "nexus": {
+        "game": "defilade",
+        "mod_id": 119,
+        "expect": [
+          "mods/smooth_camera_rotation/mod.json",
+          "mods/smooth_camera_rotation/main.gd"
+        ],
+        "uninstall": {
+          "restore": [],
+          "remove": [
+            "mods/smooth_camera_rotation"
           ]
         }
       }

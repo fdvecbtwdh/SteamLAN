@@ -9,8 +9,12 @@ Outputs (default dist/):
                                        eosr-version.txt; target_dir applied by the preset/UI; v1.9)
   defilade-lan-v1.zip               -> component "lan"        (SteamLAN proxy + gbe_fork + steam_settings bits)
   defilade-zh-v0.5.2.zip            -> component "zh"         (Defilade_zh: hid.dll + defilade_zh/...)
-  defilade-defiladese-v1.3.0.zip    -> component "defiladese" (DefiladeSE: libsentry dll + mods/DefiladeSE + example mod)
-  defilade-cheatmenu-v1.1.4.zip     -> component "cheatmenu"  (Defilade Cheat & Sandbox Menu: mods/defilade_cheat_menu)
+  defilade-defiladese-v1.3.2.zip    -> component "defiladese" (DefiladeSE: libsentry dll + mods/DefiladeSE + example mod)
+  defilade-cheatmenu-v1.2.5.zip     -> component "cheatmenu"  (Defilade Cheat & Sandbox Menu: mods/defilade_cheat_menu)
+  defilade-lowtide-v0.60.0.zip      -> component "lowtide"    (Low Tide: mods/zombie_mode/...)
+  defilade-mayodefense-v0.16.5.zip  -> component "mayodefense"(Mayo Defense Pack: mods/hesco_guard_tower/...)
+  defilade-megacity-v1.8.0.zip      -> component "megacity"   (Urban warfare: mods/mega_city_generator/...)
+  defilade-smoothcam-v1.3.3.zip     -> component "smoothcam"  (Smooth Camera Rotation: mods/smooth_camera_rotation/...)
   components-info.json              -> {file, size, sha256} for each built zip
 
 Each zip contains a `manifest.json` (schema documented in docs/manager.md):
@@ -47,8 +51,29 @@ REPO = os.path.dirname(HERE)
 DEFAULT_PROXY = os.path.join(REPO, 'src', 'proxy', 'gen', 'steam_api64.dll')
 DEFAULT_GBE = r'D:\SteamLANTest\gbefork_raw\release\regular\x64\steam_api64.dll'
 DEFAULT_ZH_ZIP = r'D:\SteamLANTest\dl\Defilade_zh-win64-v0.5.2.zip'
-DEFAULT_SE_ZIP = r'D:\SteamLANTest\dl\DefiladeSE_v1.3.0.zip'
-DEFAULT_CHEAT_ZIP = r'D:\SteamLANTest\dl\defilade-cheatmenu-v1.1.4.zip'
+NEXUS_DL_DIR = r'D:\SteamLANTest\dl\nexus'
+DEFAULT_SE_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_003_defiladese_latest.zip')
+DEFAULT_CHEAT_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_001_cheatmenu_latest.zip')
+DEFAULT_LOWTIDE_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_338_low_tide.zip')
+DEFAULT_MAYO_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_216_mayo_defense_pack.zip')
+DEFAULT_MEGACITY_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_167_urban_warfare.zip')
+DEFAULT_SMOOTHCAM_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_119_smooth_camera_rotation.zip')
+# versions synced from the upstream mod.json / README (also written into the
+# manifests and --update-presets version fields)
+VERSION_DEFILADESE = '1.3.2'
+VERSION_CHEATMENU = '1.2.5'
+VERSION_LOWTIDE = '0.60.0'
+VERSION_MAYODEFENSE = '0.16.5'
+VERSION_MEGACITY = '1.8.0'
+VERSION_SMOOTHCAM = '1.3.3'
+VERSIONS = {
+    'defiladese': VERSION_DEFILADESE,
+    'cheatmenu': VERSION_CHEATMENU,
+    'lowtide': VERSION_LOWTIDE,
+    'mayodefense': VERSION_MAYODEFENSE,
+    'megacity': VERSION_MEGACITY,
+    'smoothcam': VERSION_SMOOTHCAM,
+}
 DEFAULT_APPID = os.path.join(REPO, 'installer', 'assets', 'steam_settings', 'steam_appid.txt')
 DEFAULT_IFACES = os.path.join(REPO, 'installer', 'assets', 'steam_settings', 'steam_interfaces.txt')
 DEFAULT_UNINST_CMD = os.path.join(REPO, 'installer', 'SteamLAN_卸载.cmd')
@@ -276,7 +301,7 @@ def build_defiladese(se_zip, out_dir):
         'schema': 1,
         'id': 'defiladese',
         'name': 'DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器）',
-        'version': '1.3.0',
+        'version': VERSION_DEFILADESE,
         'game': 'defilade',
         'requires': [],
         'files': [{'from': n, 'to': n} for n, _ in payload],
@@ -289,7 +314,7 @@ def build_defiladese(se_zip, out_dir):
         'installed_if': ['libsentry_orig.dll', 'mods/DefiladeSE/core/DefiladeSE.gd'],
     }
     entries = [('manifest.json', manifest_bytes(manifest))] + payload
-    out = os.path.join(out_dir, 'defilade-defiladese-v1.3.0.zip')
+    out = os.path.join(out_dir, 'defilade-defiladese-v%s.zip' % VERSION_DEFILADESE)
     size, sha = write_zip(out, entries)
     print('[defiladese] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
     return out, size, sha
@@ -307,13 +332,15 @@ def build_cheatmenu(cheat_zip, out_dir):
             if rel.lower() == 'readme.md':
                 rel = 'mods/defilade_cheat_menu/README.md'
             payload.append((rel, z.read(n)))
-    if not any(n == 'mods/defilade_cheat_menu/main.gd' for n, _ in payload):
-        sys.exit('cheatmenu zip has no mods/defilade_cheat_menu/main.gd')
+    for must in ['mods/defilade_cheat_menu/main.gd', 'mods/defilade_cheat_menu/mod.json',
+                 'mods/defilade_cheat_menu/i18n.gd']:
+        if not any(n == must for n, _ in payload):
+            sys.exit('cheatmenu zip has no %s' % must)
     manifest = {
         'schema': 1,
         'id': 'cheatmenu',
         'name': 'Defilade Cheat & Sandbox Menu（F10 作弊 / 沙盒面板）',
-        'version': '1.1.4',
+        'version': VERSION_CHEATMENU,
         'game': 'defilade',
         'requires': ['defiladese'],
         'files': [{'from': n, 'to': n} for n, _ in payload],
@@ -321,10 +348,86 @@ def build_cheatmenu(cheat_zip, out_dir):
         'installed_if': ['mods/defilade_cheat_menu/main.gd', 'mods/defilade_cheat_menu/mod.json'],
     }
     entries = [('manifest.json', manifest_bytes(manifest))] + payload
-    out = os.path.join(out_dir, 'defilade-cheatmenu-v1.1.4.zip')
+    out = os.path.join(out_dir, 'defilade-cheatmenu-v%s.zip' % VERSION_CHEATMENU)
     size, sha = write_zip(out, entries)
     print('[cheatmenu] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
     return out, size, sha
+
+
+def build_simple_mod(zip_path, out_dir, out_name, cid, name, version, requires,
+                     remove, installed_if, check_files, map_rel=None):
+    """Build a mod component zip from an upstream/Nexus zip: every file is a
+    payload file at its final game-relative path (map_rel can rewrite paths,
+    e.g. Mayo's hesco_guard_tower/ root -> mods/hesco_guard_tower/)."""
+    need(zip_path, '%s zip' % cid)
+    payload = []
+    with zipfile.ZipFile(zip_path) as z:
+        for n in z.namelist():
+            if n.endswith('/') or n.lower() == 'manifest.json':
+                continue
+            rel = n.replace('\\', '/')
+            if map_rel is not None:
+                rel = map_rel(rel)
+            payload.append((rel, z.read(n)))
+    for must in check_files:
+        if not any(n == must for n, _ in payload):
+            sys.exit('%s zip has no %s' % (cid, must))
+    manifest = {
+        'schema': 1,
+        'id': cid,
+        'name': name,
+        'version': version,
+        'game': 'defilade',
+        'requires': list(requires),
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'uninstall': {'restore': [], 'remove': list(remove)},
+        'installed_if': list(installed_if),
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, out_name)
+    size, sha = write_zip(out, entries)
+    print('[%s] %s  %d bytes  sha256=%s  (%d files)' % (cid, out, size, sha, len(payload)))
+    return out, size, sha
+
+
+def build_lowtide(zip_path, out_dir):
+    return build_simple_mod(
+        zip_path, out_dir, 'defilade-lowtide-v%s.zip' % VERSION_LOWTIDE,
+        'lowtide', 'Low Tide — Zombie Evacuation Mode（退潮：殭屍模式）', VERSION_LOWTIDE,
+        ['defiladese'], ['mods/zombie_mode'], ['mods/zombie_mode/mod.json'],
+        ['mods/zombie_mode/mod.json', 'mods/zombie_mode/boot.gd', 'mods/zombie_mode/main.gd'])
+
+
+def _mayo_map(rel):
+    # upstream Nexus zip root is hesco_guard_tower/... (no mods/ prefix);
+    # the installed layout must be mods/hesco_guard_tower/...
+    if rel.startswith('hesco_guard_tower/'):
+        return 'mods/' + rel
+    return rel
+
+
+def build_mayodefense(zip_path, out_dir):
+    return build_simple_mod(
+        zip_path, out_dir, 'defilade-mayodefense-v%s.zip' % VERSION_MAYODEFENSE,
+        'mayodefense', 'Mayo Defense Pack — HESCO, TOW, HMG & AA Defences', VERSION_MAYODEFENSE,
+        ['defiladese'], ['mods/hesco_guard_tower'], ['mods/hesco_guard_tower/mod.json'],
+        ['mods/hesco_guard_tower/mod.json', 'mods/hesco_guard_tower/main.gd'], map_rel=_mayo_map)
+
+
+def build_megacity(zip_path, out_dir):
+    return build_simple_mod(
+        zip_path, out_dir, 'defilade-megacity-v%s.zip' % VERSION_MEGACITY,
+        'megacity', 'Urban Warfare — Mega City Generator', VERSION_MEGACITY,
+        ['defiladese'], ['mods/mega_city_generator'], ['mods/mega_city_generator/mod.json'],
+        ['mods/mega_city_generator/mod.json', 'mods/mega_city_generator/main.gd'])
+
+
+def build_smoothcam(zip_path, out_dir):
+    return build_simple_mod(
+        zip_path, out_dir, 'defilade-smoothcam-v%s.zip' % VERSION_SMOOTHCAM,
+        'smoothcam', 'Smooth Camera Rotation（平滑相机旋转）', VERSION_SMOOTHCAM,
+        ['defiladese'], ['mods/smooth_camera_rotation'], ['mods/smooth_camera_rotation/mod.json'],
+        ['mods/smooth_camera_rotation/mod.json', 'mods/smooth_camera_rotation/main.gd'])
 
 
 def update_presets(preset_path, built, release_tag, release_base):
@@ -337,6 +440,8 @@ def update_presets(preset_path, built, release_tag, release_base):
             c['size'] = size
             c['sha256'] = sha
             c['url'] = '%s/%s/%s' % (release_base.rstrip('/'), release_tag, fn)
+            if c['id'] in VERSIONS:
+                c['version'] = VERSIONS[c['id']]
             changed = True
     if changed:
         with open(preset_path, 'w', encoding='utf-8') as f:
@@ -352,8 +457,12 @@ def main():
     ap.add_argument('--zh-zip', default=os.environ.get('ZH_ZIP', DEFAULT_ZH_ZIP))
     ap.add_argument('--se-zip', default=os.environ.get('SE_ZIP', DEFAULT_SE_ZIP))
     ap.add_argument('--cheat-zip', default=os.environ.get('CHEAT_ZIP', DEFAULT_CHEAT_ZIP))
+    ap.add_argument('--lowtide-zip', default=os.environ.get('LOWTIDE_ZIP', DEFAULT_LOWTIDE_ZIP))
+    ap.add_argument('--mayo-zip', default=os.environ.get('MAYO_ZIP', DEFAULT_MAYO_ZIP))
+    ap.add_argument('--megacity-zip', default=os.environ.get('MEGACITY_ZIP', DEFAULT_MEGACITY_ZIP))
+    ap.add_argument('--smoothcam-zip', default=os.environ.get('SMOOTHCAM_ZIP', DEFAULT_SMOOTHCAM_ZIP))
     ap.add_argument('--eos-zip', default=os.environ.get('EOS_ZIP', r'D:\SteamLANTest\dl\bigwalk-eos-v1.zip'))
-    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu); default all')
+    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -389,6 +498,18 @@ def main():
     if want('cheatmenu'):
         fn, size, sha = build_cheatmenu(args.cheat_zip, args.out_dir)
         built['cheatmenu'] = (os.path.basename(fn), size, sha)
+    if want('lowtide'):
+        fn, size, sha = build_lowtide(args.lowtide_zip, args.out_dir)
+        built['lowtide'] = (os.path.basename(fn), size, sha)
+    if want('mayodefense'):
+        fn, size, sha = build_mayodefense(args.mayo_zip, args.out_dir)
+        built['mayodefense'] = (os.path.basename(fn), size, sha)
+    if want('megacity'):
+        fn, size, sha = build_megacity(args.megacity_zip, args.out_dir)
+        built['megacity'] = (os.path.basename(fn), size, sha)
+    if want('smoothcam'):
+        fn, size, sha = build_smoothcam(args.smoothcam_zip, args.out_dir)
+        built['smoothcam'] = (os.path.basename(fn), size, sha)
 
     info = {}
     for cid, (fn, size, sha) in built.items():

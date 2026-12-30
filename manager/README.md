@@ -14,8 +14,14 @@
 3. 选中游戏 → 右栏上方是核心**组件卡片**，下方是可折叠的 **`MOD（n）▾`** 区块（点标题行折叠/展开；折叠时只显示标题和数量）。每张卡片：复选框、名字、小字 `已安装/未安装 · v版本 · 大小 · 作者 · 需要 前置`、一句说明、右侧「详情」按钮（已装时还有「卸载」）。「详情」弹窗可看状态/版本/大小/作者/依赖/来源链接 + 可滚动完整说明（有「打开来源页」）。点卡片（非按钮处）= 勾选/取消。
    - `联机补丁（SteamLAN）`：SteamLAN 代理 `steam_api64.dll` + gbe_fork `steam_api64_orig.dll` + `steam_settings\`（昵称 / 机器 SteamID / 语言）+ 自动备份原版 `steam_api64.dll` → `steam_api64_valve_backup.dll` + 卸载入口。
    - `完整汉化 + 字体加粗（Defilade_zh v0.5.4）`：`hid.dll` + `defilade_zh\`；**v2.2 起优先直连上游 GitHub Release**（自动跟随上游最新版；卡片元信息显示 `上游 v0.5.4`，详情有「下载：上游优先…」行），上游访问不了/资产不对/校验失败自动**回退仓库 `components-v1` zip**，日志/状态写 `来源：上游 Minidoracat/Defilade_zh v0.5.4（直连/镜像）` 或 `上游不可用（…）→ 回退仓库组件`。
-   - MOD 区（Defilade）：`DefiladeSE — Script Extender`（v1.3.0，F9 Mod 菜单 / Mod 加载器 / **前置**）：替换 `libsentry.windows.release.x86_64.dll`（原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` + 示例 mod；`Defilade Cheat & Sandbox Menu`（v1.1.4，F10 作弊/沙盒面板）：**依赖 DefiladeSE**，勾它自动勾上/先装 DefiladeSE（黄字提示 `需要前置：DefiladeSE（已自动勾选）`）；取消 DefiladeSE 会连带取消它；仅单人/沙盒生效，在线/LAN 多人自动禁用。
-   - **v1.4 Nexus 优先**：这两个 mod 会先尝试从 Nexus Mods 下载（`设置` 里填 API Key，或环境变量 `NEXUS_API_KEY`；Nexus 取下载链接仅 Premium 账号可用）；没有 Key、超时（默认 10 秒）、失败、包校验不过都会自动回退 GitHub `components-v1`，日志/状态行会写 `来源：Nexus mod X，file Y` 或 `Nexus 失败（原因）→ 回退 GitHub 仓库…`。
+   - MOD 区（Defilade，6 个 mod；**都依赖 DefiladeSE**，勾选任意一个会自动勾上/先装 DefiladeSE，黄字提示 `需要前置：DefiladeSE（已自动勾选）`；取消 DefiladeSE 会连带取消它们）：
+     - `DefiladeSE — Script Extender`（v1.3.2，F9 Mod 菜单 / Mod 加载器 / **全部 mod 的前置**）：替换 `libsentry.windows.release.x86_64.dll`（44,544 B；原版备份 `libsentry_orig.dll`），装 `mods\DefiladeSE\` + 示例 mod；
+     - `Defilade Cheat & Sandbox Menu`（v1.2.5，F10 作弊/沙盒面板）：仅单人/沙盒/私人合作主持人生效，在线/LAN 多人自动禁用；新增 `i18n.gd`（EN/简中/韩/TR）；
+     - `Low Tide — Zombie Evacuation Mode`（v0.60.0，退潮：僵尸撤离模式 Beta）：主菜单「退潮」进入，登船登陆搜救平民并撤回船上；单人可玩，双人合作测试中（两台需同一版）；需 DefiladeSE ≥ 1.3.2；
+     - `Mayo Defense Pack — HESCO, TOW, HMG & AA Defences`（v0.16.5）：DEFENCES 标签新增 HESCO 哨塔（F7）、TOW 塔、HMG 巢、AA 炮/C-RAM、战壕顶棚；Nexus 原包根 `hesco_guard_tower/` 会自动落到 `mods\hesco_guard_tower\`；
+     - `Urban Warfare — Mega City Generator`（v1.8.0）：城市地图生成器（混合街区 / Autumn V2 / 单人与 RTS 大厅 Beta）；
+     - `Smooth Camera Rotation`（v1.3.3，平滑相机旋转）：Q/E 旋转、Shift+中键倾斜、Left Alt+Q/E 90° 转向、F7 Freecam、F9 设置。
+   - **v1.4 Nexus 优先（6 个 mod 都适用）**：先尝试从 Nexus Mods 下载（`设置` 里填 API Key，或环境变量 `NEXUS_API_KEY`；Nexus 取下载链接仅 Premium 账号可用）；没有 Key、超时（默认 10 秒）、失败、包校验不过都会自动回退 GitHub `components-v1`，日志/状态行会写 `来源：Nexus mod X，file Y` 或 `Nexus 失败（原因）→ 回退 GitHub 仓库…`。Nexus 原包无 manifest：按预设 `nexus.expect`（remap 前原始路径）校验，`nexus.remap` 按 zip 内相对路径精确映射（如 Mayo 的 54 个 `hesco_guard_tower/*` → `mods/hesco_guard_tower/*`，CheatMenu 根 `README.md` → `mods/defilade_cheat_menu/README.md`）。
 4. 点「安装所选（N）」→ 下载（带进度）→ 校验 → 先装前置（依赖按拓扑序）→ 安装 → `✓ 安装完成：… · Steam 切离线模式 → 启动游戏 → 多人游戏。`
    - **更新（v2.1，v2.2 目标版本优先用上游）**：已装组件版本（`SteamLAN_<id>.json` 的 `version`）比目标版本旧时，卡片状态变金色 `可更新 v0.5.3 → v0.5.4`（带 `upstream` 的组件目标=上游最新版，元信息 `上游 v0.5.4`）、自动勾选、按钮变「更新所选（n）」；点击 = 先按旧 manifest 卸载/还原 → 再装新版（zh 先试上游、失败回退仓库；lan/mod 同前；版本按数字点分比较 `0.5.10 > 0.5.9`）。
    已安装的卡片有「卸载」（只卸该组件，lan 还原原版 `steam_api64.dll`、DefiladeSE 还原原版 `libsentry…dll`）；**前置还被别的组件依赖时不能单独卸**（红字提示先卸依赖它的）；「全部卸载」需点两次确认（第一次变红「确认全部卸载」），按依赖逆序卸载。

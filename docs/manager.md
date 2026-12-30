@@ -312,8 +312,14 @@ SteamLAN-Manager-v1.4.exe --check-update                                    # �
 | --- | --- | --- | --- | --- |
 | `components-v1` | `defilade-lan-v1.zip` | 3,730,702 | `9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5` | defilade / `lan` |
 | `components-v1` | `defilade-zh-v0.5.2.zip` | 23,933,236 | `2a5a9cf90bc34fa50f971df38d853eff2e80307d252c59e4c44daf7642972cf0` | defilade / `zh` |
-| `components-v1` | `defilade-defiladese-v1.3.0.zip` | 85,170 | `3735b10d77a6f9aa0a869912e3ff55e6236d3e70e2a1aa28f06eb7851eb6ca80` | defilade / `defiladese` |
-| `components-v1` | `defilade-cheatmenu-v1.1.4.zip` | 45,595 | `fc3bf62fa20a46372fc1650caf8619081b9e490ce3ebdeafcb6868b45e83bdfa` | defilade / `cheatmenu` |
+| `components-v1` | `defilade-defiladese-v1.3.0.zip` | 85,170 | `3735b10d77a6f9aa0a869912e3ff55e6236d3e70e2a1aa28f06eb7851eb6ca80` | defilade / `defiladese`（旧版保留） |
+| `components-v1` | `defilade-cheatmenu-v1.1.4.zip` | 45,595 | `fc3bf62fa20a46372fc1650caf8619081b9e490ce3ebdeafcb6868b45e83bdfa` | defilade / `cheatmenu`（旧版保留） |
+| `components-v1` | `defilade-defiladese-v1.3.2.zip` | 90,763 | `312838f6f687e25f0005d7f59451d5150aa02aa234b683b27e446274e69824fb` | defilade / `defiladese`（当前，v2.2 数据更新） |
+| `components-v1` | `defilade-cheatmenu-v1.2.5.zip` | 84,943 | `e9e4e9d3193ed00855fd456c6466ca85840b304cfbb9c586e523593a095de190` | defilade / `cheatmenu`（当前） |
+| `components-v1` | `defilade-lowtide-v0.60.0.zip` | 33,542,376 | `8191ff16a157ad2c4366c86acecfc39643a7c23cdf881ab1fdd0674a5b725f2b` | defilade / `lowtide` |
+| `components-v1` | `defilade-mayodefense-v0.16.5.zip` | 78,869,363 | `9975f0b9666e7a03c95677534340f4e89d119e3a1d1141fe18f8d12687162c14` | defilade / `mayodefense` |
+| `components-v1` | `defilade-megacity-v1.8.0.zip` | 33,611 | `f459eedb4f9d8855f05b88dafa12529a867d4b05f4485bd24960bd07dbe53375` | defilade / `megacity` |
+| `components-v1` | `defilade-smoothcam-v1.3.3.zip` | 33,099 | `a25002851831a602285ee57d76cc9681b0cbe105a23c1cef6835137e22122932` | defilade / `smoothcam` |
 | `components-v1` | `bigwalk-eos-v1.zip` | 716,891 | `e0585854154bb781ebf59c461e48f3656f900812763320efd55cf0f3c7d018c2` | bigwalk / `eos` |
 | `components-v1` | `bigwalk-steam-v1.zip` | 3,586,163 | `15e77c45d9679391a9365cc7912abef63ac26c043cd8a7cde57e1ded040b38bc` | bigwalk / `steam` |
 
@@ -336,10 +342,16 @@ SteamLAN-Manager-v1.4.exe --check-update                                    # �
   - `docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE`
   - `backup`: `libsentry.windows.release.x86_64.dll` → `libsentry_orig.dll`；`uninstall.restore`: `libsentry_orig.dll` → `libsentry.windows.release.x86_64.dll`；`uninstall.remove`: `mods/DefiladeSE`、`mods/example_tactical_tweaks`、`docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE`
   - 来源：GitHub `P3LAYModding/DefiladeSE` v1.3.0（MIT，作者 P3LAYModding / DefiladeSE Team）。zip 与上游一致，只多了 `manifest.json`。
-- `defilade-cheatmenu-v1.1.4.zip`（3 个 payload 文件 + manifest，由 `build_components.py --only cheatmenu` 从 `defilade-cheatmenu-v1.1.4.zip` 重打包）：
-  - `mods/defilade_cheat_menu/{main.gd,mod.json,README.md}`（上游包根目录的 README.md 移进 mod 目录）
+- `defilade-cheatmenu-v1.1.4.zip`（旧版保留）；当前 `defilade-cheatmenu-v1.2.5.zip`（4 个 payload 文件 + manifest，由 `build_components.py --only cheatmenu` 从 Nexus 原包重打包）：
+  - `mods/defilade_cheat_menu/{main.gd,i18n.gd,mod.json,README.md}`（上游包根目录的 README.md 移进 mod 目录；v1.2.5 新增 i18n.gd）
   - `uninstall.remove`: `mods/defilade_cheat_menu`；`requires`: `["defiladese"]`
-  - 来源：Nexus Mods <https://www.nexusmods.com/defilade/mods/1>（Defilade Tactical Cheat & Sandbox Menu v1.1.4，作者 P3LAY / DefiladeSE Team；第三方 mod，**如作者要求可下架**）。仅单人/沙盒生效，在线/LAN 多人自动禁用。
+  - 来源：Nexus Mods <https://www.nexusmods.com/defilade/mods/1>（Defilade Tactical Cheat & Sandbox Menu v1.2.5，作者 DefiladeSE Team；第三方 mod，**如作者要求可下架**）。仅单人/沙盒生效，在线/LAN 多人自动禁用。
+- 4 个新 mod（v2.2 数据更新，2026-12-30；`manager/build_components.py --only lowtide,mayodefense,megacity,smoothcam`，详见 §20）：
+  - `defilade-lowtide-v0.60.0.zip`：`mods/zombie_mode/**`（244 个 payload 文件），`uninstall.remove`: `mods/zombie_mode`；`requires`: `["defiladese"]`
+  - `defilade-mayodefense-v0.16.5.zip`：`mods/hesco_guard_tower/**`（54 个 payload 文件；Nexus 原包根目录是 `hesco_guard_tower/`，重打包时映射到 `mods/hesco_guard_tower/`），`uninstall.remove`: `mods/hesco_guard_tower`；`requires`: `["defiladese"]`
+  - `defilade-megacity-v1.8.0.zip`：`mods/mega_city_generator/**`（3 个 payload 文件），`uninstall.remove`: `mods/mega_city_generator`；`requires`: `["defiladese"]`
+  - `defilade-smoothcam-v1.3.3.zip`：`mods/smooth_camera_rotation/**`（3 个 payload 文件），`uninstall.remove`: `mods/smooth_camera_rotation`；`requires`: `["defiladese"]`
+  - 来源均为 Nexus Mods（mods 338 / 216 / 167 / 119；第三方 mod，如作者要求可下架）。
 - `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`（Big Walk，payload 按游戏目录全路径存成 `Big Walk_Data/Plugins/x86_64/...`，由 `bigwalk/build_components.py` 生成）：
   - `eos`：`EOSSDK-Win64-Shipping.dll` = EOS-Reimagined 分叉（1,573,376 B，sha256 `9c69abc9…`）+ `eosr-version.txt`；`backup` 原版到 `EOSSDK-Win64-Shipping_valve_backup.dll`；`installed_if` = `eosr-version.txt`
   - `steam`：`steam_api64.dll` = gbe_fork（同 `defilade/lan`，`4946d19c…`）+ `steam_settings/{steam_appid.txt=1478500, steam_interfaces.txt}`；`generate` `steam_settings/configs.user.ini`；`backup` 原版到 `steam_api64_valve_backup.dll`
@@ -602,12 +614,17 @@ SteamLAN-Manager-v1.3.exe --radmin-install  [--dir <installDir>]
 
 | id | 名字 | 版本 | 作者 / 来源 | 大小 | 依赖 | 卸载 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `defiladese` | DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器） | 1.3.0 | P3LAY（P3LAYModding）；<https://github.com/P3LAYModding/DefiladeSE>（MIT） | 85,170 B zip | 无 | 还原 `libsentry.windows.release.x86_64.dll`（`libsentry_orig.dll` 备份），删 `mods/DefiladeSE`、`mods/example_tactical_tweaks`、`docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE` |
-| `cheatmenu` | Defilade Cheat & Sandbox Menu（F10 作弊 / 沙盒面板） | 1.1.4 | P3LAY / DefiladeSE Team；<https://www.nexusmods.com/defilade/mods/1>（第三方 mod，如作者要求可下架） | 45,595 B zip | `["defiladese"]` | 删 `mods/defilade_cheat_menu` |
+| `defiladese` | DefiladeSE — Script Extender（F9 Mod 菜单 / Mod 加载器） | 1.3.2 | P3LAY（P3LAYModding）；<https://github.com/P3LAYModding/DefiladeSE>（MIT） | 90,763 B zip | 无 | 还原 `libsentry.windows.release.x86_64.dll`（`libsentry_orig.dll` 备份），删 `mods/DefiladeSE`、`mods/example_tactical_tweaks`、`docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE` |
+| `cheatmenu` | Defilade Cheat & Sandbox Menu（F10 作弊 / 沙盒面板） | 1.2.5 | DefiladeSE Team；<https://www.nexusmods.com/defilade/mods/1>（第三方 mod，如作者要求可下架） | 84,943 B zip | `["defiladese"]` | 删 `mods/defilade_cheat_menu` |
+| `lowtide` | Low Tide — Zombie Evacuation Mode（退潮：殭屍模式） | 0.60.0 | WEIK3；<https://www.nexusmods.com/defilade/mods/338> | 33,542,376 B zip | `["defiladese"]` | 删 `mods/zombie_mode` |
+| `mayodefense` | Mayo Defense Pack — HESCO, TOW, HMG & AA Defences | 0.16.5 | Mayo；<https://www.nexusmods.com/defilade/mods/216> | 78,869,363 B zip | `["defiladese"]` | 删 `mods/hesco_guard_tower` |
+| `megacity` | Urban Warfare — Mega City Generator | 1.8.0 | Nexus Mods（Urban warfare）；<https://www.nexusmods.com/defilade/mods/167> | 33,611 B zip | `["defiladese"]` | 删 `mods/mega_city_generator` |
+| `smoothcam` | Smooth Camera Rotation（平滑相机旋转） | 1.3.3 | Nexus Mods（Smooth Camera Rotation）；<https://www.nexusmods.com/defilade/mods/119> | 33,099 B zip | `["defiladese"]` | 删 `mods/smooth_camera_rotation` |
 
-- 资产在 Release `components-v1`：`defilade-defiladese-v1.3.0.zip`（85,170 B，sha256 `3735b10d…`）、`defilade-cheatmenu-v1.1.4.zip`（45,595 B，sha256 `fc3bf62f…`）；由 `manager/build_components.py --only defiladese,cheatmenu --update-presets` 重打包（见 §5）。
-- `defiladese`：替换根目录 `libsentry.windows.release.x86_64.dll`（原版 1,666,561 B 自动备份为 `libsentry_orig.dll`；DefiladeSE 原生引导会加载并链回原版 Sentry）；装 `mods/DefiladeSE/{core,ui}` 与示例 mod `mods/example_tactical_tweaks`；`installed_if = ["libsentry_orig.dll", "mods/DefiladeSE/core/DefiladeSE.gd"]`。
-- `cheatmenu`：`mods/defilade_cheat_menu/{main.gd,mod.json,README.md}`（上游 zip 根目录 `README.md` 放进了 mod 目录）；`installed_if = ["mods/defilade_cheat_menu/main.gd", "mods/defilade_cheat_menu/mod.json"]`。仅单人 / 沙盒生效；在线 / LAN 多人会自动锁定禁用（写进卡片说明与详情）。
+- 当前资产在 Release `components-v1`：`defilade-defiladese-v1.3.2.zip`、`defilade-cheatmenu-v1.2.5.zip`、`defilade-lowtide-v0.60.0.zip`、`defilade-mayodefense-v0.16.5.zip`、`defilade-megacity-v1.8.0.zip`、`defilade-smoothcam-v1.3.3.zip`（旧 `v1.3.0` / `v1.1.4` 资产保留不删）；由 `manager/build_components.py --only defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam --update-presets` 重打包（见 §5、§20）。
+- `defiladese`：替换根目录 `libsentry.windows.release.x86_64.dll`（v1.3.2 为 44,544 B；原版 1,666,561 B 自动备份为 `libsentry_orig.dll`；DefiladeSE 原生引导会加载并链回原版 Sentry）；装 `mods/DefiladeSE/{core,ui}` 与示例 mod `mods/example_tactical_tweaks`；`installed_if = ["libsentry_orig.dll", "mods/DefiladeSE/core/DefiladeSE.gd"]`。
+- `cheatmenu`：`mods/defilade_cheat_menu/{main.gd,i18n.gd,mod.json,README.md}`（上游 zip 根目录 `README.md` 放进了 mod 目录；v1.2.5 新增 `i18n.gd`）；`installed_if = ["mods/defilade_cheat_menu/main.gd", "mods/defilade_cheat_menu/mod.json"]`。仅单人 / 沙盒 / 私人合作主持人生效；在线 / LAN 多人会自动锁定禁用（写进卡片说明与详情）。
+- 4 个新 mod 均为 `kind: "mod"`、`requires: ["defiladese"]`，Nexus 块见 §20；`lowtide` 装 `mods/zombie_mode/**`（244 文件），`mayodefense` 装 `mods/hesco_guard_tower/**`（54 文件，Nexus 原包根目录 `hesco_guard_tower/` 经 `nexus.remap` 精确映射），`megacity` 装 `mods/mega_city_generator/**`（3 文件），`smoothcam` 装 `mods/smooth_camera_rotation/**`（3 文件）。
 - 原有 `lan` / `zh` 的 `id`/`name`/`version`/`url`/`size`/`sha256`/`installed_if` 不变，只补了 `author`/`page`/`details` 展示字段；`defilade.json` 里两者 `description` 缩短为一行卡片文案，完整说明在 `details`。
 
 ### 9.2 界面：核心组件区 + 可折叠 MOD 区块 + 组件详情
@@ -1378,3 +1395,40 @@ dist\SteamLAN-Manager-v2.0.exe  = stub（118,272 B）
   - **sync 工具**：对 preset 副本调用 `update_preset(..., '0.5.99', 123, 'a'*64)` → 只改 name/version/url/size/sha256(+details)，`upstream` 块完全相等（`upstream_equal: True`，`expect: ['hid.dll','defilade_zh/VERSION']`）。
   - 正版目录 `D:\SteamLibrary\steamapps\common\Defilade` 未做任何写入（只从它硬链 exe/pck 到测试副本；测试副本及临时文件测后删除）。
 - 未验证：真实上游发布一个 >0.5.4 的新 tag 后的自动更新（用假上游 atom v0.5.6 验证了查询/刷新路径，未下载不存在的新包）；上游 zip 结构变化（缺 `hid.dll`/`VERSION`）时 `expect` 失败回退（逻辑与 Nexus 的 `expect` 相同，未造真包）；`STEAMLAN_UPSTREAM_BASE` 用 HTTP URL（只测了本地目录）；管理器更新 pill 在刷新后出现（`StartUpdateCheck(force=true)` 代码路径已接，未用假 `latest.json` 9.9 截图）；真实 `api.github.com` 直连兜底成功（本机直连 403、镜像 200，未在有配额的 IP 上直连成功）；`mirror_url` 之外的其它镜像前缀对 api.github.com 未逐个实测（只测 gh-proxy.com/gh-proxy.org 200）。
+
+## 20. v2.2 数据更新：DefiladeSE 1.3.2 / CheatMenu 1.2.5 + 4 个新 mod（2026-12-30）
+
+> 不涉及 C# / EXE / `manager/latest.json`（版本仍 2.2）；只改 `presets/defilade.json`、`manager/build_components.py`、`components-v1` 资产、文档。6 个 Nexus 官方原包（登录后 Manual 下载，未改动）在 `D:\SteamLANTest\dl\nexus\`；重打包后的组件 zip 在 `dist/` 并上传到 `components-v1`（旧 `v1.3.0`/`v1.1.4` 资产保留）。
+
+### 20.1 新/更新组件与资产
+
+| id | 版本 | Nexus | Nexus 原包 | components-v1 资产 | 大小 | sha256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `defiladese` | 1.3.2 | mods/3 | `mods_003_defiladese_latest.zip` (88,694 B) | `defilade-defiladese-v1.3.2.zip` | 90,763 | `312838f6f687e25f0005d7f59451d5150aa02aa234b683b27e446274e69824fb` |
+| `cheatmenu` | 1.2.5 | mods/1 | `mods_001_cheatmenu_latest.zip` (83,958 B) | `defilade-cheatmenu-v1.2.5.zip` | 84,943 | `e9e4e9d3193ed00855fd456c6466ca85840b304cfbb9c586e523593a095de190` |
+| `lowtide` | 0.60.0 | mods/338 | `mods_338_low_tide.zip` (33,008,716 B) | `defilade-lowtide-v0.60.0.zip` | 33,542,376 | `8191ff16a157ad2c4366c86acecfc39643a7c23cdf881ab1fdd0674a5b725f2b` |
+| `mayodefense` | 0.16.5 | mods/216 | `mods_216_mayo_defense_pack.zip` (77,259,594 B) | `defilade-mayodefense-v0.16.5.zip` | 78,869,363 | `9975f0b9666e7a03c95677534340f4e89d119e3a1d1141fe18f8d12687162c14` |
+| `megacity` | 1.8.0 | mods/167 | `mods_167_urban_warfare.zip` (32,949 B) | `defilade-megacity-v1.8.0.zip` | 33,611 | `f459eedb4f9d8855f05b88dafa12529a867d4b05f4485bd24960bd07dbe53375` |
+| `smoothcam` | 1.3.3 | mods/119 | `mods_119_smooth_camera_rotation.zip` (32,461 B) | `defilade-smoothcam-v1.3.3.zip` | 33,099 | `a25002851831a602285ee57d76cc9681b0cbe105a23c1cef6835137e22122932` |
+
+- 构建命令：`python manager\build_components.py --only defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam --update-presets`（rc=0）；新增参数 `--se-zip/--cheat-zip/--lowtide-zip/--mayo-zip/--megacity-zip/--smoothcam-zip`（默认 `D:\SteamLANTest\dl\nexus\*`）；`--update-presets` 回填每个 built 组件的 `size`/`sha256`/`url`/`version`（`VERSIONS` 表）。
+- `defiladese` 1.3.2：`libsentry.windows.release.x86_64.dll` 44,544 B（旧 1.3.0 为 39,424 B）；manifest 的 backup/uninstall/installed_if 同前（`libsentry_orig.dll` 备份/还原、`mods/DefiladeSE`、`mods/example_tactical_tweaks`、`docs/MODDER_SDK_GUIDE.md`、`README.md`、`LICENSE`）。
+- `cheatmenu` 1.2.5：`mods/defilade_cheat_menu/{main.gd,i18n.gd,mod.json,README.md}`（根 `README.md` remap 进 mod 目录；新增 `i18n.gd` 40,393 B）。
+- 4 个新 mod 均 `kind:"mod"`、`requires:["defiladese"]`；`installed_if` 为 `mods/<dir>/mod.json`；`nexus.expect` 是**解压后的原始 zip 路径**（管理器先 `ResolveNexusRoot` 校验 expect，再 `BuildRawManifest` 按 `remap` 精确改路径）：
+  - `lowtide`（mod 338）：`mods/zombie_mode/**`（244 文件，boot.gd 入口）；expect `mods/zombie_mode/{mod.json,boot.gd,main.gd}`；无 remap；uninstall 删 `mods/zombie_mode`。
+  - `mayodefense`（mod 216）：Nexus 原包根 `hesco_guard_tower/**`（54 文件）；expect `hesco_guard_tower/{mod.json,main.gd}`；`nexus.remap` 54 条逐文件映射 `hesco_guard_tower/<rel>` → `mods/hesco_guard_tower/<rel>`；GitHub 兜底 zip 里 payload 已直接在 `mods/hesco_guard_tower/**`；uninstall 删 `mods/hesco_guard_tower`。
+  - `megacity`（mod 167）：`mods/mega_city_generator/**`（mod.json/main.gd/README.txt）；expect `mods/mega_city_generator/{mod.json,main.gd}`。
+  - `smoothcam`（mod 119）：`mods/smooth_camera_rotation/**`（mod.json/main.gd/README.txt）；expect `mods/smooth_camera_rotation/{mod.json,main.gd}`。
+- 4 个新 mod 的 `name`/`description`/`details` 从 zip 内 `mod.json`/`README` 写清玩法、热键（Low Tide 主菜单「退潮」/撤离规则；Mayo DEFENCES 标签、F7 HESCO、TOW 放置 R 旋转；Mega City Dense/Packed、RTS 大厅 APPLY TO LOBBY；Smooth Camera Q/E、Left Alt+Q/E 90°、F7 Freecam、F9 设置），并保留「需 DefiladeSE / 下载优先 Nexus 失败回退仓库 zip」说明。
+
+### 20.2 装进正版 Defilade 目录（2026-12-30）
+
+命令（本地 presets + 本地 dist 资产，避免拉远端；`STEAMLAN_PRESETS_BASE=D:\Code\SteamLAN\presets`、`STEAMLAN_ASSETS_BASE=D:\Code\SteamLAN\dist`）：
+
+```
+dist\SteamLAN-Manager-v2.2.exe --install --dir D:\SteamLibrary\steamapps\common\Defilade --components defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam
+```
+
+- 结果 rc=0（约 2.6 s）：旧 `defiladese 1.3.0` / `cheatmenu 1.1.4` 走 `PrepareUpdate` 先卸载/还原旧版再装新版；4 个新 mod 自动按 `requires` 排在 `defiladese` 之后；日志每条 `Nexus 未配置 API Key → 使用 GitHub 仓库：…` → `已安装：…（来源：GitHub 仓库）` → `安装完成` / `OK`。
+- 装后核对：`SteamLAN_{defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam}.json` 的 `version` = `1.3.2 / 1.2.5 / 0.60.0 / 0.16.5 / 1.8.0 / 1.3.3`（`source=github`，`requires` 后 4 个为 `["defiladese"]`）；`mods/` 下 `DefiladeSE`(4 文件)、`defilade_cheat_menu`(4，含 `i18n.gd`)、`example_tactical_tweaks`(2)、`zombie_mode`(244)、`hesco_guard_tower`(54)、`mega_city_generator`(3)、`smooth_camera_rotation`(3)，游戏根目录**没有**误落 `hesco_guard_tower/`；`libsentry.windows.release.x86_64.dll` 44,544 B（sha256 `4dcc402795f83e68e78d444374bbd26c5b4e13b5010fe1314adbe0cadffe422a`）、`libsentry_orig.dll` 仍为原版 1,666,560 B（sha256 `ffe77c03e570968b34f0302503927bad00912e9fe2ce52b46b8c65080199d7c8`）；`SteamLAN_安装信息.txt` `version=2.2`、`components=lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam`；`SteamLAN_lan.json` / `SteamLAN_zh.json` 字节未变（sha256 仍 `b46e00de…` / `918e4682…`）。
+- 未做/未验证：没有启动游戏做运行时验证（按主人要求）；没有真实 Nexus Premium API Key，所以 6 个 mod 的 Nexus 下载路径（`files.json → download_link.json` + `expect`/`remap`）未实跑（本机安装走本地 GitHub zip 回退路径；216 的 `remap` 54 条按管理器 `BuildRawManifest` 的精确匹配规则生成/核对，`expect` 在 remap 前校验原包 `hesco_guard_tower/` 路径）。
