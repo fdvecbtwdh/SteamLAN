@@ -906,10 +906,10 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 国内直连不了 GitHub 时，所有走 GitHub 的访问（拉 `presets/index.json` + `presets/<id>.json` + `presets/tools.json`、拉 `manager/latest.json`、下载组件 zip（预设 `url` / `mirror_url`）、下载管理器更新 exe、Radmin VPN 的 GitHub 镜像）都自动按顺序尝试：
 
 1. **直连**（`raw.githubusercontent.com` / `github.com` / `githubusercontent` 等）；
-1b. **GitLab 镜像（v2.5，直连之后第一备选源）**：仓库 raw 文件 → `https://gitlab.com/steamlan/SteamLAN/-/raw/main/<path>`；Release 附件 → `https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/<tag>/<file>`；
-2. 上次成功的镜像（同一会话记住上次成功的源，下次优先；但不会抢到直连/GitLab 前面）；
-3. **前缀式镜像**（`prefix_mirrors`）：把原始 GitHub URL 整个接在前缀后面，例如 `https://gh-proxy.com/https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip`；raw 与 release 附件都适用；
-4. **raw CDN 模板**（`raw_cdns`，只用于仓库 raw 文件，不能下 release 附件）：模板 + 仓库内路径，例如 `https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/presets/defilade.json`（另有 fastly / gcore）。
+2. **GitLab 镜像（v2.5，直连之后第一备选源）**：仓库 raw 文件 → `https://gitlab.com/steamlan/SteamLAN/-/raw/main/<path>`；Release 附件 → `https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/<tag>/<file>`；`mirrors.json` 拉取候选同理（GitHub 直连 → GitLab → 前缀镜像 → raw CDN，另把 GitLab raw 作为兜底候选）；
+3. 上次成功的镜像（同一会话记住上次成功的源，下次优先；但不会抢到直连/GitLab 前面）；
+4. **前缀式镜像**（`prefix_mirrors`）：把原始 GitHub URL 整个接在前缀后面，例如 `https://gh-proxy.com/https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip`；raw 与 release 附件都适用；
+5. **raw CDN 模板**（`raw_cdns`，只用于仓库 raw 文件，不能下 release 附件）：模板 + 仓库内路径，例如 `https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/presets/defilade.json`（另有 fastly / gcore）。
 
 每个源带短超时（文本 6 秒、下载连接 8 秒、直连 12/30 秒）；失败、超时、返回错误页都换下一个源。**校验不变**：下载组件/安装包/更新 exe 时每个候选下载完都过 `size` + `sha256`，不符就删文件换下一个源；都失败时报错里列出每个源的结果（简短，如 `直连：…；gh-proxy.com 镜像：…`）。文本请求失败时 `presets`/`tools`/`latest` 的错误也会列每条源的结果；成功时界面/日志显示实际来源（GUI 顶部 `· 来自 gh-proxy.com 镜像`；安装日志 `来源：gh-proxy.com 镜像（下载：…）`；CLI `[presets] mirror=gh-proxy.com 镜像` / `[update] mirror=…`）。
 
@@ -955,7 +955,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 | 关闭（只直连） | `"github_mirror":"off"` | 只直连 GitHub，不走镜像 |
 | 自定义前缀 | `"github_mirror":"custom"` + `"github_mirror_custom":"https://.../"` | 只走这个前缀（失败再试直连） |
 
-设置对话框里还显示当前生效方式与镜像列表来源（内置默认 / mirrors.json）。测试钩子（环境变量）：`STEAMLAN_MIRROR_MODE`（auto/off/custom，覆盖设置）、`STEAMLAN_MIRROR_CUSTOM`、`STEAMLAN_GH_DIRECT_BLOCK=1`（模拟直连被墙，跳过所有直连候选）、`STEAMLAN_MIRROR_PREFIXES`（逗号分隔的前缀列表覆盖）。
+设置对话框里还显示当前生效方式与镜像列表来源（内置默认 / mirrors.json）。测试钩子（环境变量）：`STEAMLAN_MIRROR_MODE`（auto/off/custom，覆盖设置）、`STEAMLAN_MIRROR_CUSTOM`、`STEAMLAN_GH_DIRECT_BLOCK=1`（模拟直连被墙，跳过所有直连候选）、`STEAMLAN_MIRROR_PREFIXES`（逗号分隔的前缀列表覆盖）、`STEAMLAN_GITLAB_RAW_BASE` / `STEAMLAN_GITLAB_PACKAGE_URL`（v2.5：覆盖 GitLab 地址，可指向不可用 host 验证旧兜底）、`STEAMLAN_UPDATE_ONLY_MIRROR=1`（v2.5：自更新下载跳过 `url` 只走 `mirror_url`）。
 
 ### 12.4 验证记录（2026-12-28，v1.6，最终构建 `7c331e2b…`，本机走系统代理）
 
@@ -1487,3 +1487,68 @@ dist\SteamLAN-Manager-v2.2.exe --install --dir D:\SteamLibrary\steamapps\common\
   - 回归：无溢出（折叠态）无滚动条；`--analyse` 正常；未改 presets/组件资产。
 - 未验证：真实物理鼠标滚轮/拖动（锁屏环境用 PostMessage 验证）；详情子按钮真实弹窗点击（同 v2.3，仅核对滚动后梯形按钮 rect/可见性 + 截图）；150% DPI 下离屏位图逐像素外观（按物理像素 1:1 贴回，逻辑同 125%）。
 - 截图：`docs/v2.4-modlist-scroll.png`、`docs/v2.4-modlist-bottom.png`、`docs/v2.4-modlist-toggled.png`、`docs/v2.4-modlist-collapsed.png`。
+
+## 23. v2.5：GitLab 成为直连之后的第一备选源（镜像仓库 + Generic Package Registry）
+
+> 2026-12-31。GitHub 直连失败/超时后**先走 GitLab**，仍失败才走原来的 `gh-proxy.com` 等前缀镜像 / jsDelivr raw CDN；旧兜底顺序保持可用。
+
+### 23.1 GitLab 资源
+
+- 公开镜像仓库：`https://gitlab.com/steamlan/SteamLAN`（GitLab project id `90940117`，匿名 raw 可读，UTF-8）
+  - 仓库 raw 模板：`https://gitlab.com/steamlan/SteamLAN/-/raw/main/<path>`（例如 `presets/index.json`、`manager/latest.json`、`manager/mirrors.json`）
+- 公开组件包（Generic Package Registry，匿名 GET 可下）：`https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/<tag>/<file>`
+  - `pkg = steamlan`；`ver/tag` = GitHub Release tag（`components-v1` 的 16 个组件资产；管理器 exe 用 `v2.5` / `v2.4` / `v2.3`）
+  - 上传格式：`PUT` 同一 URL + `PRIVATE-TOKEN`；token 来自 env `GITLAB_TOKEN` 或 `D:\SteamLANTest\gitlab_token.txt`（**不提交仓库/文档/报告**，脚本/管理器也不打印 token）
+- `manager/latest.json` 的 `mirror_url` = `https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/v2.5/SteamLAN-Manager-v2.5.exe`；`url` 仍是 GitHub Release。
+
+### 23.2 管理器改动（`manager/ManagerGui.cs`）
+
+- `GitHubMirror` 新增内置默认（与 `manager/mirrors.json` 的 `gitlab` 块一致；拉不到 mirrors.json 时用内置，`EnsureLoaded()` 也把 GitLab raw 加入拉 mirrors.json 的候选：GitHub 直连 → GitLab → 前缀镜像 → raw CDN）：
+  - `gitlab.raw_base = https://gitlab.com/steamlan/SteamLAN/-/raw/main/`
+  - `gitlab.package_url = https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/{tag}/{file}`
+- URL 映射（`Expand()`）：
+  - 仓库 raw（`raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main/<path>`、`github.com/fdvecbtwdh/SteamLAN/raw/main/<path>`，含仓库根）→ `raw_base + path`；
+  - Release 附件（`github.com/fdvecbtwdh/SteamLAN/releases/download/<tag>/<file>`）→ `package_url` 替换 `{tag}` / `{file}`；
+  - 其它 GitHub URL（如上游 Minidoracat 仓库）不生成 GitLab 候选，行为不变。
+- 展开顺序（`auto`）：**直连 → GitLab → 上次成功的其它镜像 → 前缀镜像 → raw CDN**；`lastGood` 不会再抢到直连/GitLab 前面（GitLab 成功时它本来就在直连后第一项）。`custom`：自定义前缀 → 直连 → GitLab；`off`：只直连（不走 GitLab/镜像）。
+- 标签：`SourceLabel()` 对 `gitlab.com` 返回 `GitLab 直连`（安装日志 `来源：GitLab 直连（下载：…）`；CLI `[presets] mirror=GitLab 直连`、`[update] mirror=GitLab 直连`）。
+- 自更新：`UpdateClient.DownloadVerified` 仍走 `PresetClient.DownloadToFile`（同一套逐候选下载 + `size`/`sha256` 校验 + 替换），`url` 为 GitHub Release 时 GitHub 不可达会自动落到 GitLab 候选；`mirror_url` 直接是 GitLab Generic Package。新增 CLI `--download-update [--out <file>]`（验证用，输出 `[update-download] source=… used=… last=… mirror=… size=… sha256=…`）与测试钩子 `STEAMLAN_UPDATE_ONLY_MIRROR=1`（跳过 `url` 只用 `mirror_url`）。
+- 测试钩子：`STEAMLAN_GITLAB_RAW_BASE` / `STEAMLAN_GITLAB_PACKAGE_URL`（覆盖 GitLab 地址，可指向不可用 host 验证旧兜底）。
+- 版本 2.4 → 2.5：`build_manager.py VERSION`、`Core.Version`、`manager/latest.json`（v2.5 url/size/sha256/notes/mirror_url）、`manager/mirrors.json`、README / `manager/README.md` / 本节。
+
+### 23.3 `tools/mirror_to_gitlab.py`（幂等同步 GitHub → GitLab）
+
+```powershell
+# 默认 --what all、--tags components-v1,v2.5,v2.4,v2.3（token：env GITLAB_TOKEN 或 D:\SteamLANTest\gitlab_token.txt）
+python tools\mirror_to_gitlab.py --what all
+python tools\mirror_to_gitlab.py --what packages --tags components-v1,v2.5
+python tools\mirror_to_gitlab.py --what git
+python tools\mirror_to_gitlab.py --dry-run
+```
+
+- packages：`gh release view` 取 GitHub 资产列表（失败回退 GitHub API）→ 逐个 `HEAD`/`Range GET` 检查 GitLab 是否已有（已有跳过，幂等）→ 缺的下载（HTTPS + Range 断点续传，`--gh-proxy` / `STEAMLAN_GH_PROXY` / `HTTPS_PROXY` 仅用于 GitHub 下载；GitLab 上传直连）→ `PUT` 到 Generic Package Registry；校验下载 size；`--force` 可重传。
+- git：`git push https://oauth2:<token>@gitlab.com/steamlan/SteamLAN.git HEAD:refs/heads/main --tags`（token 只在命令行 URL 中，不写入 `.git/config`，输出里脱敏）；`--source-ref` 可指定推送 ref。
+- `--what packages` 上传了：`components-v1` 全部 16 个资产 + `v2.5` / `v2.4` / `v2.3` 管理器 exe。`--what git` 推了 main + 全部 tags。
+
+### 23.4 验证记录（2026-12-31，v2.5 = 128,512 B / sha256 `0cb3124be5d09ef3d9df97d574c23330f331885d379ecb4ca6f297f60054437b`）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 243,712 B → payload 100,866 B → stub 128,512 B / `0cb3124b…`）→ `dist\SteamLAN-Manager-v2.5.exe`；`--version` rc=0 → `SteamLAN Manager v2.5`；`--analyse --dir D:\SteamLANTest\defilade_gl_v25 --json` rc=0（`ok: true`）。
+- 匿名 curl（无 token，`--noproxy '*'`）：
+  - `GET https://gitlab.com/steamlan/SteamLAN/-/raw/main/presets/index.json` → HTTP 200，128 B，`text/plain; charset=utf-8`；
+  - `GET .../manager/latest.json` → 200，803 B（version 2.5 / size 128512 / sha256 `0cb3124b…` / mirror_url GitLab v2.5）；`GET .../manager/mirrors.json` → 200，1362 B；
+  - `GET https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/components-v1/defilade-lan-v1.zip` → 200，3,730,702 B，sha256 `9fa31b8b91aed6ad70e33f66048632bfb83bc528c1b4bf3fe98c0eea5ada1da5`（与 `presets/defilade.json` 一致）；lowtide/mayodefense 匿名 HEAD 也是 200 且 Content-Length 与预设一致（33,542,376 / 78,869,363）；
+  - `GET …/packages/generic/steamlan/v2.5/SteamLAN-Manager-v2.5.exe` → 200，128,512 B，sha256 `0cb3124be5d09ef3d9df97d574c23330f331885d379ecb4ca6f297f60054437b`。
+- 管理器（`STEAMLAN_GH_DIRECT_BLOCK=1`，不设 `STEAMLAN_PROXY`）：
+  - `--scan` rc=0：`[presets] source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ count=5`、`[presets] mirror=GitLab 直连`（5 个预设：defilade/bigwalk/pz/drg/hoi4；旧游戏扫描正常）；
+  - `--check-update` rc=0：`[update] source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ current=2.5 latest=2.5 newer=0`、`[update] mirror=GitLab 直连`、`[update] OK`；
+  - 组件安装（副本 `D:\SteamLANTest\defilade_gl_v25`，`--install --dir … --components lan --game defilade`）rc=0：下载 3.6 MB（sha256/size 校验通过，zip 来自 GitLab Generic Package），日志 `来源：GitLab 直连（下载：联机补丁（SteamLAN））`、`已安装…`、`[install] OK`；
+- 自更新路径（`--download-update`）：
+  - GitHub `url`（`STEAMLAN_PROXY=http://127.0.0.1:7890`，无 block）rc=0：`source=https://raw.githubusercontent.com/…/main`、`used=https://github.com/…/releases/download/v2.5/SteamLAN-Manager-v2.5.exe`、`last=直连`、`mirror=0`、128512 B / sha256 `0cb3124b…`、`OK`；
+  - 模拟 GitHub 不可达（`STEAMLAN_GH_DIRECT_BLOCK=1`，不设代理）`--download-update` rc=0：`source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/`、`used=https://github.com/…/releases/download/v2.5/SteamLAN-Manager-v2.5.exe`、`last=GitLab 直连`、`mirror=1`、128512 B / sha256 `0cb3124b…`、`OK`（`url` 的 GitHub Release 地址经 GitLab Generic Package 候选实际下载）；
+  - 只用 `mirror_url`（`STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_UPDATE_ONLY_MIRROR=1`）`--download-update` rc=0：`source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/`、`used=https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/v2.5/SteamLAN-Manager-v2.5.exe`、`mirror=1`、128512 B / sha256 `0cb3124b…`、`OK`；
+- 反方向（GitLab 不可达 → 旧兜底）：
+  - `STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_GITLAB_RAW_BASE=https://127.0.0.1:1/raw/ --scan` rc=0：`[presets] source=https://gh-proxy.com/https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main count=5`、`[presets] mirror=gh-proxy.com 镜像`；
+  - `STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_GITLAB_PACKAGE_URL=https://127.0.0.1:1/pkg/{tag}/{file} --install … --components lan`（副本 `defilade_gl_rev`）rc=0：`来源：gh-proxy.com 镜像（下载：联机补丁（SteamLAN））`、`[install] OK`；
+- 镜像设置模式照常：`STEAMLAN_MIRROR_MODE=off`（+代理）`--check-update` rc=0 → 只用 GitHub 直连（`source=https://raw.githubusercontent.com/…`，无 mirror 行）；`STEAMLAN_MIRROR_MODE=custom STEAMLAN_MIRROR_CUSTOM=https://gh-proxy.com/ STEAMLAN_GH_DIRECT_BLOCK=1 --check-update` rc=0 → `source=https://gh-proxy.com/…`、`mirror=gh-proxy.com 镜像`。
+- GitHub / GitLab 同步：`git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main` rc=0（`a973fe2..a47e38c` → `…6188670` → 本节 docs 提交）；`gh release create v2.5 dist\SteamLAN-Manager-v2.5.exe` rc=0（asset 128,512 B / `0cb3124b…`，`gh release upload --clobber` 更新为最终构建）；`python tools\mirror_to_gitlab.py --what git` rc=0（GitLab main `6188670` + 全部 tags，`refs/heads/main` 新建）；`--what packages` rc=0：`components-v1` 16/16（首轮 7 跳过 + 9 上传，failed=0）、`v2.5/v2.4/v2.3` 3/3 上传；再跑一次 `--tags components-v1,v2.5,v2.4,v2.3` → `total=19 uploaded=0 skipped=19 failed=0`（幂等）。
+- 未验证：真实被墙网络下的端到端体验（本机用 `STEAMLAN_GH_DIRECT_BLOCK=1` + 直连 GitLab 验证）；GitLab 不可达时的超时行为只验证了连接被拒（`127.0.0.1:1`），没模拟 GitLab 慢速/半途断流；管理器 GUI 自更新点击流程未重跑（用同一 `UpdateClient.DownloadVerified` 逻辑的 `--download-update` CLI 验证下载+校验，替换/重启路径与 v1.4-v2.4 相同，未改）；历史管理器 exe `v2.1`-`v1.x` 未上传 GitLab（只传了 v2.3/v2.4/v2.5）；`radmin-vpn` 与用户输入等其它资产不在 GitLab（Release 附件映射只覆盖本仓库 tag 资产；Radmin 官网/镜像路径保持原样）。
