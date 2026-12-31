@@ -46,6 +46,10 @@
 //                          test hooks: override the Nexus API base URL / timeout (default 10000 ms)
 //   STEAMLAN_UPDATE_BASE   base URL or local directory with manager/latest.json (or latest.json)
 //   STEAMLAN_UPDATE_DISABLE=1  do not check for a manager update at startup
+//   STEAMLAN_UPDATE_ONLY_MIRROR=1  test hook: skip latest.json "url" and use "mirror_url"
+//   STEAMLAN_GITLAB_RAW_BASE / STEAMLAN_GITLAB_PACKAGE_URL
+//                          test hooks: override the built-in GitLab mirror addresses
+//                          (e.g. point them at an unreachable host to test old fallbacks)
 //   STEAMLAN_RADMIN_STATE  test hook: "notinstalled" hides an existing install from detection
 //   STEAMLAN_RADMIN_OFFICIAL_URL / STEAMLAN_RADMIN_MIRROR_URL
 //                          test hooks: override the Radmin VPN download URLs (local path or URL)
@@ -97,7 +101,7 @@ namespace SteamLAN
             Core.CleanupOldExe();
             bool scan = false, install = false, uninstall = false;
             bool radminStatus = false, radminInstall = false, radminDownload = false;
-            bool showVersion = false, checkUpdate = false, analyse = false, json = false;
+            bool showVersion = false, checkUpdate = false, updateDownload = false, analyse = false, json = false;
             bool tryFlow = false, dryRun = false, savePreset = false;
             string dir = null, nick = null, game = null, comps = null, outPath = null, appid = null;
             string method = null, componentZip = null, targetDir = null, gameName = null;
@@ -113,6 +117,7 @@ namespace SteamLAN
                 else if (al == "--radmin-download") radminDownload = true;
                 else if (al == "--version") showVersion = true;
                 else if (al == "--check-update") checkUpdate = true;
+                else if (al == "--download-update") updateDownload = true;
                 else if (al == "--analyse" || al == "--analyze") analyse = true;
                 else if (al == "--try") tryFlow = true;
                 else if (al == "--dry-run") dryRun = true;
@@ -157,6 +162,33 @@ namespace SteamLAN
                 catch (Exception ex)
                 {
                     Console.WriteLine("[update] ERROR: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            if (updateDownload)
+            {
+                try
+                {
+                    string usrc, uerr;
+                    UpdateInfo ui = UpdateClient.Load(out usrc, out uerr);
+                    if (ui == null) throw new Exception(uerr ?? "检查更新失败");
+                    string dest = outPath;
+                    if (string.IsNullOrEmpty(dest))
+                        dest = Path.Combine(Path.GetTempPath(), "SteamLAN-Manager-v" + ui.Version + ".exe");
+                    string usedUrl; bool usedMirror;
+                    UpdateClient.DownloadVerified(ui, dest, null, out usedUrl, out usedMirror);
+                    Console.WriteLine("[update-download] source=" + usrc + " version=" + ui.Version +
+                                      " used=" + usedUrl + " last=" + PresetClient.LastDownloadSource +
+                                      " mirror=" + (usedMirror ? "1" : "0") +
+                                      " size=" + new FileInfo(dest).Length + " sha256=" + Core.Sha256Hex(dest) +
+                                      " dest=" + dest);
+                    Console.WriteLine("[update-download] OK");
+                    return 0;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("[update-download] ERROR: " + ex.Message);
                     return 1;
                 }
             }
@@ -1322,8 +1354,9 @@ namespace SteamLAN
             if (u.Size <= 0 || !IsSha256Hex(u.Sha256))
                 throw new Exception("更新信息缺少有效的 size / sha256，拒绝下载");
             List<string> urls = new List<string>();
-            if (!string.IsNullOrEmpty(u.Url)) urls.Add(u.Url);
-            if (!string.IsNullOrEmpty(u.MirrorUrl) && !string.Equals(u.MirrorUrl, u.Url, StringComparison.OrdinalIgnoreCase)) urls.Add(u.MirrorUrl);
+            bool onlyMirror = string.Equals(Environment.GetEnvironmentVariable("STEAMLAN_UPDATE_ONLY_MIRROR"), "1", StringComparison.Ordinal);
+            if (!onlyMirror && !string.IsNullOrEmpty(u.Url)) urls.Add(u.Url);
+            if (!string.IsNullOrEmpty(u.MirrorUrl) && (onlyMirror || !string.Equals(u.MirrorUrl, u.Url, StringComparison.OrdinalIgnoreCase))) urls.Add(u.MirrorUrl);
             if (urls.Count == 0) throw new Exception("更新信息缺少下载地址");
             string lastErr = null;
             for (int i = 0; i < urls.Count; i++)
@@ -1338,7 +1371,7 @@ namespace SteamLAN
                     if (!string.Equals(sha, u.Sha256, StringComparison.OrdinalIgnoreCase))
                         throw new Exception("sha256 不一致（期望 " + u.Sha256 + "，实际 " + sha + "）");
                     usedUrl = url;
-                    usedMirror = i > 0 || (PresetClient.LastDownloadSource != "直连" && PresetClient.LastDownloadSource != "本地");
+                    usedMirror = onlyMirror || i > 0 || (PresetClient.LastDownloadSource != "直连" && PresetClient.LastDownloadSource != "本地");
                     return;
                 }
                 catch (Exception ex)
@@ -1493,12 +1526,18 @@ namespace SteamLAN
             "https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
             "https://gcore.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/",
         };
+        // v2.5: GitLab mirror (public project steamlan/SteamLAN + Generic Package
+        // Registry).  It is the first fallback right after GitHub direct; the
+        // built-in values below are also written to manager/mirrors.json.
+        public const string DefaultGitLabRawBase = "https://gitlab.com/steamlan/SteamLAN/-/raw/main/";
+        public const string DefaultGitLabPackageUrl = "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/{tag}/{file}";
 
         public class Candidate
         {
-            public string Label = "";   // e.g. "直连", "gh-proxy.com 镜像"
+            public string Label = "";   // e.g. "直连", "GitLab 直连", "gh-proxy.com 镜像"
             public string Url = "";
             public bool Direct;
+            public bool GitLab;
             public string Source = "";  // "" for direct, else the prefix/template
         }
 
@@ -1506,6 +1545,8 @@ namespace SteamLAN
         static bool _listTried;
         static string[] _prefixes = DefaultPrefixes;
         static string[] _rawCdns = DefaultRawCdns;
+        static string _gitlabRawBase = DefaultGitLabRawBase;
+        static string _gitlabPackageUrl = DefaultGitLabPackageUrl;
         static string _lastGood = "";      // Source of the last mirror that worked this session
         public static string ListInfo = "内置默认";
 
@@ -1575,6 +1616,23 @@ namespace SteamLAN
             try { return new Uri(url).Host; } catch { return url; }
         }
 
+        public static string GitLabRawBase()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_GITLAB_RAW_BASE");
+            string v = !string.IsNullOrEmpty(e) && e.Trim().Length > 0 ? e.Trim() : _gitlabRawBase;
+            if (!IsHttp(v)) return DefaultGitLabRawBase;
+            return v.EndsWith("/") ? v : v + "/";
+        }
+
+        public static string GitLabPackageUrl()
+        {
+            string e = Environment.GetEnvironmentVariable("STEAMLAN_GITLAB_PACKAGE_URL");
+            string v = !string.IsNullOrEmpty(e) && e.Trim().Length > 0 ? e.Trim() : _gitlabPackageUrl;
+            if (!IsHttp(v) || v.IndexOf("{tag}", StringComparison.Ordinal) < 0 || v.IndexOf("{file}", StringComparison.Ordinal) < 0)
+                return DefaultGitLabPackageUrl;
+            return v;
+        }
+
         static bool IsGitHubUrl(string url)
         {
             if (string.IsNullOrEmpty(url)) return false;
@@ -1632,6 +1690,18 @@ namespace SteamLAN
             if (p2.Count == 0 && c2.Count == 0) throw new Exception("mirrors.json 没有可用镜像");
             if (p2.Count > 0) _prefixes = p2.ToArray();
             if (c2.Count > 0) _rawCdns = c2.ToArray();
+            // v2.5: optional gitlab block { raw_base, package_url }; missing/invalid
+            // entries keep the built-in GitLab defaults.
+            Dictionary<string, object> gl = JsonHelp.DictAt(d, "gitlab");
+            if (gl != null)
+            {
+                string rb = (JsonHelp.Str(gl, "raw_base") ?? "").Trim();
+                string pu = (JsonHelp.Str(gl, "package_url") ?? "").Trim();
+                if (IsHttp(rb)) _gitlabRawBase = rb.EndsWith("/") ? rb : rb + "/";
+                if (IsHttp(pu) && pu.IndexOf("{tag}", StringComparison.Ordinal) >= 0 &&
+                    pu.IndexOf("{file}", StringComparison.Ordinal) >= 0)
+                    _gitlabPackageUrl = pu;
+            }
         }
 
         // Try to read the latest mirror list from manager/mirrors.json (any reachable
@@ -1654,9 +1724,11 @@ namespace SteamLAN
                 if (mode == "custom")
                 {
                     if (cp.Length > 0) urls.Add(new KeyValuePair<string, string>(HostLabel(cp) + " 镜像", cp + RepoRootUrl + "/" + rel));
+                    urls.Add(new KeyValuePair<string, string>("GitLab 直连", GitLabRawBase() + rel));
                 }
                 else if (mode != "off")
                 {
+                    urls.Add(new KeyValuePair<string, string>("GitLab 直连", GitLabRawBase() + rel));
                     foreach (string p in DefaultPrefixes) urls.Add(new KeyValuePair<string, string>(HostLabel(p) + " 镜像", p + RepoRootUrl + "/" + rel));
                     foreach (string t in DefaultRawCdns) urls.Add(new KeyValuePair<string, string>(HostLabel(t) + " 镜像", t + rel));
                 }
@@ -1687,8 +1759,60 @@ namespace SteamLAN
             return _prefixes;
         }
 
-        // Expand a URL into ordered candidates: direct -> (last good mirror) ->
-        // prefix mirrors -> raw CDN templates (repo raw files only).
+        // tag + file for a GitHub release asset URL of fdvecbtwdh/SteamLAN
+        // (https://github.com/fdvecbtwdh/SteamLAN/releases/download/<tag>/<file>)
+        static bool ReleaseAsset(string url, out string tag, out string file)
+        {
+            tag = null; file = null;
+            try
+            {
+                Uri u = new Uri(url);
+                string h = u.Host.ToLowerInvariant();
+                if (h == "www.github.com") h = "github.com";
+                if (h != "github.com") return false;
+                string[] p = u.AbsolutePath.TrimStart('/').Split(new char[] { '/' }, 6);
+                if (p.Length < 6) return false;
+                if (!string.Equals(p[0], "fdvecbtwdh", StringComparison.OrdinalIgnoreCase)) return false;
+                if (!string.Equals(p[1], "SteamLAN", StringComparison.OrdinalIgnoreCase)) return false;
+                if (!string.Equals(p[2], "releases", StringComparison.OrdinalIgnoreCase)) return false;
+                if (!string.Equals(p[3], "download", StringComparison.OrdinalIgnoreCase)) return false;
+                if (p[4].Length == 0 || p[5].Length == 0) return false;
+                tag = Uri.UnescapeDataString(p[4]);
+                file = Uri.UnescapeDataString(p[5]);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // v2.5: GitLab mirror candidate for a GitHub URL (null when not mapped):
+        //   repo raw file        -> raw_base + <path>
+        //   repo release asset   -> package_url with {tag}/{file} filled in
+        static Candidate GitLabCandidate(string url, string path)
+        {
+            Candidate c = new Candidate();
+            c.Label = "GitLab 直连";
+            c.GitLab = true;
+            c.Source = "gitlab:" + GitLabRawBase();
+            if (path != null)
+            {
+                c.Url = GitLabRawBase() + path;
+                return c;
+            }
+            string tag, file;
+            if (ReleaseAsset(url, out tag, out file))
+            {
+                c.Url = GitLabPackageUrl()
+                    .Replace("{tag}", Uri.EscapeDataString(tag))
+                    .Replace("{file}", Uri.EscapeDataString(file));
+                return c;
+            }
+            return null;
+        }
+
+        // Expand a URL into ordered candidates (v2.5):
+        //   auto:   direct -> GitLab -> (last good non-GitLab mirror) -> prefix mirrors -> raw CDNs
+        //   custom: custom prefix -> direct -> GitLab
+        //   off:    direct only
         public static List<Candidate> Expand(string url)
         {
             List<Candidate> r = new List<Candidate>();
@@ -1708,6 +1832,7 @@ namespace SteamLAN
             }
             EnsureLoaded();
             string path = RepoRawPath(url);
+            Candidate gl = GitLabCandidate(url, path);
             List<Candidate> mirrors = new List<Candidate>();
             if (mode == "custom")
             {
@@ -1742,22 +1867,29 @@ namespace SteamLAN
             {
                 all.AddRange(mirrors);
                 if (!DirectBlocked()) all.Add(direct);
+                if (gl != null) all.Add(gl);
             }
             else
             {
                 if (!DirectBlocked()) all.Add(direct);
+                if (gl != null) all.Add(gl);
                 all.AddRange(mirrors);
             }
             if (all.Count == 0) all.Add(direct);
-            if (!string.IsNullOrEmpty(_lastGood))
+            // last good mirror preference never jumps ahead of direct or GitLab:
+            // it is inserted right after them (a successful GitLab is already there).
+            if (mode != "custom" && !string.IsNullOrEmpty(_lastGood))
             {
-                for (int i = 1; i < all.Count; i++)
+                int keep = 0;
+                while (keep < all.Count && (all[keep].Direct || all[keep].GitLab)) keep++;
+                for (int i = Math.Max(keep, 1); i < all.Count; i++)
                 {
-                    if (all[i].Source == _lastGood)
+                    if (!all[i].GitLab && all[i].Source == _lastGood)
                     {
                         Candidate c = all[i];
                         all.RemoveAt(i);
-                        all.Insert(0, c);
+                        int at = Math.Min(keep, all.Count);
+                        all.Insert(at, c);
                         break;
                     }
                 }
@@ -1798,7 +1930,7 @@ namespace SteamLAN
                 string cp = CustomPrefix();
                 return cp.Length > 0 ? "自定义前缀：" + cp : "自定义前缀（未填写，等同自动）";
             }
-            return "自动：直连优先，失败/超时自动走镜像（gh-proxy.com 等；" + ListInfo + "）";
+            return "自动：直连优先，失败/超时先走 GitLab，再走镜像（gh-proxy.com 等；" + ListInfo + "）";
         }
     }
 
@@ -1872,6 +2004,7 @@ namespace SteamLAN
             {
                 string h = new Uri(baseStr).Host.ToLowerInvariant();
                 if (h == "raw.githubusercontent.com" || h == "github.com") return "GitHub 直连";
+                if (h == "gitlab.com" || h.EndsWith(".gitlab.com", StringComparison.Ordinal)) return "GitLab 直连";
                 if (baseStr.IndexOf("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     baseStr.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0)
                     return h + " 镜像";
@@ -2445,7 +2578,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.4";
+        public const string Version = "2.5";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 

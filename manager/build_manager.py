@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the thin-client SteamLAN Manager exe (v2.4) as a compressed loader stub.
+"""Build the thin-client SteamLAN Manager exe (v2.5) as a compressed loader stub.
 
-Output: dist/SteamLAN-Manager-v2.4.exe  (self-extracting stub, ~115-130 KB;
+Output: dist/SteamLAN-Manager-v2.5.exe  (self-extracting stub, ~115-130 KB;
 no payload from presets/components is embedded - those still come from the
 GitHub repo / Release assets at runtime).
 
@@ -37,7 +37,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-VERSION = '2.4'
+VERSION = '2.5'
 
 DEFAULT_OUT = os.path.join(REPO, 'dist', 'SteamLAN-Manager-v%s.exe' % VERSION)
 DEFAULT_CSC = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'

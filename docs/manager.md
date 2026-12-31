@@ -906,7 +906,8 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 国内直连不了 GitHub 时，所有走 GitHub 的访问（拉 `presets/index.json` + `presets/<id>.json` + `presets/tools.json`、拉 `manager/latest.json`、下载组件 zip（预设 `url` / `mirror_url`）、下载管理器更新 exe、Radmin VPN 的 GitHub 镜像）都自动按顺序尝试：
 
 1. **直连**（`raw.githubusercontent.com` / `github.com` / `githubusercontent` 等）；
-2. 上次成功的镜像（同一会话记住上次成功的源，下次优先）；
+1b. **GitLab 镜像（v2.5，直连之后第一备选源）**：仓库 raw 文件 → `https://gitlab.com/steamlan/SteamLAN/-/raw/main/<path>`；Release 附件 → `https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/<tag>/<file>`；
+2. 上次成功的镜像（同一会话记住上次成功的源，下次优先；但不会抢到直连/GitLab 前面）；
 3. **前缀式镜像**（`prefix_mirrors`）：把原始 GitHub URL 整个接在前缀后面，例如 `https://gh-proxy.com/https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/defilade-lan-v1.zip`；raw 与 release 附件都适用；
 4. **raw CDN 模板**（`raw_cdns`，只用于仓库 raw 文件，不能下 release 附件）：模板 + 仓库内路径，例如 `https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/presets/defilade.json`（另有 fastly / gcore）。
 
@@ -917,7 +918,11 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 ```json
 {
   "schema": 1,
-  "updated": "2026-12-28",
+  "updated": "2026-12-31",
+  "gitlab": {
+    "raw_base": "https://gitlab.com/steamlan/SteamLAN/-/raw/main/",
+    "package_url": "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/{tag}/{file}"
+  },
   "prefix_mirrors": [
     "https://gh-proxy.com/", "https://gh-proxy.org/", "https://fastgit.cc/",
     "https://ghproxy.imciel.com/", "https://github.ednovas.xyz/",
@@ -933,6 +938,7 @@ DefiladeSE / Cheat & Sandbox Menu 这类第三方 mod 的「第一来源」是 N
 
 | 字段 | 说明 |
 | --- | --- |
+| `gitlab` | v2.5：`raw_base`（仓库 raw 模板，路径直接拼在后面；空路径=仓库根）与 `package_url`（Generic Package 模板，`{tag}` / `{file}` 替换）；直连之后最先尝试。缺省/非法时用 exe 内置同值 |
 | `prefix_mirrors` | 前缀式镜像（`前缀 + 原始 GitHub URL`）；列表顺序 = 尝试顺序。只接受 http(s) |
 | `raw_cdns` | 仓库 raw 文件的 CDN 模板（`模板 + 仓库内相对路径`，如 `presets/defilade.json`、`manager/latest.json`）；只用于仓库 raw 文件，不用于 release 附件 |
 | `schema` / `updated` | 记录用 |

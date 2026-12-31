@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.4",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.4/SteamLAN-Manager-v2.4.exe",
-  "mirror_url": "",
-  "size": 127488,
-  "sha256": "496887cd03f39f5003a8034b326d52c83550f7b4c4ae8801fa0813d32375fadb",
-  "notes": "v2.4：修复 v2.3 右侧列表裁剪不干净（.NET TextRenderer 是 GDI，不遵守 Graphics.SetClip，卡片文字漏到状态行上）——右侧可滚动内容先画到 _rRightView 尺寸的离屏 Bitmap 再 1:1 DrawImageUnscaled 贴回，背景/文字/对号都被真正裁剪；滚动条/命中/按钮可见性/MOD 折叠逻辑同 v2.3。",
+  "version": "2.5",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.5/SteamLAN-Manager-v2.5.exe",
+  "mirror_url": "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/v2.5/SteamLAN-Manager-v2.5.exe",
+  "size": 128512,
+  "sha256": "f3a44087b04bdedba7b076fe97a1e5cd644caf3ece807d2973e4cfb72395a3d7",
+  "notes": "v2.5：GitLab 镜像成为直连 GitHub 之后的第一备选源——仓库 raw（gitlab.com/steamlan/SteamLAN）与 Release 资产（GitLab Generic Package Registry）都在直连失败/超时后优先尝试，再回退 gh-proxy/jsDelivr；新增 tools/mirror_to_gitlab.py 幂等同步脚本；管理器 CLI 新增 --download-update（自更新下载验证）。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }
