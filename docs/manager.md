@@ -1552,3 +1552,70 @@ python tools\mirror_to_gitlab.py --dry-run
 - 镜像设置模式照常：`STEAMLAN_MIRROR_MODE=off`（+代理）`--check-update` rc=0 → 只用 GitHub 直连（`source=https://raw.githubusercontent.com/…`，无 mirror 行）；`STEAMLAN_MIRROR_MODE=custom STEAMLAN_MIRROR_CUSTOM=https://gh-proxy.com/ STEAMLAN_GH_DIRECT_BLOCK=1 --check-update` rc=0 → `source=https://gh-proxy.com/…`、`mirror=gh-proxy.com 镜像`。
 - GitHub / GitLab 同步：`git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main` rc=0（`a973fe2..a47e38c` → `…6188670` → 本节 docs 提交）；`gh release create v2.5 dist\SteamLAN-Manager-v2.5.exe` rc=0（asset 128,512 B / `0cb3124b…`，`gh release upload --clobber` 更新为最终构建）；`python tools\mirror_to_gitlab.py --what git` rc=0（GitLab main `6188670` + 全部 tags，`refs/heads/main` 新建）；`--what packages` rc=0：`components-v1` 16/16（首轮 7 跳过 + 9 上传，failed=0）、`v2.5/v2.4/v2.3` 3/3 上传；再跑一次 `--tags components-v1,v2.5,v2.4,v2.3` → `total=19 uploaded=0 skipped=19 failed=0`（幂等）。
 - 未验证：真实被墙网络下的端到端体验（本机用 `STEAMLAN_GH_DIRECT_BLOCK=1` + 直连 GitLab 验证）；GitLab 不可达时的超时行为只验证了连接被拒（`127.0.0.1:1`），没模拟 GitLab 慢速/半途断流；管理器 GUI 自更新点击流程未重跑（用同一 `UpdateClient.DownloadVerified` 逻辑的 `--download-update` CLI 验证下载+校验，替换/重启路径与 v1.4-v2.4 相同，未改）；历史管理器 exe `v2.1`-`v1.x` 未上传 GitLab（只传了 v2.3/v2.4/v2.5）；`radmin-vpn` 与用户输入等其它资产不在 GitLab（Release 附件映射只覆盖本仓库 tag 资产；Radmin 官网/镜像路径保持原样）。
+
+## 24. v2.6：手动选择下载节点（下载源）
+
+> 2026-12-31。设置里的「GitHub 加速镜像」三态扩成「**下载节点 / 下载源**」列表：16 个选项（自动 / 关闭只直连 / GitHub 直连 / GitLab / 8 个前缀镜像 / 3 个 jsDelivr raw CDN / 自定义前缀），数据驱动（`manager/mirrors.json` + 内置默认），改列表不用重发 EXE。
+
+### 24.1 节点、展开顺序与回退
+
+- 新增 `GitHubMirror.NodeOption{Key,Label,Kind,Url}` 与 `GitHubMirror.Nodes()`：`EnsureLoaded()` 拉到的 `mirrors.json`（`prefix_mirrors` / `raw_cdns` / `gitlab`）优先，失败用内置默认（与文件一致）；当前已保存但已不在列表里的节点也会追加显示，不会"丢选择"。
+- 节点 key（也是 `settings.json` 的 `download_node` 取值）：`auto`（默认）/ `off`（只直连，旧「关闭」）/ `direct`（GitHub 直连）/ `gitlab` / `prefix:<url>` / `cdn:<url>` / `custom`。
+- 短标签：`GitHub 直连`、`GitLab`、前缀取 host（`gh-proxy.com`、`gh-proxy.org`、`fastgit.cc`、`ghproxy.imciel.com`、`github.ednovas.xyz`、`tvv.tw`、`xsadwsd.kdns.fr`、`gh.gh-proxy.cn`）、raw CDN 取 `jsDelivr (cdn)` / `jsDelivr (fastly)` / `jsDelivr (gcore)`、`自定义前缀`。
+- `GitHubMirror.Expand(url)` 顺序（v2.6）：
+
+| download_node | 候选顺序 |
+| --- | --- |
+| `auto` | 直连 → GitLab → 上次成功源 → 前缀镜像（`mirrors.json` 顺序）→ raw CDN（仅仓库 raw 文件） |
+| `off` | 只直连（与旧 `github_mirror=off` 相同） |
+| `direct` | 直连 → GitLab → 上次成功源 → 前缀 → CDN（直连被 `STEAMLAN_GH_DIRECT_BLOCK=1` 屏蔽时自动从 GitLab 开始） |
+| `gitlab` | GitLab（raw + Generic Package）→ 直连 → 上次成功源 → 前缀 → CDN |
+| `prefix:<url>` | 所选前缀 → 直连 → GitLab → 上次成功源 → 其它前缀 → CDN（重复项去重） |
+| `cdn:<url>` | 所选 raw CDN（**仅仓库 raw 文件**）→ 直连 → GitLab → 上次成功源 → 前缀 → 其它 CDN |
+| `custom` | 自定义前缀 → 直连 → GitLab → 上次成功源 → 前缀 → CDN |
+
+- 选中节点一律**只排第一、失败自动回退**（没有「只用所选节点不回退」开关）；`raw CDN` 选中时非仓库 raw 文件（Release 资产 / 其它 GitHub 仓库 URL）自动跳过该节点、直接走默认顺序，不会因此失败（已用 `--download-update` 验证：`cdn:` 节点下 release 资产落到 GitLab）。
+- 选中节点同样作用于拉 `mirrors.json` 本身（`EnsureLoaded()` 改为复用 `Expand(RepoRootUrl)`，再补 `github.com/.../raw/main` 直连）；`RepoBases()`（presets / tools / latest）走同一套。`presets/tools.json` 走 `RepoBases()`；Radmin 的 `url` 是官网（非 GitHub，不受节点影响），`mirror_url`（GitHub Release）走 `Expand`。
+- `SourceLabel()` 对 jsDelivr 改为 `jsDelivr (cdn|fastly|gcore) 镜像`（原来是 host），CLI `[presets] mirror=` / `[update] mirror=` 与安装日志 `来源：…` 都显示实际用的源；`LastDownloadSource` 不变。
+
+### 24.2 设置持久化与兼容
+
+- `%APPDATA%\SteamLAN\settings.json` 新键 `download_node`（值见 24.1）；`custom` 复用现有 `github_mirror_custom` 存前缀。
+- `SaveNode(node, custom)`：`auto` 删 `download_node` 与 `github_mirror`；`off`/`custom` 同步写旧 `github_mirror`（`custom` 还写 `github_mirror_custom`）；`prefix:`/`cdn:`/`gitlab`/`direct` 写 `download_node` 并删 `github_mirror`（旧版 exe 读会按 auto）。保留旧签名 `SaveSettings(mode, custom)` 转发到 `SaveNode`。
+- 读取优先级 `GitHubMirror.Node()`：`STEAMLAN_MIRROR_NODE` 环境变量 → `STEAMLAN_MIRROR_MODE` 环境变量（旧钩子）→ settings `download_node` → settings `github_mirror`（旧三态）→ `auto`。旧设置无需迁移即可读；非法 `download_node` 回落到旧 `github_mirror`。
+- 旧三态语义保持：`github_mirror=off` 只直连；`github_mirror=custom` + `github_mirror_custom=…` 先自定义前缀；`auto`/缺省 = 默认顺序。
+- 测试钩子：`STEAMLAN_MIRROR_NODE`（`auto` / `off` / `direct` / `gitlab` / `prefix:<url>` / `cdn:<url>` / `custom`，接受裸 http(s) URL 当作 prefix）；旧 `STEAMLAN_MIRROR_MODE` / `STEAMLAN_MIRROR_CUSTOM` / `STEAMLAN_MIRROR_PREFIXES` / `STEAMLAN_GH_DIRECT_BLOCK` / `STEAMLAN_GITLAB_RAW_BASE` / `STEAMLAN_GITLAB_PACKAGE_URL` 全部保留。
+- 版本 2.5 → 2.6：`manager/build_manager.py VERSION`、`Core.Version`、`manager/latest.json`（v2.6 / size / sha256 / mirror_url = GitLab Generic Package v2.6）、`manager/mirrors.json`（note 更新）。
+
+### 24.3 设置对话框（`SettingsDialog`）
+
+- 标题改为「设置 · Nexus API Key / 下载节点（下载源）」；对话框 560×640 逻辑像素（原 560×470），Nexus Key 区不变。
+- 节点列表 2 列 × 8 行（每项 250×24，`FlatButton`，选中 = 金色 Accent），行按 `Nodes()` 顺序：自动（推荐）/ 关闭（只直连）/ GitHub 直连 / GitLab / 8 个前缀镜像 / jsDelivr (cdn) / jsDelivr (fastly) / jsDelivr (gcore) / 自定义前缀。超过 16 项时列表可滚轮滚动（`OnMouseWheel` + 每个按钮的 `MouseWheel`），滚动到当前选中行。
+- 底部 `当前：…` 说明由 `GitHubMirror.DescribeNode(key)` 生成（选 `自定义前缀` 时显示输入框，默认 `https://gh-proxy.com/`；保存前校验非空并补 `https://` / 尾部 `/`）。
+- 保存写 `download_node` +（`custom` 时）自定义前缀，提示「设置已保存（Nexus API Key + 下载节点）」/「设置已保存（下载节点；Nexus API Key 未修改）」。
+- 截图：`docs/v2.6-settings-download-node.png`（节点列表，选中 `gh-proxy.com`）。
+
+### 24.4 验证记录（2026-12-31，v2.6）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 247,808 B → payload 102,718 B → stub 130,560 B / sha256 `410e69d949331edc78e2c8e637c978f0d8ff16cfa8bc1c738309e92d166a14e1`）→ `dist\SteamLAN-Manager-v2.6.exe`；`--version` rc=0 → `SteamLAN Manager v2.6`；`--analyse --dir D:\SteamLANTest\defilade_gl_v25 --json` rc=0（`"ok": true`）。
+- 设置界面/持久化（临时 harness 编译 `ManagerGui.cs` 打开真实 `SettingsDialog`，点选 `gh-proxy.com` → 保存）：`settings={"download_node":"prefix:https://gh-proxy.com/"}`；截图 `docs/v2.6-settings-download-node.png`（700×800，125% DPI，16 个节点 2 列 8 行，`gh-proxy.com` 高亮）。
+- 选节点 → `--check-update` / `--scan`（`STEAMLAN_GH_DIRECT_BLOCK=1`，不设代理）：
+  - `download_node=prefix:https://gh-proxy.com/`：`[update] source=https://gh-proxy.com/https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main …`、`[update] mirror=gh-proxy.com 镜像`、rc=0；
+  - `STEAMLAN_MIRROR_NODE=prefix:https://gh-proxy.org/`：`[presets] source=https://gh-proxy.org/… count=5`、`[presets] mirror=gh-proxy.org 镜像`、rc=0；
+  - `STEAMLAN_MIRROR_NODE=gitlab`：`[presets] source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ count=5`、`[presets] mirror=GitLab 直连`、rc=0；
+  - `STEAMLAN_MIRROR_NODE=cdn:https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/`：`[presets] source=https://fastly.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/ count=5`、`[presets] mirror=jsDelivr (fastly) 镜像`、rc=0。
+- 旧设置/旧钩子兼容：
+  - `{"github_mirror":"off"}`（不 block）`--check-update` rc=0 → `source=https://raw.githubusercontent.com/…`，无 mirror 行（只直连）；
+  - `{"github_mirror":"custom","github_mirror_custom":"https://gh-proxy.com/"}` + block `--scan` rc=0 → `source=https://gh-proxy.com/…`、`mirror=gh-proxy.com 镜像`；
+  - 迁移优先级：`{"download_node":"gitlab","github_mirror":"off"}` + block `--check-update` rc=0 → GitLab；`{"download_node":"bogus","github_mirror":"off"}` → 落到旧 `off` 只直连；`{}` + block → GitLab；
+  - `STEAMLAN_MIRROR_MODE=off`（不 block）`--check-update` rc=0 → 只用直连（无 mirror 行）；`STEAMLAN_MIRROR_MODE=custom STEAMLAN_MIRROR_CUSTOM=https://gh-proxy.org/` + block `--scan` rc=0 → `source=https://gh-proxy.org/…`；`STEAMLAN_MIRROR_MODE=off` + `STEAMLAN_MIRROR_NODE=gitlab` + block → 节点钩子优先，走 GitLab。
+- 组件 zip（`D:\SteamLANTest\defilade_gl_v25`，block=1）：`--uninstall --components lan` rc=0 → `--install --components lan`：
+  - `STEAMLAN_MIRROR_NODE=prefix:https://gh-proxy.org/` rc=0，日志 `来源：gh-proxy.org 镜像（下载：联机补丁（SteamLAN））`、`[install] OK`；
+  - `STEAMLAN_MIRROR_NODE=gitlab` rc=0，日志 `来源：GitLab 直连（下载：联机补丁（SteamLAN））`、`[install] OK`。
+- 自更新下载（`--download-update --out …`，block=1）：
+  - `prefix:https://gh-proxy.com/` rc=0：`source=https://gh-proxy.com/…`、`last=gh-proxy.com 镜像`、`mirror=1`、128512 B / sha256 `0cb3124b…`（当时 latest 仍 v2.5）；
+  - `cdn:https://cdn.jsdelivr.net/gh/fdvecbtwdh/SteamLAN@main/` rc=0：`source=https://cdn.jsdelivr.net/…`（raw 走所选 CDN），Release 资产自动跳过 CDN → `last=GitLab 直连`、`mirror=1`、128512 B / `0cb3124b…`；
+  - `gitlab` rc=0：`source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/`、`last=GitLab 直连`、`mirror=1`、128512 B / `0cb3124b…`。
+- tools / Radmin（block=1，`STEAMLAN_MIRROR_NODE=gitlab`）：`--radmin-download --out …` rc=0：`[tools] source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ count=1 tool=radmin-vpn …`，官网下载 55,371,080 B / sha256 `717A8714…` 校验通过、`[radmin] OK`（Radmin 官网非 GitHub 不走节点；`mirror_url` 走 `Expand`）。
+- GitHub / GitLab 同步：`git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main` rc=0；`gh release create v2.6 dist\SteamLAN-Manager-v2.6.exe`；`python tools\mirror_to_gitlab.py --what all`（`--tags components-v1,v2.6,v2.5,v2.4,v2.3`）rc=0 → packages `new=0 failed=0`，GitLab main 与 raw `presets/latest.json` / `manager/latest.json` 与 main 一致。详见下方实测补充。
+- 未验证：真实被墙网络下的端到端体验（用 `STEAMLAN_GH_DIRECT_BLOCK=1` + 真实镜像/GitLab 验证）；节点列表滚动（>16 项）只用代码审查（当前 mirrors.json 正好 16 项 = 8 行）；「只用所选节点不回退」未实现（按任务说明会回退）；GitLab 节点在 GitLab 自身不可达时的表现沿用 v2.5（会回退直连/前缀/CDN）。

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "updated": "2026-12-31",
-  "note": "Mirror fallback list for SteamLAN Manager (built-in defaults in ManagerGui.cs match this file). v2.5: gitlab (public mirror repo + Generic Package Registry for release assets) is tried FIRST right after GitHub direct. raw_base: GitLab raw base for repo files (path appended; empty path = repo root). package_url: {tag} = GitHub release tag, {file} = asset file name. prefix_mirrors: prefix + original GitHub URL (raw / release download / github.com raw). raw_cdns: repo-root templates for raw files (path appended; GitHub repo files only, NOT release assets). Update this file on main to rotate mirrors without shipping a new exe.",
+  "note": "Mirror/download-node list for SteamLAN Manager (built-in defaults in ManagerGui.cs match this file). v2.6: the settings dialog lists every entry here as a selectable download node (prefix_mirrors + raw_cdns + gitlab) alongside auto/direct/off/custom; selecting one tries it first, then falls back to the normal auto order (direct -> gitlab -> last good -> other prefixes -> raw cdns). v2.5: gitlab is tried first right after GitHub direct. raw_base: GitLab raw base for repo files (path appended; empty path = repo root). package_url: {tag} = GitHub release tag, {file} = asset file name. prefix_mirrors: prefix + original GitHub URL (raw / release download / github.com raw). raw_cdns: repo-root templates for raw files (path appended; GitHub repo files only, NOT release assets). Update this file on main to rotate mirrors/nodes without shipping a new exe.",
   "gitlab": {
     "raw_base": "https://gitlab.com/steamlan/SteamLAN/-/raw/main/",
     "package_url": "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/{tag}/{file}"

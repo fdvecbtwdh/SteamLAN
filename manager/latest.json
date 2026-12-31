@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.5",
-  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.5/SteamLAN-Manager-v2.5.exe",
-  "mirror_url": "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/v2.5/SteamLAN-Manager-v2.5.exe",
-  "size": 128512,
-  "sha256": "0cb3124be5d09ef3d9df97d574c23330f331885d379ecb4ca6f297f60054437b",
-  "notes": "v2.5：GitLab 镜像成为直连 GitHub 之后的第一备选源——仓库 raw（gitlab.com/steamlan/SteamLAN）与 Release 资产（GitLab Generic Package Registry）都在直连失败/超时后优先尝试，再回退 gh-proxy/jsDelivr；新增 tools/mirror_to_gitlab.py 幂等同步脚本；管理器 CLI 新增 --download-update（自更新下载验证）。",
+  "version": "2.6",
+  "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/v2.6/SteamLAN-Manager-v2.6.exe",
+  "mirror_url": "https://gitlab.com/api/v4/projects/90940117/packages/generic/steamlan/v2.6/SteamLAN-Manager-v2.6.exe",
+  "size": 130560,
+  "sha256": "410e69d949331edc78e2c8e637c978f0d8ff16cfa8bc1c738309e92d166a14e1",
+  "notes": "v2.6：设置对话框新增「下载节点 / 下载源」手动选择（自动 / GitHub 直连 / GitLab / mirrors.json 里每个前缀镜像 / jsDelivr 各 CDN / 自定义前缀），选中节点优先、失败自动回退；settings.json 新增 download_node（兼容旧 github_mirror）；新增 STEAMLAN_MIRROR_NODE 测试钩子。",
   "page": "https://github.com/fdvecbtwdh/SteamLAN/releases/latest"
 }

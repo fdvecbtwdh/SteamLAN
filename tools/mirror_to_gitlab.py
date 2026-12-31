@@ -26,7 +26,7 @@ Examples:
     python tools/mirror_to_gitlab.py                     # packages + git (default tags)
     python tools/mirror_to_gitlab.py --what packages
     python tools/mirror_to_gitlab.py --what git
-    python tools/mirror_to_gitlab.py --tags components-v1,v2.5,v2.4,v2.3
+    python tools/mirror_to_gitlab.py --tags components-v1,v2.6,v2.5,v2.4,v2.3
     python tools/mirror_to_gitlab.py --dry-run
 """
 import argparse
@@ -45,7 +45,7 @@ DEFAULT_TOKEN_FILE = r"D:\SteamLANTest\gitlab_token.txt"
 DEFAULT_API_BASE = "https://gitlab.com/api/v4"
 DEFAULT_PROJECT_ID = "90940117"
 DEFAULT_PKG = "steamlan"
-DEFAULT_TAGS = "components-v1,v2.5,v2.4,v2.3"
+DEFAULT_TAGS = "components-v1,v2.6,v2.5,v2.4,v2.3"
 GITHUB_REPO = "fdvecbtwdh/SteamLAN"
 GITLAB_REPO_WEB = "https://gitlab.com/steamlan/SteamLAN.git"
 
@@ -315,7 +315,7 @@ def do_git(args, token):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Mirror SteamLAN to GitLab (v2.5 first fallback source)")
+    ap = argparse.ArgumentParser(description="Mirror SteamLAN to GitLab (first fallback source after GitHub direct)")
     ap.add_argument("--what", choices=["packages", "git", "all"], default="all",
                     help="what to mirror (default: all)")
     ap.add_argument("--tags", default=os.environ.get("STEAMLAN_MIRROR_TAGS", DEFAULT_TAGS),

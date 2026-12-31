@@ -1502,12 +1502,17 @@ namespace SteamLAN
     // ------------------------------------------- GitHub mirror fallback (v1.6)
     // Data-driven mirror list: manager/mirrors.json in the repo (fetched at runtime
     // from whichever source is reachable); the built-in default below is identical
-    // and used when the list cannot be fetched.  Settings (%APPDATA%\SteamLAN\
-    // settings.json): github_mirror = auto (default) | off | custom,
-    // github_mirror_custom = prefix (e.g. https://gh-proxy.com/).
-    // Env overrides (tests): STEAMLAN_MIRROR_MODE / STEAMLAN_MIRROR_CUSTOM /
-    // STEAMLAN_GH_DIRECT_BLOCK=1 (simulate GitHub being unreachable) /
-    // STEAMLAN_MIRROR_PREFIXES (comma separated prefix list override).
+    // and used when the list cannot be fetched.
+    // v2.6: manual download-node selection.  Settings (%APPDATA%\SteamLAN\
+    // settings.json): download_node = auto (default) | off (direct only) |
+    // direct | gitlab | prefix:<url> | cdn:<url> | custom (with
+    // github_mirror_custom = prefix).  Legacy github_mirror = auto|off|custom
+    // (plus github_mirror_custom) is still read and migrated.
+    // Env overrides (tests): STEAMLAN_MIRROR_NODE (same values as download_node,
+    // beats STEAMLAN_MIRROR_MODE and settings) / STEAMLAN_MIRROR_MODE (legacy
+    // auto|off|custom) / STEAMLAN_MIRROR_CUSTOM / STEAMLAN_GH_DIRECT_BLOCK=1
+    // (simulate GitHub being unreachable) / STEAMLAN_MIRROR_PREFIXES (comma
+    // separated prefix list override).
     static class GitHubMirror
     {
         public const string RepoRootUrl = "https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main";
@@ -1541,6 +1546,19 @@ namespace SteamLAN
             public string Source = "";  // "" for direct, else the prefix/template
         }
 
+        // v2.6: one selectable download node (settings dialog list; data-driven
+        // from mirrors.json + built-in defaults).
+        public class NodeOption
+        {
+            public string Key = "";     // auto | off | direct | gitlab | prefix:<url> | cdn:<url> | custom
+            public string Label = "";   // short label, e.g. "gh-proxy.com", "GitLab", "jsDelivr (cdn)"
+            public string Kind = "";
+            public string Url = "";
+            public NodeOption() { }
+            public NodeOption(string key, string label, string kind, string url)
+            { Key = key; Label = label; Kind = kind; Url = url; }
+        }
+
         static readonly object _sync = new object();
         static bool _listTried;
         static string[] _prefixes = DefaultPrefixes;
@@ -1550,18 +1568,81 @@ namespace SteamLAN
         static string _lastGood = "";      // Source of the last mirror that worked this session
         public static string ListInfo = "内置默认";
 
+        // v2.6: normalize a download-node key.  Accepts auto/off/direct/gitlab/
+        // custom, "prefix:<url>", "cdn:<url>" and a bare http(s) URL (prefix).
+        // Returns "" when the value is not recognized.
+        public static string NormalizeNode(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (s.Length == 0) return "";
+            string low = s.ToLowerInvariant();
+            if (low == "auto" || low == "off" || low == "direct" || low == "gitlab" || low == "custom") return low;
+            if (s.StartsWith("prefix:", StringComparison.OrdinalIgnoreCase))
+            {
+                string u = NormUrl(s.Substring(7));
+                return u.Length > 0 ? "prefix:" + u : "";
+            }
+            if (s.StartsWith("cdn:", StringComparison.OrdinalIgnoreCase))
+            {
+                string u = NormUrl(s.Substring(4));
+                return u.Length > 0 ? "cdn:" + u : "";
+            }
+            if (IsHttp(s)) return "prefix:" + NormUrl(s);
+            return "";
+        }
+
+        static string NormUrl(string u)
+        {
+            u = (u ?? "").Trim();
+            if (u.Length == 0) return "";
+            if (u.IndexOf("://", StringComparison.Ordinal) < 0) u = "https://" + u;
+            if (!IsHttp(u)) return "";
+            if (!u.EndsWith("/")) u += "/";
+            return u;
+        }
+
+        // v2.5 legacy mode view (auto/off/custom) kept for old callers; v2.6 node
+        // selection goes through Node().
         public static string Mode()
         {
-            string e = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_MODE");
-            string m;
-            if (!string.IsNullOrEmpty(e)) m = e;
-            else
+            string n = Node();
+            if (n == "off") return "off";
+            if (n == "custom") return "custom";
+            return "auto";
+        }
+
+        // v2.6: current download node (normalized).  Precedence:
+        //   STEAMLAN_MIRROR_NODE env -> STEAMLAN_MIRROR_MODE env (legacy) ->
+        //   settings download_node -> settings github_mirror (legacy) -> auto.
+        public static string Node()
+        {
+            string en = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_NODE");
+            if (!string.IsNullOrEmpty(en))
             {
-                object v;
-                m = NexusClient.ReadSettings().TryGetValue("github_mirror", out v) && v != null ? v.ToString() : "";
+                string n = NormalizeNode(en);
+                if (n.Length > 0) return n;
             }
-            m = (m ?? "").Trim().ToLowerInvariant();
-            if (m == "off" || m == "custom") return m;
+            string em = Environment.GetEnvironmentVariable("STEAMLAN_MIRROR_MODE");
+            if (!string.IsNullOrEmpty(em))
+            {
+                string m = em.Trim().ToLowerInvariant();
+                if (m == "off") return "off";
+                if (m == "custom") return "custom";
+                return "auto";
+            }
+            Dictionary<string, object> d = NexusClient.ReadSettings();
+            object v;
+            if (d.TryGetValue("download_node", out v) && v != null)
+            {
+                string n = NormalizeNode(v.ToString());
+                if (n.Length > 0) return n;
+            }
+            if (d.TryGetValue("github_mirror", out v) && v != null)
+            {
+                string m = v.ToString().Trim().ToLowerInvariant();
+                if (m == "off") return "off";
+                if (m == "custom") return "custom";
+            }
             return "auto";
         }
 
@@ -1581,22 +1662,109 @@ namespace SteamLAN
             return c;
         }
 
-        public static void SaveSettings(string mode, string custom)
+        // v2.6: persist the selected download node (+ custom prefix).  Keeps
+        // legacy github_mirror / github_mirror_custom in sync (off/custom) and
+        // removes stale keys so older exes reading settings still behave.
+        public static void SaveNode(string node, string custom)
         {
-            mode = (mode ?? "auto").Trim().ToLowerInvariant();
-            if (mode != "off" && mode != "custom") mode = "auto";
-            custom = (custom ?? "").Trim();
-            if (custom.Length > 0)
-            {
-                if (custom.IndexOf("://", StringComparison.Ordinal) < 0) custom = "https://" + custom;
-                if (!custom.EndsWith("/")) custom += "/";
-            }
+            node = NormalizeNode(node);
+            if (node.Length == 0) node = "auto";
+            custom = NormUrl(custom);
             Dictionary<string, object> d = NexusClient.ReadSettings();
-            if (mode == "auto") { if (d.ContainsKey("github_mirror")) d.Remove("github_mirror"); }
-            else d["github_mirror"] = mode;
-            if (mode == "custom" && custom.Length > 0) d["github_mirror_custom"] = custom;
+            if (node == "auto")
+            {
+                if (d.ContainsKey("download_node")) d.Remove("download_node");
+                if (d.ContainsKey("github_mirror")) d.Remove("github_mirror");
+            }
+            else
+            {
+                d["download_node"] = node;
+                if (node == "off") d["github_mirror"] = "off";
+                else if (node == "custom") d["github_mirror"] = "custom";
+                else if (d.ContainsKey("github_mirror")) d.Remove("github_mirror");
+            }
+            if (node == "custom" && custom.Length > 0) d["github_mirror_custom"] = custom;
             else if (d.ContainsKey("github_mirror_custom")) d.Remove("github_mirror_custom");
             NexusClient.WriteSettings(d);
+        }
+
+        // legacy name kept for callers: mode auto/off/custom + custom prefix.
+        public static void SaveSettings(string mode, string custom)
+        {
+            string m = (mode ?? "auto").Trim().ToLowerInvariant();
+            if (m != "off" && m != "custom") m = "auto";
+            SaveNode(m, m == "custom" ? custom : "");
+        }
+
+        public static string CdnLabel(string url)
+        {
+            try
+            {
+                string h = new Uri(url).Host.ToLowerInvariant();
+                if (h == "cdn.jsdelivr.net") return "jsDelivr (cdn)";
+                if (h == "fastly.jsdelivr.net") return "jsDelivr (fastly)";
+                if (h == "gcore.jsdelivr.net") return "jsDelivr (gcore)";
+                if (h.EndsWith(".jsdelivr.net", StringComparison.Ordinal))
+                    return "jsDelivr (" + h.Substring(0, h.Length - ".jsdelivr.net".Length) + ")";
+                return h;
+            }
+            catch { return url; }
+        }
+
+        // v2.6: selectable download nodes for the settings dialog.  Data-driven:
+        // built-in defaults + current list loaded from manager/mirrors.json
+        // (prefix_mirrors / raw_cdns / gitlab).  The current node is always
+        // present even if it is no longer listed in mirrors.json.
+        public static List<NodeOption> Nodes()
+        {
+            EnsureLoaded();
+            List<NodeOption> r = new List<NodeOption>();
+            r.Add(new NodeOption("auto", "自动（推荐）", "auto", ""));
+            r.Add(new NodeOption("off", "关闭（只直连）", "off", ""));
+            r.Add(new NodeOption("direct", "GitHub 直连", "direct", ""));
+            r.Add(new NodeOption("gitlab", "GitLab", "gitlab", GitLabRawBase()));
+            foreach (string p in Prefixes())
+                r.Add(new NodeOption("prefix:" + p, HostLabel(p), "prefix", p));
+            foreach (string c in _rawCdns)
+                r.Add(new NodeOption("cdn:" + c, CdnLabel(c), "cdn", c));
+            r.Add(new NodeOption("custom", "自定义前缀", "custom", ""));
+            string cur = Node();
+            bool found = false;
+            foreach (NodeOption o in r) if (o.Key == cur) { found = true; break; }
+            if (!found && cur.StartsWith("prefix:", StringComparison.Ordinal))
+            {
+                string u = cur.Substring(7);
+                r.Add(new NodeOption(cur, HostLabel(u), "prefix", u));
+            }
+            else if (!found && cur.StartsWith("cdn:", StringComparison.Ordinal))
+            {
+                string u = cur.Substring(4);
+                r.Add(new NodeOption(cur, CdnLabel(u), "cdn", u));
+            }
+            return r;
+        }
+
+        // v2.6: one-line description of a node key (settings dialog + Describe).
+        public static string DescribeNode(string node)
+        {
+            node = NormalizeNode(node);
+            if (node.Length == 0) node = "auto";
+            string fb = "失败后自动回退：直连 → GitLab → 上次成功 → 其它前缀 → CDN";
+            if (node == "off") return "关闭：只直连 GitHub（不自动走镜像）";
+            if (node == "direct") return "GitHub 直连：先试 GitHub 直连；" + fb;
+            if (node == "gitlab") return "GitLab：先试 GitLab（raw + Generic Package）；" + fb;
+            if (node.StartsWith("prefix:", StringComparison.Ordinal))
+                return HostLabel(node.Substring(7)) + "：先试该前缀镜像；" + fb;
+            if (node.StartsWith("cdn:", StringComparison.Ordinal))
+                return CdnLabel(node.Substring(4)) + "：仅仓库 raw 文件先试该 CDN（release 资产自动跳过）；" + fb;
+            if (node == "custom")
+            {
+                string cp = CustomPrefix();
+                return cp.Length > 0
+                    ? "自定义前缀 " + cp + "：先试它；" + fb
+                    : "自定义前缀（未填写，等同自动）";
+            }
+            return "自动：直连优先，失败/超时先走 GitLab，再走上次成功源、前缀镜像、jsDelivr CDN（列表 " + ListInfo + "）";
         }
 
         public static bool DirectBlocked()
@@ -1706,6 +1874,8 @@ namespace SteamLAN
 
         // Try to read the latest mirror list from manager/mirrors.json (any reachable
         // source); on failure keep the built-in defaults.  Runs once per session.
+        // v2.6: candidate order follows the selected download node (Expand), so the
+        // chosen node is also tried first for mirrors.json.
         public static void EnsureLoaded()
         {
             lock (_sync)
@@ -1714,23 +1884,22 @@ namespace SteamLAN
                 _listTried = true;
                 string rel = "manager/mirrors.json";
                 List<KeyValuePair<string, string>> urls = new List<KeyValuePair<string, string>>();
-                string mode = Mode();
-                string cp = CustomPrefix();
-                if (!DirectBlocked() && mode != "custom")
+                foreach (Candidate c in Expand(RepoRootUrl))
                 {
-                    urls.Add(new KeyValuePair<string, string>("GitHub 直连", RepoRootUrl + "/" + rel));
-                    urls.Add(new KeyValuePair<string, string>("GitHub 直连", "https://github.com/fdvecbtwdh/SteamLAN/raw/main/" + rel));
+                    if (PresetClient.IsLocal(c.Url)) continue;
+                    string u = c.Url.TrimEnd('/') + "/" + rel;
+                    bool dup = false;
+                    foreach (KeyValuePair<string, string> kv in urls)
+                        if (string.Equals(kv.Value, u, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    if (!dup) urls.Add(new KeyValuePair<string, string>(PresetClient.SourceLabel(c.Url), u));
                 }
-                if (mode == "custom")
+                if (!DirectBlocked())
                 {
-                    if (cp.Length > 0) urls.Add(new KeyValuePair<string, string>(HostLabel(cp) + " 镜像", cp + RepoRootUrl + "/" + rel));
-                    urls.Add(new KeyValuePair<string, string>("GitLab 直连", GitLabRawBase() + rel));
-                }
-                else if (mode != "off")
-                {
-                    urls.Add(new KeyValuePair<string, string>("GitLab 直连", GitLabRawBase() + rel));
-                    foreach (string p in DefaultPrefixes) urls.Add(new KeyValuePair<string, string>(HostLabel(p) + " 镜像", p + RepoRootUrl + "/" + rel));
-                    foreach (string t in DefaultRawCdns) urls.Add(new KeyValuePair<string, string>(HostLabel(t) + " 镜像", t + rel));
+                    string gh = "https://github.com/fdvecbtwdh/SteamLAN/raw/main/" + rel;
+                    bool dup = false;
+                    foreach (KeyValuePair<string, string> kv in urls)
+                        if (string.Equals(kv.Value, gh, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    if (!dup) urls.Add(new KeyValuePair<string, string>("GitHub 直连", gh));
                 }
                 foreach (KeyValuePair<string, string> kv in urls)
                 {
@@ -1809,10 +1978,16 @@ namespace SteamLAN
             return null;
         }
 
-        // Expand a URL into ordered candidates (v2.5):
-        //   auto:   direct -> GitLab -> (last good non-GitLab mirror) -> prefix mirrors -> raw CDNs
-        //   custom: custom prefix -> direct -> GitLab
-        //   off:    direct only
+        // Expand a URL into ordered candidates (v2.6, selected download node first):
+        //   auto:    direct -> GitLab -> (last good non-GitLab mirror) -> prefix mirrors -> raw CDNs
+        //   direct:  direct -> GitLab -> last good -> prefixes -> CDNs
+        //   gitlab:  GitLab -> direct -> last good -> prefixes -> CDNs
+        //   prefix:<url>:  selected prefix -> direct -> GitLab -> last good -> other prefixes -> CDNs
+        //   cdn:<url>:     selected raw CDN (only repo raw URLs; otherwise plain auto) -> auto
+        //   custom:  custom prefix -> direct -> GitLab -> last good -> prefixes -> CDNs
+        //   off:     direct only (legacy "关闭")
+        // A selected node only adds its candidate for URL kinds it supports (raw
+        // CDN cannot serve release assets / other repos) and falls back to auto.
         public static List<Candidate> Expand(string url)
         {
             List<Candidate> r = new List<Candidate>();
@@ -1822,10 +1997,10 @@ namespace SteamLAN
                 Candidate lc = new Candidate(); lc.Label = "本地"; lc.Url = url; lc.Direct = true; r.Add(lc);
                 return r;
             }
-            string mode = Mode();
+            string node = Node();
             Candidate direct = new Candidate();
             direct.Label = "直连"; direct.Url = url; direct.Direct = true;
-            if (mode == "off" || !IsGitHubUrl(url))
+            if (node == "off" || !IsGitHubUrl(url))
             {
                 r.Add(direct);
                 return r;
@@ -1833,58 +2008,83 @@ namespace SteamLAN
             EnsureLoaded();
             string path = RepoRawPath(url);
             Candidate gl = GitLabCandidate(url, path);
-            List<Candidate> mirrors = new List<Candidate>();
-            if (mode == "custom")
+
+            List<Candidate> prefixCands = new List<Candidate>();
+            foreach (string p in Prefixes())
+            {
+                Candidate c = new Candidate();
+                c.Label = HostLabel(p) + " 镜像"; c.Url = p + url; c.Source = p;
+                prefixCands.Add(c);
+            }
+            List<Candidate> cdnCands = new List<Candidate>();
+            if (path != null)
+            {
+                foreach (string t in _rawCdns)
+                {
+                    Candidate c = new Candidate();
+                    c.Label = CdnLabel(t) + " 镜像"; c.Url = t + path; c.Source = t;
+                    cdnCands.Add(c);
+                }
+            }
+
+            // selected node first (if applicable to this URL kind)
+            Candidate first = null;
+            if (node.StartsWith("prefix:", StringComparison.Ordinal))
+            {
+                string p = node.Substring(7);
+                Candidate c = new Candidate();
+                c.Label = HostLabel(p) + " 镜像"; c.Url = p + url; c.Source = p;
+                first = c;
+                prefixCands.RemoveAll(delegate(Candidate x) { return x.Source == p; });
+            }
+            else if (node.StartsWith("cdn:", StringComparison.Ordinal))
+            {
+                string t = node.Substring(4);
+                if (path != null)
+                {
+                    Candidate c = new Candidate();
+                    c.Label = CdnLabel(t) + " 镜像"; c.Url = t + path; c.Source = t;
+                    first = c;
+                    cdnCands.RemoveAll(delegate(Candidate x) { return x.Source == t; });
+                }
+                // path == null (release asset / non-repo URL): CDN not applicable, plain auto order
+            }
+            else if (node == "gitlab")
+            {
+                if (gl != null) first = gl;
+            }
+            else if (node == "custom")
             {
                 string cp = CustomPrefix();
                 if (cp.Length > 0)
                 {
                     Candidate c = new Candidate();
                     c.Label = HostLabel(cp) + " 镜像"; c.Url = cp + url; c.Source = cp;
-                    mirrors.Add(c);
+                    first = c;
+                    prefixCands.RemoveAll(delegate(Candidate x) { return x.Source == cp; });
                 }
             }
-            else
-            {
-                foreach (string p in Prefixes())
-                {
-                    Candidate c = new Candidate();
-                    c.Label = HostLabel(p) + " 镜像"; c.Url = p + url; c.Source = p;
-                    mirrors.Add(c);
-                }
-                if (path != null)
-                {
-                    foreach (string t in _rawCdns)
-                    {
-                        Candidate c = new Candidate();
-                        c.Label = HostLabel(t) + " 镜像"; c.Url = t + path; c.Source = t;
-                        mirrors.Add(c);
-                    }
-                }
-            }
+            // node == "auto" / "direct": direct is already the first fallback entry
+
             List<Candidate> all = new List<Candidate>();
-            if (mode == "custom")
-            {
-                all.AddRange(mirrors);
-                if (!DirectBlocked()) all.Add(direct);
-                if (gl != null) all.Add(gl);
-            }
-            else
-            {
-                if (!DirectBlocked()) all.Add(direct);
-                if (gl != null) all.Add(gl);
-                all.AddRange(mirrors);
-            }
+            if (first != null) all.Add(first);
+            if (!DirectBlocked() && (first == null || !first.Direct)) all.Add(direct);
+            if (gl != null && first != gl) all.Add(gl);
+            all.AddRange(prefixCands);
+            all.AddRange(cdnCands);
             if (all.Count == 0) all.Add(direct);
-            // last good mirror preference never jumps ahead of direct or GitLab:
-            // it is inserted right after them (a successful GitLab is already there).
-            if (mode != "custom" && !string.IsNullOrEmpty(_lastGood))
+
+            // last good mirror preference: never jumps ahead of the selected node,
+            // direct or GitLab: inserted right after them.
+            if (!string.IsNullOrEmpty(_lastGood))
             {
                 int keep = 0;
                 while (keep < all.Count && (all[keep].Direct || all[keep].GitLab)) keep++;
-                for (int i = Math.Max(keep, 1); i < all.Count; i++)
+                if (first != null && !first.Direct && !first.GitLab) keep++;
+                while (keep < all.Count && (all[keep].Direct || all[keep].GitLab)) keep++;
+                for (int i = keep; i < all.Count; i++)
                 {
-                    if (!all[i].GitLab && all[i].Source == _lastGood)
+                    if (!all[i].Direct && !all[i].GitLab && all[i].Source == _lastGood)
                     {
                         Candidate c = all[i];
                         all.RemoveAt(i);
@@ -1920,17 +2120,10 @@ namespace SteamLAN
             return msg;
         }
 
-        // One-line summary for the settings dialog.
+        // One-line summary for the settings dialog / logs.
         public static string Describe()
         {
-            string m = Mode();
-            if (m == "off") return "关闭：只直连 GitHub（不自动走镜像）";
-            if (m == "custom")
-            {
-                string cp = CustomPrefix();
-                return cp.Length > 0 ? "自定义前缀：" + cp : "自定义前缀（未填写，等同自动）";
-            }
-            return "自动：直连优先，失败/超时先走 GitLab，再走镜像（gh-proxy.com 等；" + ListInfo + "）";
+            return DescribeNode(Node());
         }
     }
 
@@ -2005,6 +2198,8 @@ namespace SteamLAN
                 string h = new Uri(baseStr).Host.ToLowerInvariant();
                 if (h == "raw.githubusercontent.com" || h == "github.com") return "GitHub 直连";
                 if (h == "gitlab.com" || h.EndsWith(".gitlab.com", StringComparison.Ordinal)) return "GitLab 直连";
+                if (h.EndsWith(".jsdelivr.net", StringComparison.Ordinal) || h == "jsdelivr.net")
+                    return GitHubMirror.CdnLabel(baseStr) + " 镜像";
                 if (baseStr.IndexOf("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     baseStr.IndexOf("github.com", StringComparison.OrdinalIgnoreCase) >= 0)
                     return h + " 镜像";
@@ -2578,7 +2773,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.5";
+        public const string Version = "2.6";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -8156,7 +8351,12 @@ namespace SteamLAN
     class SettingsDialog : Form
     {
         const int LOGIC_W = 560;
-        const int LOGIC_H = 470;
+        const int LOGIC_H = 640;
+        const int NODE_COLS = 2;
+        const int NODE_VISIBLE_ROWS = 8;
+        const int NODE_TOP = 276;
+        const int NODE_ROW_H = 28;
+        const int NODE_COL_W = 250;
 
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
@@ -8166,11 +8366,13 @@ namespace SteamLAN
         float _s = 1f;
         TextBox _txtKey, _txtMirror;
         FlatButton _btnSave, _btnClear, _btnCancel;
-        FlatButton _btnMirAuto, _btnMirOff, _btnMirCustom;
+        List<GitHubMirror.NodeOption> _nodes = new List<GitHubMirror.NodeOption>();
+        List<FlatButton> _nodeBtns = new List<FlatButton>();
+        int _nodeRows = 1, _nodeScroll = 0;
         Font _fTitle, _fBody, _fSmall, _fTiny, _fButton;
         string _statusText = "";
         string _msg = "";
-        string _mirMode = "auto";
+        string _nodeKey = "auto";
         Color _msgColor = P.Sub;
 
         public string Message = "";
@@ -8222,17 +8424,29 @@ namespace SteamLAN
             _btnClear.Click += delegate(object s, EventArgs e) { OnClear(); };
             _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
 
-            // v1.6: GitHub mirror option (auto / off / custom prefix)
-            _mirMode = GitHubMirror.Mode();
-            _btnMirAuto = Make("自动（推荐）", false);
-            _btnMirOff = Make("关闭（只直连）", false);
-            _btnMirCustom = Make("自定义前缀", false);
-            Controls.Add(_btnMirAuto);
-            Controls.Add(_btnMirOff);
-            Controls.Add(_btnMirCustom);
-            _btnMirAuto.Click += delegate(object s, EventArgs e) { SetMirrorMode("auto"); };
-            _btnMirOff.Click += delegate(object s, EventArgs e) { SetMirrorMode("off"); };
-            _btnMirCustom.Click += delegate(object s, EventArgs e) { SetMirrorMode("custom"); };
+            // v2.6: download node / source selector.  Data-driven list:
+            // auto / off / direct / GitLab / each prefix mirror / each raw CDN
+            // (jsDelivr) / custom prefix; order and URLs come from
+            // GitHubMirror.Nodes() (mirrors.json + built-in defaults).
+            _nodeKey = GitHubMirror.Node();
+            _nodes = GitHubMirror.Nodes();
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                GitHubMirror.NodeOption o = _nodes[i];
+                FlatButton b = Make(o.Label, false);
+                b.Font = _fSmall;
+                b.Radius = 7f;
+                b.Tag = o.Key;
+                b.Click += delegate(object s, EventArgs e)
+                {
+                    FlatButton fb = s as FlatButton;
+                    SetNode(fb != null && fb.Tag != null ? fb.Tag.ToString() : "auto");
+                };
+                b.MouseWheel += delegate(object s, MouseEventArgs e) { ScrollNodes(e.Delta); };
+                Controls.Add(b);
+                _nodeBtns.Add(b);
+            }
+            _nodeRows = Math.Max(1, (_nodes.Count + NODE_COLS - 1) / NODE_COLS);
 
             _txtMirror = new TextBox();
             _txtMirror.BorderStyle = BorderStyle.None;
@@ -8243,7 +8457,7 @@ namespace SteamLAN
             string cp = GitHubMirror.CustomPrefix();
             _txtMirror.Text = cp.Length > 0 ? cp : "https://gh-proxy.com/";
             Controls.Add(_txtMirror);
-            SetMirrorMode(_mirMode);
+            SetNode(_nodeKey);
 
             this.Shown += delegate(object s, EventArgs e)
             {
@@ -8251,21 +8465,55 @@ namespace SteamLAN
             };
         }
 
-        void SetMirrorMode(string m)
+        void SetNode(string key)
         {
-            _mirMode = m == "off" || m == "custom" ? m : "auto";
-            _btnMirAuto.Accent = _mirMode == "auto";
-            _btnMirOff.Accent = _mirMode == "off";
-            _btnMirCustom.Accent = _mirMode == "custom";
-            _txtMirror.Visible = _mirMode == "custom";
+            string n = GitHubMirror.NormalizeNode(key);
+            if (n.Length == 0) n = "auto";
+            _nodeKey = n;
+            for (int i = 0; i < _nodeBtns.Count; i++)
+            {
+                string k = _nodeBtns[i].Tag as string ?? "";
+                _nodeBtns[i].Accent = string.Equals(k, _nodeKey, StringComparison.Ordinal);
+            }
+            int sel = -1;
+            for (int i = 0; i < _nodes.Count; i++)
+                if (_nodes[i].Key == _nodeKey) { sel = i; break; }
+            if (sel >= 0)
+            {
+                int row = sel / NODE_COLS;
+                if (row < _nodeScroll) _nodeScroll = row;
+                if (row >= _nodeScroll + NODE_VISIBLE_ROWS) _nodeScroll = row - NODE_VISIBLE_ROWS + 1;
+                if (_nodeScroll < 0) _nodeScroll = 0;
+                int max = Math.Max(0, _nodeRows - NODE_VISIBLE_ROWS);
+                if (_nodeScroll > max) _nodeScroll = max;
+            }
+            _txtMirror.Visible = _nodeKey == "custom";
+            LayoutNodes();
             Invalidate();
+        }
+
+        void ScrollNodes(int delta)
+        {
+            int max = Math.Max(0, _nodeRows - NODE_VISIBLE_ROWS);
+            if (max <= 0) return;
+            int ns = _nodeScroll + (delta > 0 ? -1 : 1);
+            if (ns < 0) ns = 0;
+            if (ns > max) ns = max;
+            if (ns == _nodeScroll) return;
+            _nodeScroll = ns;
+            LayoutNodes();
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            ScrollNodes(e.Delta);
+            base.OnMouseWheel(e);
         }
 
         string MirrorDesc()
         {
-            if (_mirMode == "off") return "关闭：只直连 GitHub（不自动走镜像）";
-            if (_mirMode == "custom") return "自定义前缀：只走你填的前缀（不行再试直连）";
-            return "自动：直连优先，失败/超时先走 GitLab，再走镜像（gh-proxy.com、jsDelivr 等；列表 " + GitHubMirror.ListInfo + "）";
+            return GitHubMirror.DescribeNode(_nodeKey);
         }
 
         FlatButton Make(string caption, bool accent)
@@ -8294,24 +8542,25 @@ namespace SteamLAN
         {
             string k = (_txtKey.Text ?? "").Trim();
             string custom = (_txtMirror.Text ?? "").Trim();
-            if (_mirMode == "custom")
+            if (_nodeKey == "custom")
             {
                 if (custom.Length == 0)
                 {
-                    _msg = "自定义镜像需要填前缀（如 https://gh-proxy.com/）。";
+                    _msg = "自定义前缀需要填 url（如 https://gh-proxy.com/）。";
                     _msgColor = P.Err;
                     Invalidate();
                     return;
                 }
                 if (custom.IndexOf("://", StringComparison.Ordinal) < 0 && !custom.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     custom = "https://" + custom;
+                if (!custom.EndsWith("/")) custom += "/";
             }
             try
             {
                 bool keyChanged = false;
                 if (k.Length > 0) { NexusClient.SaveApiKey(k); keyChanged = true; }
-                GitHubMirror.SaveSettings(_mirMode, _mirMode == "custom" ? custom : "");
-                Message = keyChanged ? "设置已保存（Nexus API Key + GitHub 加速镜像）。" : "设置已保存（GitHub 加速镜像；Nexus API Key 未修改）。";
+                GitHubMirror.SaveNode(_nodeKey, _nodeKey == "custom" ? custom : "");
+                Message = keyChanged ? "设置已保存（Nexus API Key + 下载节点）。" : "设置已保存（下载节点；Nexus API Key 未修改）。";
                 MessageIsError = false;
                 DialogResult = DialogResult.OK;
                 Close();
@@ -8347,6 +8596,19 @@ namespace SteamLAN
             ApplyLayout();
         }
 
+        void LayoutNodes()
+        {
+            for (int i = 0; i < _nodeBtns.Count; i++)
+            {
+                int row = i / NODE_COLS, col = i % NODE_COLS;
+                int vis = row - _nodeScroll;
+                if (vis < 0 || vis >= NODE_VISIBLE_ROWS) { _nodeBtns[i].Visible = false; continue; }
+                _nodeBtns[i].Bounds = new Rectangle(
+                    S(24 + col * (NODE_COL_W + 12)), S(NODE_TOP + vis * NODE_ROW_H), S(NODE_COL_W), S(24));
+                _nodeBtns[i].Visible = true;
+            }
+        }
+
         void ApplyLayout()
         {
             SuspendLayout();
@@ -8358,13 +8620,11 @@ namespace SteamLAN
             }
             catch { }
             _txtKey.Bounds = new Rectangle(S(34), S(186), S(492), S(24));
-            _btnMirAuto.Bounds = new Rectangle(S(24), S(282), S(136), S(30));
-            _btnMirOff.Bounds = new Rectangle(S(168), S(282), S(140), S(30));
-            _btnMirCustom.Bounds = new Rectangle(S(316), S(282), S(112), S(30));
-            _txtMirror.Bounds = new Rectangle(S(34), S(344), S(492), S(24));
-            _btnSave.Bounds = new Rectangle(S(24), S(410), S(96), S(38));
-            _btnClear.Bounds = new Rectangle(S(130), S(410), S(156), S(38));
-            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(410), S(90), S(38));
+            _txtMirror.Bounds = new Rectangle(S(34), S(540), S(492), S(24));
+            _btnSave.Bounds = new Rectangle(S(24), S(580), S(96), S(38));
+            _btnClear.Bounds = new Rectangle(S(130), S(580), S(156), S(38));
+            _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(580), S(90), S(38));
+            LayoutNodes();
             ResumeLayout(false);
             Invalidate();
         }
@@ -8418,14 +8678,15 @@ namespace SteamLAN
             using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
             using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
 
-            DrawOne(g, "设置 · Nexus API Key / GitHub 加速镜像", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
+            DrawOne(g, "设置 · Nexus API Key / 下载节点（下载源）", _fTitle, new Rectangle(S(24), S(16), S(512), S(30)), P.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
             string info =
-                "Nexus 优先下载：带 nexus 配置的组件（DefiladeSE / Cheat & Sandbox Menu 等）会先走 Nexus；没有 Key、超时（默认 10 秒）、失败或压缩包校验不过时，自动回退我们的 GitHub 仓库。\n" +
-                "免费账号可在 nexusmods.com → Account settings → API Keys 生成 Key。注意：Nexus API 取下载链接（download_link）仅 Premium 账号可用，免费账号会收到 403 并回退 GitHub。\n" +
-                "API Key 保存在 %APPDATA%\\SteamLAN\\settings.json（不回显）；环境变量 NEXUS_API_KEY 优先生效。";
-            DrawWrapped(g, info, _fSmall, new Rectangle(S(24), S(50), S(512), S(78)), P.Sub);
+                "Nexus 优先下载：带 nexus 配置的组件先走 Nexus，无 Key / 超时 / 失败 / 校验不过自动回退 GitHub 仓库。\n" +
+                "Key 在 nexusmods.com → Account settings → API Keys 生成；download_link 仅 Premium 可用（免费 403 回退）。\n" +
+                "API Key 存 %APPDATA%\\SteamLAN\\settings.json（不回显）；环境变量 NEXUS_API_KEY 优先。";
+            DrawOne(g, info, _fSmall, new Rectangle(S(24), S(48), S(512), S(78)), P.Sub,
+                TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left);
 
             DrawOne(g, _statusText, _fBody, new Rectangle(S(24), S(132), S(512), S(20)), P.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
@@ -8438,28 +8699,24 @@ namespace SteamLAN
                 using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
             }
             if (_msg.Length > 0)
-                DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(224), S(512), S(20)), _msgColor,
+                DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(222), S(512), S(20)), _msgColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
-            DrawOne(g, "GitHub 镜像（直连不畅时先走 GitLab，再走 gh-proxy 等；列表 manager/mirrors.json 可更新）：", _fSmall, new Rectangle(S(24), S(252), S(512), S(18)), P.Sub,
+            DrawOne(g, "下载节点 / 下载源（列表取自 manager/mirrors.json，改列表不用重发 EXE）：", _fSmall, new Rectangle(S(24), S(250), S(512), S(18)), P.Sub,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            DrawOne(g, MirrorDesc(), _fTiny, new Rectangle(S(24), S(316), S(512), S(30)), P.Faint,
-                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
-            if (_mirMode == "custom")
+
+            DrawWrapped(g, "当前：" + MirrorDesc(), _fTiny, new Rectangle(S(24), S(502), S(512), S(32)), P.Faint);
+
+            if (_nodeKey == "custom")
             {
-                using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(334f), SF(512f), SF(34f)), SF(8f)))
+                using (GraphicsPath fp = P.RoundRect(new RectangleF(SF(24f), SF(536f), SF(512f), SF(34f)), SF(8f)))
                 {
                     using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
                     using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
                 }
                 if (_txtMirror.Text.Trim().Length == 0)
-                    DrawOne(g, "https://gh-proxy.com/", _fSmall, new Rectangle(S(34), S(338), S(480), S(24)), P.Faint,
+                    DrawOne(g, "https://gh-proxy.com/", _fSmall, new Rectangle(S(34), S(540), S(480), S(24)), P.Faint,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            }
-            else
-            {
-                DrawOne(g, "（当前 " + GitHubMirror.Describe() + "）", _fTiny, new Rectangle(S(24), S(348), S(512), S(18)), P.Faint,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
         }
     }
