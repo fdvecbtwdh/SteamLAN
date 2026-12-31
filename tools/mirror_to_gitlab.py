@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -108,29 +109,71 @@ def gh_release_assets(tag):
              "url": a.get("browser_download_url") or ""} for a in data.get("assets", [])]
 
 
-def download_asset(tag, name, dest_dir):
-    """Download a GitHub release asset with gh; fallback to plain HTTPS."""
+def _no_proxy_opener():
+    """Direct opener for GitLab API/upload (no env proxy interference)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def download_asset(tag, name, dest_dir, expected_size=0, gh_proxy=""):
+    """Download a GitHub release asset over HTTPS with Range resume.
+
+    GitHub release downloads can stall/close early from mainland networks, so
+    we keep a .part file and resume with Range until expected_size is reached.
+    `gh_proxy` (e.g. http://127.0.0.1:7890) is used only for this GitHub
+    download; GitLab uploads stay direct.
+    """
     dest = os.path.join(dest_dir, name)
-    if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+    if os.path.isfile(dest) and os.path.getsize(dest) > 0 and (not expected_size or os.path.getsize(dest) == expected_size):
         return dest
-    cmd = ["gh", "release", "download", tag, "-R", GITHUB_REPO, "-D", dest_dir, "-p", name, "--clobber"]
-    try:
-        subprocess.check_call(cmd)
-        if os.path.isfile(dest):
-            return dest
-    except Exception as e:
-        print("[gh] download failed for %s (%s); trying HTTPS" % (name, str(e).splitlines()[0]))
+    part = dest + ".part"
     url = "https://github.com/%s/releases/download/%s/%s" % (
         GITHUB_REPO, urllib.parse.quote(tag), urllib.parse.quote(name))
-    req = urllib.request.Request(url, headers={"User-Agent": "SteamLAN-mirror"})
-    with urllib.request.urlopen(req, timeout=300) as r, open(dest + ".part", "wb") as f:
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            f.write(b)
-    os.replace(dest + ".part", dest)
-    return dest
+    if gh_proxy:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": gh_proxy, "https": gh_proxy}))
+    else:
+        opener = _no_proxy_opener()
+    last = None
+    for attempt in range(1, 16):
+        have = os.path.getsize(part) if os.path.isfile(part) else 0
+        if expected_size and have >= expected_size:
+            break
+        headers = {"User-Agent": "SteamLAN-mirror"}
+        if have > 0:
+            headers["Range"] = "bytes=%d-" % have
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with opener.open(req, timeout=60) as r:
+                if have > 0 and getattr(r, "status", 200) != 206:
+                    have = 0
+                mode = "ab" if have > 0 else "wb"
+                got = have
+                next_pct = 10
+                with open(part, mode) as f:
+                    while True:
+                        b = r.read(1 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                        got += len(b)
+                        if expected_size:
+                            pct = got * 100 // expected_size
+                            if pct >= next_pct:
+                                print("    [dl %d%%] %s (%d/%d B)" % (pct, name, got, expected_size))
+                                while next_pct <= pct:
+                                    next_pct += 10
+            size = os.path.getsize(part)
+            if not expected_size or size == expected_size:
+                os.replace(part, dest)
+                return dest
+            print("[download incomplete] %s: %d/%d B, resuming" % (name, size, expected_size))
+        except Exception as e:
+            last = e
+            print("[download retry %d] %s: %s" % (attempt, name, e))
+        time.sleep(1.5)
+    if os.path.isfile(part) and expected_size and os.path.getsize(part) == expected_size:
+        os.replace(part, dest)
+        return dest
+    raise RuntimeError("download failed for %s (last: %s)" % (name, last))
 
 
 def sha256_file(path):
@@ -143,10 +186,11 @@ def sha256_file(path):
 
 def package_exists(url, token):
     """HEAD (then ranged GET) to see whether the generic package file exists."""
+    opener = _no_proxy_opener()
     req = urllib.request.Request(url, method="HEAD", headers={"PRIVATE-TOKEN": token,
                                                              "User-Agent": "SteamLAN-mirror"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with opener.open(req, timeout=60) as r:
             return r.status == 200, r.headers.get("Content-Length")
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -157,7 +201,7 @@ def package_exists(url, token):
     req = urllib.request.Request(url, headers={"PRIVATE-TOKEN": token, "Range": "bytes=0-0",
                                                "User-Agent": "SteamLAN-mirror"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with opener.open(req, timeout=60) as r:
             r.read(1)
             cr = r.headers.get("Content-Range") or ""
             total = cr.split("/")[-1] if "/" in cr else r.headers.get("Content-Length")
@@ -170,6 +214,7 @@ def package_exists(url, token):
 
 def upload_package(url, token, path, retries=2):
     size = os.path.getsize(path)
+    opener = _no_proxy_opener()
     attempt = 0
     while True:
         attempt += 1
@@ -181,7 +226,7 @@ def upload_package(url, token, path, retries=2):
                     "Content-Length": str(size),
                     "User-Agent": "SteamLAN-mirror",
                 })
-                with urllib.request.urlopen(req, timeout=600) as r:
+                with opener.open(req, timeout=900) as r:
                     body = r.read(2000).decode("utf-8", "replace")
                     if r.status not in (200, 201):
                         raise RuntimeError("HTTP %s: %s" % (r.status, body[:300]))
@@ -190,7 +235,6 @@ def upload_package(url, token, path, retries=2):
             if attempt > retries:
                 raise
             print("[retry %d] %s" % (attempt, redact(str(e), token)))
-            import time
             time.sleep(3 * attempt)
 
 
@@ -229,7 +273,7 @@ def do_packages(args, token):
                     if args.dry_run:
                         print("  [dry-run][upload] %s/%s (%d B) -> %s" % (tag, name, a["size"], url))
                         continue
-                    path = download_asset(tag, name, tmp)
+                    path = download_asset(tag, name, tmp, a["size"], args.gh_proxy)
                     got = os.path.getsize(path)
                     if a["size"] and got != a["size"]:
                         raise RuntimeError("size mismatch after gh download: %d != %d" % (got, a["size"]))
@@ -288,6 +332,9 @@ def main():
                     help="local git repository for --what git (default: repo root)")
     ap.add_argument("--source-ref", default=os.environ.get("STEAMLAN_MIRROR_SOURCE_REF", "HEAD"),
                     help="local ref pushed to GitLab main (default: HEAD)")
+    ap.add_argument("--gh-proxy", default=os.environ.get("STEAMLAN_GH_PROXY", os.environ.get("HTTPS_PROXY", "")),
+                    help="proxy for downloading GitHub release assets, e.g. http://127.0.0.1:7890 "
+                         "(default: env STEAMLAN_GH_PROXY / HTTPS_PROXY; GitLab uploads stay direct)")
     ap.add_argument("--no-tags", action="store_true", help="git push: main only, skip tags")
     ap.add_argument("--force", action="store_true", help="packages: re-upload even if present")
     ap.add_argument("--dry-run", action="store_true", help="print actions without uploading/pushing")

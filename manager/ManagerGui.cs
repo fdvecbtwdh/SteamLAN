@@ -8265,7 +8265,7 @@ namespace SteamLAN
         {
             if (_mirMode == "off") return "关闭：只直连 GitHub（不自动走镜像）";
             if (_mirMode == "custom") return "自定义前缀：只走你填的前缀（不行再试直连）";
-            return "自动：直连优先，失败/超时自动走镜像（gh-proxy.com、jsDelivr 等；列表 " + GitHubMirror.ListInfo + "）";
+            return "自动：直连优先，失败/超时先走 GitLab，再走镜像（gh-proxy.com、jsDelivr 等；列表 " + GitHubMirror.ListInfo + "）";
         }
 
         FlatButton Make(string caption, bool accent)
@@ -8441,7 +8441,7 @@ namespace SteamLAN
                 DrawOne(g, _msg, _fSmall, new Rectangle(S(24), S(224), S(512), S(20)), _msgColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
-            DrawOne(g, "GitHub 加速镜像（国内直连 GitHub 不畅时；列表 manager/mirrors.json 可更新）：", _fSmall, new Rectangle(S(24), S(252), S(512), S(18)), P.Sub,
+            DrawOne(g, "GitHub 镜像（直连不畅时先走 GitLab，再走 gh-proxy 等；列表 manager/mirrors.json 可更新）：", _fSmall, new Rectangle(S(24), S(252), S(512), S(18)), P.Sub,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             DrawOne(g, MirrorDesc(), _fTiny, new Rectangle(S(24), S(316), S(512), S(30)), P.Faint,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
