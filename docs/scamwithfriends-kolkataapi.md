@@ -24,7 +24,8 @@
    - 对 SteamLAN：**有机会做成 LAN**（传输层是 Steam-only 的，没有后端参与），但前提是 gbe_fork 伪 Steam 下
      `SteamMatchmaking` + `SteamNetworkingSockets` P2P（无 Valve 中继可用时能否直连）能工作——**这点未验证**。
 5. 已产出 **B1 客户端补丁**（4 个方法体改为常量，见 §7）：`D:\SteamLANTest\scam_b1\`，已装进测试副本
-   `F:\SteamLANTest\scam_test`（静态验证通过；**运行时验证还没做**，正版目录未动）。
+   `F:\SteamLANTest\scam_test`（静态验证通过；**运行时验证已完成，见 §9**：能进主菜单、能建房、同机双开能联机开局并同步移动；管理器 preset/组件已落
+   `presets/scamwithfriends.json` + `scamwithfriends-b1-v1.zip`；正版目录未动）。
 
 ---
 
@@ -301,9 +302,116 @@ public static bool RequireGameSignIn() {
 
 ## 8. 未验证 / 风险 / 备注
 
-- 未启动游戏，所有运行时结论基于静态 IL + 之前两次 `Player.log`/实测（`docs/universal-rollout.md` §5）。
+- ~~未启动游戏，所有运行时结论基于静态 IL + 之前两次 `Player.log`/实测~~ → **运行时验证见 §9**（2027-01-02：单机 + 同机双开联机通过）。
 - `gbe_fork` 是否模拟 `SteamMatchmaking.CreateLobby/JoinLobby` 与 `SteamNetworkingSockets` P2P（以及无 Valve 中继时能否直连）**未验证**——决定「能不能 LAN」。
 - AI 请求在后端不可达时的等待时间：`/auth` 超时 30 s、AI 请求也有超时；离线（DNS 失败）应该快失败，但断网/被墙时可能一次请求等较久才 fallback，需运行时观察。
 - `HostAiSettings` 的 `OpenRouterByokEnabled=false` 是常量（若以后版本打开，BYOK 可绕开官方 AI，但当前版本没有）。
 - `Kolkata.API.Wip` 旧路由、`Edgegap`、`SimpleWebTransport` 当前都没启用/没引用；后续版本可能变化。
 - B1 补丁只针对 `0.1.106-swyf`（Steam 更新后 DLL hash 变化需重打）。
+
+---
+
+## 9. 运行时验证（2027-01-02，B1 + gbe_fork 基座，单机 + 同机双开联机）✅
+
+> 结论：**可联机正常玩（降级：AI 对话为固定 fallback 台词）**。管理器 preset `presets/scamwithfriends.json`
+> （组件 `b1` + `lan`）+ `scamwithfriends-b1-v1.zip` 已落仓库并上传 `components-v1`。正版目录未动。
+
+### 9.1 测试环境与产物
+
+- 测试副本：`F:\SteamLANTest\scam_test`（gusiy / 76561198327211618，B1 补丁 DLL）、`F:\SteamLANTest\scam_b`
+  （PlayerB / 76561199948937517，`configs.user.ini` 里 `local_save_path=./saves`；副本复制自 scam_test，DLL 同为 B1 补丁版）。
+- 管理器 v2.7：`python manager\build_manager.py` → `dist\SteamLAN-Manager-v2.7.exe`（134,656 B，sha256 `01a8ca82…8f5`）。
+- 基座安装（`STEAMLAN_ASSETS_BASE=D:\SteamLANTest\dl`）：
+  `dist\SteamLAN-Manager-v2.7.exe --try --dir F:\SteamLANTest\scam_test --method recommended` → **rc=0**；
+  `[try] method=S6 confidence=64% engine=Unity`、`plan: 仅离线（steam-base 离线身份） target_dir=Scam With Your Friends_Data/Plugins/x86_64`、`安装完成 / OK`。
+  落盘：`steam_api64.dll` 470,528 B（SteamLAN 代理）、`steam_api64_orig.dll` 11,235,240 B（gbe_fork）、
+  `steam_api64_valve_backup.dll` 317,080 B（原版 `E3FE06E2…CD21E`）、`steam_settings/{steam_appid.txt=4954910, steam_interfaces.txt, configs.user.ini（gusiy / 76561198327211618 / schinese）, configs.app.ini}`。
+- 测试副本 `Managed\` 里还多一个 `Assembly-CSharp.before_b1.dll`（早先 apply.ps1 的备份，正版目录没有）。
+- 截图：`docs/scamwithfriends-b1-mainmenu.png`（主菜单，B1 后无红屏/无警报，左下 `STEAM: 已连接 服务器: 已登录`）、
+  `docs/scamwithfriends-mp-lobby.png`、`docs/scamwithfriends-mp-join-hover.png`、`docs/scamwithfriends-mp-day1.png`、`docs/scamwithfriends-mp-sync.png`。
+
+### 9.2 启动 + 主菜单（B1 生效）
+
+- 启动 `scam_test\Scam With Your Friends.exe`，`Player.log` 关键行：
+  - `[MetaterSteam] Steam API initialized on attempt 1: steamId=76561198327211618, appId=4954910.`
+  - `[KolkataApi] Steam web auth callback: … result=k_EResultOK (1) ticketBytes=234 validData=True` →
+    `Auth HTTP rejected: … path=/auth http=401 code=STEAM_REJECTED` → `/auth/ownership` 200 → `Backend sign-in failed; retrying in 15 seconds`（与静态预期一致，每 15 s 一次，只写日志）。
+  - 大厅内还会出现 `[KolkataApi] AI token renewal failed; retrying in 5 seconds: … (HTTP 401, STEAM_REJECTED)` 和
+    `LocalAnnouncementText.SuggestVpn()` 的「服务器未响应。请尝试通过 VPN 连接。」提示条 —— 二者都是后端不可达的副作用，**不挡任何操作**（B1 把 `BackendAuthStatus` 改为 SignedIn、红屏/警报关闭）。
+  - 启动早期有 `OutOfMemoryException: Whisper loading skipped: available memory/commit …`（双开时更明显）——只影响本地 Whisper，回退云端/本地其它识别，不挡流程。
+- 主菜单正常（条款弹窗已接受时直接进菜单）：`开始游戏 / 来电管理器 / 设置 / 退出`；`开始游戏` → `创建游戏 / 加入公共房间 / 通过房间号加入 / 返回`。
+
+### 9.3 单机验证（战役）
+
+- 路径：`开始游戏` → `创建游戏` →（公开/仅限邀请/仅限好友 + 大厅最大人数）`公开` → 模式 `战役` → 进大厅场景 `ScammerGetScammed`。
+- 日志：`[MetaterSteam] Host request accepted: lobbyMode=0, scene=ScammerGetScammed.` →
+  `[MetaFizzySteamworks] Starting server [SteamSockets]. / Steam P2P listen socket created: socket=1` →
+  `[MetaterSteam] Lobby creation requested: type=k_ELobbyTypePublic …` →
+  `Lobby creation callback: lobby=109775241774622946, result=k_EResultOK, …` →
+  `Lobby ready: lobby=109775241774622946, owner=76561198327211618, name=gusiy…, version=0.1.106-swyf, keyPresent=True.`
+- 开局：大厅里走到「开始游戏」门前，**准星压在门板左侧木条上**（压玻璃/门框不会出 `E 互动`）→ 出现 `E 互动` 后按住 **E 约 1 s**：
+  - `[ScammerGameManager] Scammer game started.` / `[ScammerGameManager] Day 1 started. Quota: $600 for 1 player(s).`
+  - 门打开、同事 NPC 入场；`[VictimCall] Started call with identity 'donald_dump' …` ×4 振铃、`[CallTrace] … TTS_CLIENT_COMPLETED succeeded=True`、`[VictimCall] Started call …` 正常。
+- 未验证到「接电话后 AI fallback 台词」这一步（自动操作没走到电话机）；按静态分析（§4）AI 请求失败即走 `VictimCall.GetFallbackLine()` 固定台词、流程不卡。
+
+### 9.4 联机验证（同机双开，gbe_fork 伪 Steam）✅ 重点
+
+- **游戏内联机方式**：Host `开始游戏 → 创建游戏 →(类型)→ 模式` 建房（Steam 大厅，大厅 ID 形如 `10977524xxxxxxxxx`）；
+  客户端 `开始游戏 → 通过房间号加入`（输入框填大厅 ID `ulong` 或 `steam://joinlobby/4954910/<lobbyid>`；**输入框留空时用剪贴板内容**），
+  或 `加入公共房间`（Steam 大厅列表）。房主在 `设置` 里可「复制大厅代码」。
+- **同机双开**：两个副本各装基座；`configs.user.ini` 用不同 `account_name` / `account_steamid`（gusiy/76561198327211618 与 PlayerB/76561199948937517，`local_save_path=./saves`）。
+  两实例都写同一份 `%LocalLow%\Jatater Worldwide\Scam With Your Friends\Player.log`（可用 `-logFile <path>` 分开；注意 `-logFile` 下额外日志会分流）。窗口都全屏时切前台要 `SetForegroundWindow` + 真实点击；合成按键要用**结构正确（40 B）的 `SendInput`**，否则静默失败（`SendInput` 返回 0）。
+- 房主（B, PlayerB）建房 → `lobby=109775242619768732`；客机（A, gusiy）用剪贴板大厅码加入：
+  - A：`Lobby join requested: lobby=109775242619768732 …` → `Lobby enter callback: … response=k_EChatRoomEnterResponseSuccess` →
+    `Lobby entered successfully: lobby=109775242619768732, owner=76561199948937517, members=2, keyPresent=True.` →
+    `Enqueueing Mirror client for Steam host 76561199948937517; keyPresent=True.` →
+    `Preparing Mirror client for server scene synchronization: … transport=MetaFizzySteamworks` →
+    `Calling NetworkManager.StartClient …` → `[MetaFizzySteamworks] Starting client [SteamSockets], target address 76561199948937517.` →
+    `Steam P2P attempt created: host=76561199948937517, connection=1.` →
+    `Client connection state: … k_ESteamNetworkingConnectionState_Connecting` → `… k_ESteamNetworkingConnectionState_Connected` →
+    `Steam P2P connection established: host=76561199948937517, connection=1.`
+  - B：`[MetaterSteam] Lobby membership changed: lobby=…, user=76561198327211618, actor=76561198327211618, change=k_EChatMemberStateChangeEntered.` →
+    `[MetaFizzySteamworks] Incoming Steam P2P connection: steamId=76561198327211618, connection=2, currentClients=0, maxClients=8.` →
+    `Accepted Steam P2P connection: steamId=76561198327211618, connection=2.` →
+    `Steam lobby member connected to Mirror: steamId=76561198327211618, connectionId=1.`
+  - 两边都进大厅场景、互相看到对方角色和名字（`PlayerB` / `gusiy`），
+    `docs/scamwithfriends-mp-lobby.png`、`docs/scamwithfriends-mp-join-hover.png`。
+- **开局 + 同步**：客机对准门板出现 `E 互动` 后按住 E → **两边同时**：
+  `[ScammerGameManager] Scammer game started.` / `Day 1 started. Quota: $960 for 2 player(s).` / `[VictimCall] Started call …`
+  门打开、同事 NPC 入场；客机按 W 往前走，房主画面里能看到 gusiy 走到门口（位置同步），NPC 也同步出现。
+  截图 `docs/scamwithfriends-mp-day1.png`、`docs/scamwithfriends-mp-sync.png`。
+- 结论：**gbe_fork 对 `SteamMatchmaking`（CreateLobby/JoinLobby/GetLobbyData/SetLobbyData）与 `SteamNetworkingSockets` P2P（`MetaFizzySteamworks` 直连 host SteamID）都工作正常**，无需 Valve 中继（同机回环直连）；大厅码、加入、场景同步、跑动同步、开局全通过。
+
+### 9.5 管理器组件 + CLI 验证
+
+- `presets/scamwithfriends.json`（appid 4954910，status supported，method S5，verified 2027-01-02）：
+  - `b1`：`scamwithfriends-b1-v1.zip`（1,263,741 B，sha256 `b4eed7ccff2df232c8dffd872a2fb3e0051514f84f0d8fcff5ab26ffee365939`），payload `Assembly-CSharp.dll`（3FD4EF03…2B83），
+    `target_dir = Scam With Your Friends_Data/Managed`，backup `Assembly-CSharp.dll → Assembly-CSharp_orig.dll`，uninstall restore 还原；
+    `installed_if = ["Scam With Your Friends_Data/Managed/Assembly-CSharp_orig.dll"]`。
+  - `lan`：复用通用 `steam-base-v1.zip`（3,734,627 B，sha256 `372218c7…6656`），`target_dir = Scam With Your Friends_Data/Plugins/x86_64`，
+    `installed_if = ["…/steam_api64_orig.dll", "…/steam_settings/steam_appid.txt"]`。
+  - 组件打包：`python manager\build_components.py --only b1`（新增 `build_scam_b1`，默认源 `D:\SteamLANTest\scam_b1\Assembly-CSharp.patched.dll`）。
+- CLI 装/卸（全新硬链接副本 `F:\SteamLANTest\scam_cli`，原版 DLL 哈希 `42C10993…7901` / `E3FE06E2…CD21E`；
+  `STEAMLAN_PRESETS_BASE=…\presets`、`STEAMLAN_ASSETS_BASE=…\dist`）：
+  - `SteamLAN-Manager-v2.7.exe --install --dir F:\SteamLANTest\scam_cli --game scamwithfriends` → **rc=0**：装 b1 + lan；
+    `Managed\Assembly-CSharp.dll = 3FD4EF03…2B83`、`Assembly-CSharp_orig.dll = 42C10993…7901`；
+    `Plugins\x86_64\steam_api64.dll`（proxy）、`steam_api64_orig.dll`（gbe）、`steam_api64_valve_backup.dll = E3FE06E2…`、`steam_settings\…`；
+    `SteamLAN_b1.json` / `SteamLAN_lan.json`。
+  - `SteamLAN-Manager-v2.7.exe --uninstall --dir F:\SteamLANTest\scam_cli --game scamwithfriends` → **rc=0**：
+    `Assembly-CSharp.dll` 回 `42C10993…7901`、`steam_api64.dll` 回 `E3FE06E2…CD21E`，`*_orig.dll` / `steam_settings` 清干净。
+
+### 9.6 怎么玩（给玩家）
+
+1. 管理器勾选 **Scam With Your Friends** → 安装（默认 `b1` + `lan` 两个组件）。
+2. 所有人各自启动游戏（Steam 在线/离线都行；gbe 伪身份）。
+3. 房主：`开始游戏` → `创建游戏` → 选大厅类型（公开/仅限邀请/仅限好友）→ 选模式（战役）→ 进大厅。
+4. 其他人：`开始游戏` → `通过房间号加入` → 粘贴房主的大厅代码（大厅 ID 或 `steam://joinlobby/4954910/<id>`），或 `加入公共房间`。
+5. 任意一名在大厅里的玩家走到「开始游戏」门前，准星压在**门板左侧**、出现 `E 互动` 后**按住 E 约 1 秒** → 第 1 天开始（门打开，进办公室接电话）。
+6. 降级说明：AI 对话/云语音不可用（固定 fallback 台词 + 本地 TTS/识别），会出现「服务器未响应…VPN」提示（忽略即可）。
+
+### 9.7 仍未验证 / 风险
+
+- 没在两台**真机**上测（只同机双开；跨机走 gbe 局域网广播/直连，需同网段或 Radmin/ZeroTier，未经实测）。
+- 没验证「接电话→AI 失败→fallback 台词」的完整对话流程（只验证到开局、振铃、TTS 播报、角色移动同步、NPC 同步）。
+- `Assembly-CSharp.dll` 补丁只针对 `0.1.106-swyf`（游戏更新后哈希变了要重打）；`steam_api64.dll` 317,080 B 同版本。
+- 同机双开共享 `%LocalLow%` 存档目录（两个实例同一 MetaSave）；真机两账号无此问题。

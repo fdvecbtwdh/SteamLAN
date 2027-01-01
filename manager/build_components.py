@@ -58,6 +58,7 @@ DEFAULT_LOWTIDE_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_338_low_tide.zip')
 DEFAULT_MAYO_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_216_mayo_defense_pack.zip')
 DEFAULT_MEGACITY_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_167_urban_warfare.zip')
 DEFAULT_SMOOTHCAM_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_119_smooth_camera_rotation.zip')
+DEFAULT_SCAM_B1_DLL = r'D:\SteamLANTest\scam_b1\Assembly-CSharp.patched.dll'
 # versions synced from the upstream mod.json / README (also written into the
 # manifests and --update-presets version fields)
 VERSION_DEFILADESE = '1.3.2'
@@ -235,6 +236,34 @@ def build_eos_base(eos_src_zip, out_dir):
     out = os.path.join(out_dir, 'eos-base-v1.zip')
     size, sha = write_zip(out, entries)
     print('[eosbase] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
+def build_scam_b1(dll_path, out_dir):
+    """Scam With Your Friends (AppID 4954910) component "b1": patched
+    Assembly-CSharp.dll (B1 client gate bypass: CanStartGame=true,
+    ShowPiracyMarkers=false, BackendAuthStatus=SignedIn, ShouldShowPiracyWarning=false).
+    back up the original DLL -> Assembly-CSharp_orig.dll (restored on uninstall)."""
+    need(dll_path, 'patched Assembly-CSharp.dll (B1, see docs/scamwithfriends-kolkataapi.md)')
+    payload = [('Assembly-CSharp.dll', open(dll_path, 'rb').read())]
+    manifest = {
+        'schema': 1,
+        'id': 'b1',
+        'name': '\u884c\u4e3a\u6821\u9a8c\u7ed5\u8fc7\u8865\u4e01 B1\uff08Scam With Your Friends\uff09',
+        'version': '1',
+        'game': 'scamwithfriends',
+        'files': [{'from': 'Assembly-CSharp.dll', 'to': 'Assembly-CSharp.dll'}],
+        'backup': [{'file': 'Assembly-CSharp.dll', 'to': 'Assembly-CSharp_orig.dll'}],
+        'uninstall': {
+            'restore': [{'from': 'Assembly-CSharp_orig.dll', 'to': 'Assembly-CSharp.dll'}],
+            'remove': [],
+        },
+        'installed_if': ['Assembly-CSharp_orig.dll'],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'scamwithfriends-b1-v1.zip')
+    size, sha = write_zip(out, entries)
+    print('[b1] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
     return out, size, sha
 
 
@@ -462,7 +491,8 @@ def main():
     ap.add_argument('--megacity-zip', default=os.environ.get('MEGACITY_ZIP', DEFAULT_MEGACITY_ZIP))
     ap.add_argument('--smoothcam-zip', default=os.environ.get('SMOOTHCAM_ZIP', DEFAULT_SMOOTHCAM_ZIP))
     ap.add_argument('--eos-zip', default=os.environ.get('EOS_ZIP', r'D:\SteamLANTest\dl\bigwalk-eos-v1.zip'))
-    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam); default all')
+    ap.add_argument('--scam-b1-dll', default=os.environ.get('SCAM_B1_DLL', DEFAULT_SCAM_B1_DLL))
+    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam,b1); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -510,6 +540,9 @@ def main():
     if want('smoothcam'):
         fn, size, sha = build_smoothcam(args.smoothcam_zip, args.out_dir)
         built['smoothcam'] = (os.path.basename(fn), size, sha)
+    if want('b1'):
+        fn, size, sha = build_scam_b1(args.scam_b1_dll, args.out_dir)
+        built['b1'] = (os.path.basename(fn), size, sha)
 
     info = {}
     for cid, (fn, size, sha) in built.items():

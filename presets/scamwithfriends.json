@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "scamwithfriends",
+  "name": "Scam With Your Friends",
+  "appid": "4954910",
+  "status": "supported",
+  "game_exe": "Scam With Your Friends.exe",
+  "game_files": [
+    "Scam With Your Friends_Data/Managed/Assembly-CSharp.dll"
+  ],
+  "version": "0.1.106-swyf（2027-01-02 实测）",
+  "summary": "Unity Mono；联机走 Steam 大厅 + MetaFizzySteamworks（SteamNetworkingSockets P2P），启动门禁只是客户端布尔值。B1 补丁绕过登录门禁 + gbe_fork 离线身份/局域网大厅；AI 对话降级为固定 fallback 台词，其它照常。",
+  "match": {
+    "files": [
+      "Scam With Your Friends.exe",
+      "UnityPlayer.dll",
+      "Scam With Your Friends_Data/Managed/Assembly-CSharp.dll"
+    ],
+    "imports": [
+      "steam_api64.dll"
+    ],
+    "tags": [
+      "Multi-player",
+      "Co-op",
+      "Online Co-op"
+    ]
+  },
+  "method": "S5",
+  "engine": "Unity",
+  "tested_version": "0.1.106-swyf（2027-01-02，steam_api64.dll 317,080 B）",
+  "verified": "2027-01-02",
+  "dlc": [],
+  "dlc_unlock_all": false,
+  "notes": "需要两个组件都装（b1 + lan）。玩法：主菜单「开始游戏」→ 房主「创建游戏」（选公开/仅限邀请/仅限好友 + 模式 战役）进大厅 → 房主或任意玩家对准「开始游戏」门的门板左侧（准星要在门板上，玻璃/门框打不中）按住 E 约 1 秒即可开局；其他人用「通过房间号加入」粘贴房主的大厅 ID（ulong，形如 10977524xxxxxxxxx；房主在设置里可「复制大厅代码」，输入框留空时会用剪贴板），或「加入公共房间」。大厅 ID / 邀请链接 steam://joinlobby/4954910/<lobbyid> 都能解析。同机双开需两份副本、各自 steam_settings 用不同 account_name / account_steamid（并建议 local_save_path=./saves）。注意：官方后端（kolkata-auth / kolkata-ai）不可达，AI Caller 走固定 fallback 台词（能玩但降级），日志里 /auth 401 STEAM_REJECTED 与「服务器未响应，请尝试通过 VPN」提示是预期现象（门禁已由 B1 绕过）。测试记录见 docs/scamwithfriends-kolkataapi.md §9。",
+  "components": [
+    {
+      "id": "b1",
+      "name": "行为校验绕过补丁 B1（Scam With Your Friends）",
+      "description": "替换 Assembly-CSharp.dll：绕过客户端登录门禁（CanStartGame→true / 去红屏警报 / BackendAuthStatus→SignedIn）；自动备份原版为 Assembly-CSharp_orig.dll，卸载还原。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "只改 4 个方法体（KolkataApi.get_CanStartGame→true、get_ShowPiracyMarkers→false、get_BackendAuthStatus→SignedIn、ShouldShowPiracyWarning→false），其余 13,669 个方法 IL 一致（针对 0.1.106-swyf，原版 sha256 42C10993…7901 → 补丁 3FD4EF03…2B83）。\n• 落点：Scam With Your Friends_Data\\Managed\\Assembly-CSharp.dll\n• 首次安装自动把原版备份为 Assembly-CSharp_orig.dll（卸载时还原）\n• 不冒充官方后端：AI 对话/云端语音仍不可用，走游戏自带的固定 fallback 台词",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/scamwithfriends-b1-v1.zip",
+      "size": 1263741,
+      "sha256": "b4eed7ccff2df232c8dffd872a2fb3e0051514f84f0d8fcff5ab26ffee365939",
+      "target_dir": "Scam With Your Friends_Data/Managed",
+      "installed_if": [
+        "Scam With Your Friends_Data/Managed/Assembly-CSharp_orig.dll"
+      ]
+    },
+    {
+      "id": "lan",
+      "name": "Steam 离线身份 + 局域网基座（SteamLAN）",
+      "description": "gbe_fork 离线身份 + 局域网大厅/P2P 基座（appid 自动填 4954910）；自动备份原版 steam_api64.dll。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "SteamLAN 通用基座 steam-base-v1（Scam With Your Friends 实测可用）：\n• steam_api64.dll = SteamLAN 代理（转发给 gbe_fork）\n• steam_api64_orig.dll = gbe_fork（LGPL-3.0，Detanup01）\n• steam_settings/steam_appid.txt（=4954910）、steam_interfaces.txt、configs.user.ini（昵称 / 机器 SteamID / language=schinese）\n• 首次安装自动把原版 steam_api64.dll 备份为 steam_api64_valve_backup.dll（卸载时还原）\n• 落点：Scam With Your Friends_Data\\Plugins\\x86_64\n实测：gbe_fork 的 SteamMatchmaking（CreateLobby/JoinLobby/SetLobbyData/GetLobbyData）与 SteamNetworkingSockets P2P（MetaFizzySteamworks）在本作可用——同机双开两个实例进同一大厅、开局并同步移动；无 Valve 中继时走本地直连。\n同机双开：复制游戏目录成两份，各自改 steam_settings\\configs.user.ini 的 account_name / account_steamid（不同）+ local_save_path=./saves。",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/steam-base-v1.zip",
+      "size": 3734627,
+      "sha256": "372218c7a1f91cd8f5c33d5248d9a180e7e703910eff59de09383df4eb626656",
+      "target_dir": "Scam With Your Friends_Data/Plugins/x86_64",
+      "installed_if": [
+        "Scam With Your Friends_Data/Plugins/x86_64/steam_api64_orig.dll",
+        "Scam With Your Friends_Data/Plugins/x86_64/steam_settings/steam_appid.txt"
+      ]
+    }
+  ]
+}

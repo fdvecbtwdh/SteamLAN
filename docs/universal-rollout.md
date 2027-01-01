@@ -150,7 +150,7 @@
 
 ### 5.4 结论
 
-- **判型：S5（官方服务器权威在线）**，静态侦察器的 `S6 64% / 仅离线` 是误判（与 Draw & Guess 同型：Unity + Mirror + Steamworks.NET 托管 DLL 不做接口判定，丢掉 Steam 信号）。联机方式：Steam 大厅（Steamworks.NET `SteamMatchmaking`）+ Mirror 传输 **MetaFizzySteamworks**（SteamNetworkingSockets P2P，可能走 Steam 中继；另有 Edgegap KCP、WebRTC ICE 中继 RPC），且**启动即需官方后端 `kolkata-auth.jataterworldwide.com` 用真 Steam web auth ticket 换会话**（所有权也在服务端判）。
+- **判型：S5（官方服务器权威在线）**（注：B1 补丁 + gbe 局域网**运行时可联机**，结论见 §5.6），静态侦察器的 `S6 64% / 仅离线` 是误判（与 Draw & Guess 同型：Unity + Mirror + Steamworks.NET 托管 DLL 不做接口判定，丢掉 Steam 信号）。联机方式：Steam 大厅（Steamworks.NET `SteamMatchmaking`）+ Mirror 传输 **MetaFizzySteamworks**（SteamNetworkingSockets P2P，可能走 Steam 中继；另有 Edgegap KCP、WebRTC ICE 中继 RPC），且**启动即需官方后端 `kolkata-auth.jataterworldwide.com` 用真 Steam web auth ticket 换会话**（所有权也在服务端判）。
 - **可行性**：通用基座（proxy + gbe_fork 假身份）无法伪造 Valve 可验证的 web auth ticket → 登录 401 `STEAM_REJECTED` → 防盗版画面，改离线/局域网都不可行；不属「无解补丁」之外还能做的东西。**不新增 preset**（`presets/` 无改动、`presets/index.json` 不变；`steam-base-v1.zip` 等组件也无新增）。管理器对它的自动推荐（仅离线）会失败在防盗版画面，属静态判型边角（若以后改侦察器：托管 DLL 出现 `Steamworks.NET` + `MetaFizzySteamworks` / `SteamMatchmaking` / `SteamLobby` 时应保留 S1 候选并标注「可能服务端校验」）。
 - **未做/未验证**：没尝试伪造或劫持 `kolkata-auth`（需要伪造 Valve 侧票据验证/会话 token，不可行且超出通用基座范围）；没试浏览器登录兜底（`BrowserSignIn`，要真 Steam 账号在官方网页登录）；没做同机双开（登录门禁过不去，到不了大厅）；没有测真 Steam 下的房主/加入/联机流程（正常在线游戏，非本流程范围）。
 
@@ -158,3 +158,18 @@
 
 - **只读逆向结论**（详见 `docs/scamwithfriends-kolkataapi.md`）：登录门禁就是一个布尔值 `KolkataApi.CanStartGame`（所有入口都查 `BackendAuthenticationStatusSource.RequireGameSignIn()`），红屏/警报只看 `KolkataApi.ShowPiracyMarkers`；**联机传输不依赖官方后端**（Steam 大厅 `SteamCreateLobbyForServer`/`SteamJoinFriendsThroughOverlay` + Mirror `MetaFizzySteamworks` 的 SteamNetworkingSockets P2P，大厅码 = Steam lobby id，没有服务端发房间码）；**登录后真正依赖后端的是 AI**（`kolkata-ai.jataterworldwide.com`：`/auth/ai-token` → `/v1/limits` → `/v1/prompts` → `/v1/chat/completions`，云语音 ws `/v1/speech/dialogue`；失败走 `VictimCall.GetFallbackLine` 固定台词、不卡局），另有 Discord VIP/公告/云端语音/Feedback 等非核心功能。→ 结论：「绕过门禁」对能进游戏/能联机**有意义**，但恢复不了 AI 原版体验，属降级版 LAN；能否真 LAN 取决于 gbe_fork 对 Steam 大厅+P2P 的模拟（未验证）。全部端点/token 字段/状态机见 `docs/scamwithfriends-kolkataapi.md` §2–§5。
 - **B1 补丁**（静态完成，产物 `D:\SteamLANTest\scam_b1\`，测试副本 `F:\SteamLANTest\scam_test\`，正版目录未动）：只改 `Assembly-CSharp.dll` 的 4 个方法体（`get_CanStartGame`→true、`get_ShowPiracyMarkers`→false、`get_BackendAuthStatus`→SignedIn、`ShouldShowPiracyWarning`→false），全程序集 13,673 个方法除这 4 个外 IL 一致；原版/补丁 sha256 `42C10993…7901` / `3FD4EF03…2B83`，`apply.ps1`/`revert.ps1` 可来回切换。**运行时验证尚未做**（等电脑空闲）；步骤见 `docs/scamwithfriends-kolkataapi.md` §7.4。
+
+### 5.6 2027-01-02 补：运行时验证通过 → **可行（B1 补丁 + gbe 局域网）**，已写 preset
+
+- **结论更新**：§5.4 的「不可行、不写 preset」作废。用 **B1 客户端门禁绕过补丁 + 通用 `steam-base-v1` 基座** 实测：
+  - 启动不再红屏/响警报，进主菜单（`docs/scamwithfriends-b1-mainmenu.png`）；
+  - 单机能建房→开局（`Day 1 started. Quota: $600 for 1 player(s)`）、来电振铃、NPC 入场；
+  - **同机双开联机能通**：两个不同 gbe 身份（`gusiy/76561198327211618`、`PlayerB/76561199948937517`）→ 客机用大厅码（`通过房间号加入`，输入框留空走剪贴板）加入 →
+    `Lobby entered successfully … members=2`、`Preparing Mirror client … transport=MetaFizzySteamworks`、`Steam P2P connection established`、
+    房主 `Incoming Steam P2P connection / Accepted`；任意一方对准门板按住 E → 双方 `Day 1 started. Quota: $960 for 2 player(s)`；角色移动/NPC 同步（`docs/scamwithfriends-mp-*.png`）。
+  - gbe_fork 的 `SteamMatchmaking.CreateLobby/JoinLobby/Get/SetLobbyData` 与 `SteamNetworkingSockets` P2P 在本作**可用**（回环直连，无 Valve 中继）。
+  - 降级仍在：AI 对话/云语音走固定 fallback 台词（`/auth` 401 STEAM_REJECTED、`AI token renewal failed; retrying in 5 seconds`、「服务器未响应…VPN」提示是预期现象、不挡操作）。
+- **落地**：`presets/scamwithfriends.json`（appid 4954910，`status: supported`，`method: S5`，`verified: 2027-01-02`，组件 `b1` + `lan`）已加进 `presets/index.json`；
+  新组件 `scamwithfriends-b1-v1.zip`（1,263,741 B，sha256 `b4eed7cc…5939`，payload = B1 版 `Assembly-CSharp.dll`，备份 `Assembly-CSharp_orig.dll` 卸载还原）已传 `components-v1` 并同步 GitLab；
+  `manager/build_components.py` 新增 `build_scam_b1` / `--only b1`。管理器 CLI 在全新副本 `F:\SteamLANTest\scam_cli` 上装/卸验证通过（哈希回原版）。
+- 详细日志摘录、命令退出码、截图清单、操作步骤与未验证项见 `docs/scamwithfriends-kolkataapi.md` §9（未验证：两台真机跨网、接电话后 fallback 台词完整流程）。

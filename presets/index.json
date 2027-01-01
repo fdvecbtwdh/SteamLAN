@@ -1,11 +1,12 @@
 {
   "schema": 1,
-  "updated": "2026-12-29",
+  "updated": "2027-01-02",
   "presets": [
     "defilade",
     "bigwalk",
     "pz",
     "drg",
-    "hoi4"
+    "hoi4",
+    "scamwithfriends"
   ]
 }
