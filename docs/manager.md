@@ -1620,3 +1620,56 @@ python tools\mirror_to_gitlab.py --dry-run
 - 发版后实测（main `51e8a53`，v2.6）：`--version` rc=0 → `SteamLAN Manager v2.6`；`--check-update`（不 block）rc=0 → `source=https://raw.githubusercontent.com/fdvecbtwdh/SteamLAN/main current=2.6 latest=2.6 newer=0`；`STEAMLAN_GH_DIRECT_BLOCK=1`（auto）rc=0 → `source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ current=2.6 latest=2.6 newer=0`、`mirror=GitLab 直连`；`STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_MIRROR_NODE=prefix:https://gh-proxy.com/ --check-update` rc=0 → `source=https://gh-proxy.com/… current=2.6 latest=2.6 newer=0`；`STEAMLAN_GH_DIRECT_BLOCK=1 STEAMLAN_MIRROR_NODE=gitlab --download-update --out …` rc=0 → `source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/`、`last=GitLab 直连`、`mirror=1`、`size=130560`、`sha256=410E69D9…`（与 dist 一致）。
 - GitHub / GitLab 同步：`git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main` rc=0（`c4e6133..51e8a53`）；`gh release create v2.6 dist\SteamLAN-Manager-v2.6.exe --title "v2.6 — 手动选择下载节点（下载源）" --notes-file … --latest` rc=0 → `https://github.com/fdvecbtwdh/SteamLAN/releases/tag/v2.6`（GitHub raw `manager/latest.json` 200 / 774 B，`version 2.6`；Release 附件 130,560 B / sha256 `410e69d9…`）。`python tools\mirror_to_gitlab.py --what all` rc=0：packages `total=20 uploaded=1 skipped=19 failed=0`（新增 v2.6 exe），git push main `c4e6133..51e8a53` + tags（`v2.5`、`v2.6` 新推送）；再跑一次 `--what all` rc=0 → `total=20 uploaded=0 skipped=20 failed=0`（幂等）。GitLab raw（匿名、无代理）`manager/latest.json` 200 / 774 B、`manager/mirrors.json` 200 / 1590 B、`presets/index.json` 200 / 128 B、`presets/tools.json` 200 / 627 B，均与 main（`git show HEAD:<path>`）逐字节一致；`GET …/packages/generic/steamlan/v2.6/SteamLAN-Manager-v2.6.exe` 200 / 130,560 B / sha256 `410e69d949331edc78e2c8e637c978f0d8ff16cfa8bc1c738309e92d166a14e1`（与 dist 相同）。
 - 未验证：真实被墙网络下的端到端体验（用 `STEAMLAN_GH_DIRECT_BLOCK=1` + 真实镜像/GitLab 验证）；节点列表滚动（>16 项）只用代码审查（当前 mirrors.json 正好 16 项 = 8 行）；「只用所选节点不回退」未实现（按任务说明会回退）；GitLab 节点在 GitLab 自身不可达时的表现沿用 v2.5（会回退直连/前缀/CDN）。
+
+## 25. v2.7：致谢 / 第三方许可 页面
+
+> 2027-01-02。管理器新增「致谢 / 第三方许可」对话框（`CreditsDialog`），入口在设置对话框底部；内容内置在 EXE 里（离线也能看），与仓库 `THIRD_PARTY_NOTICES.md` 对齐。
+
+### 25.1 入口与交互
+
+- 设置对话框（标题栏「设置」，`SettingsDialog`）底部按钮行：`保存` / `清除已保存的 Key` / **`致谢 / 第三方许可…`**（新，在「取消」左边）/ `取消`。
+- 对话框 `CreditsDialog` 660×660 逻辑像素（125% DPI 下 825×825），暗色圆角卡片风格同 `SettingsDialog` / `ComponentDetailDialog`；Esc / Enter 关闭；点内容区外可拖动窗口（内容区内不拖）；底部金色「关闭」。
+- 内容区（`Field` 圆角框，612×464 逻辑像素）可**滚轮 / ↑ ↓ / PgUp PgDn / Home End** 滚动；内部先画到离屏位图再贴（同 v2.4 右栏做法，TextRenderer 不吃 `SetClip`）；右侧细滚动条。
+- 每条条目 5 行：**名称**（粗体）、**作者**、**许可证**（GPL / LGPL / MIT = 绿色，未声明 / 专有 = 橙色，其它 = 灰色）、**用途**、**链接**（金色；悬停变下划线 + 手型；点击 `Process.Start(UseShellExecute=true)` 用浏览器打开，与组件详情「打开来源页」同一逻辑）。
+- 底部三个链接按钮打开仓库里的文件（`https://github.com/fdvecbtwdh/SteamLAN/blob/main/...`）：`第三方声明 THIRD_PARTY_NOTICES.md`、`LICENSE（GPL-3.0）`、`LGPL-3.0 全文`（`LICENSES/LGPL-3.0.txt`）。
+- 底部提示：`共 12 项 · 滚轮 / ↑ ↓ / PgUp PgDn 滚动 · 点击链接用浏览器打开`。
+
+### 25.2 内容（`CreditsDialog.Entries`，12 条 + 1 段不分发说明）
+
+| # | 名称 | 作者 | 许可证 | 链接 | 用途 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | SteamLAN（本程序） | SteamLAN 贡献者（fdvecbtwdh） | GPL-3.0 | github.com/fdvecbtwdh/SteamLAN | 管理器、安装器、预设（presets）、文档与联机代理源码本体 |
+| 2 | gbe_fork（Goldberg Steam Emulator 活跃分叉） | Detanup01 及 gbe_fork 贡献者 | LGPL-3.0 | github.com/Detanup01/gbe_fork | `steam_api64_orig.dll`（Defilade 联机补丁）/ `bigwalk-steam` 组件 |
+| 3 | EOS-Reimagined（本仓库分叉） | anishgoyal1108 及贡献者 | GPL-3.0 | github.com/anishgoyal1108/EOS-Reimagined | `bigwalk-eos` 组件（`EOSSDK-Win64-Shipping.dll`），分叉源码在 `third_party/eos-reimagined/` |
+| 4 | Defilade_zh | Minidoracat | MIT | github.com/Minidoracat/Defilade_zh | Defilade 完整汉化 + 字体 |
+| 5 | DefiladeSE | P3LAYModding / DefiladeSE Team | MIT | github.com/P3LAYModding/DefiladeSE | Mod 加载器 / Script Extender，全部 mod 的前置（Nexus mods/3） |
+| 6 | Defilade Cheat & Sandbox Menu | P3LAY / DefiladeSE Team | 未声明（按原样打包，作者要求可下架） | nexusmods.com/defilade/mods/1 | 作弊 / 沙盒菜单，F10 |
+| 7 | Low Tide — Zombie Evacuation Mode | WEIK3 | 未声明（按原样打包，作者要求可下架） | nexusmods.com/defilade/mods/338 | 僵尸撤离模式 |
+| 8 | Mayo Defense Pack — HESCO, TOW, HMG & AA Defences | Mayo / MayoShnaise | 未声明（按原样打包，作者要求可下架） | nexusmods.com/defilade/mods/216 | 防御工事包 |
+| 9 | Urban Warfare — Mega City Generator | Emp3rorKronk | 未声明（按原样打包，作者要求可下架） | nexusmods.com/defilade/mods/167 | 城市地图生成器 |
+| 10 | Smooth Camera Rotation | Emp3rorKronk | 未声明（按原样打包，作者要求可下架） | nexusmods.com/defilade/mods/119 | 平滑相机旋转 |
+| 11 | Radmin VPN | Famatech Corp. | 专有（仅提供官方安装包链接，不随仓库分发） | radmin-vpn.com | 虚拟局域网联机工具 |
+| 12 | .NET Framework 4.x | Microsoft | Windows 自带（Microsoft .NET Framework 许可） | dotnet.microsoft.com/download/dotnet-framework | 管理器运行环境 |
+
+- 末尾一段灰字：`不随仓库分发：Valve 的 steam_api64.dll（…）与 Defilade 游戏本体文件（Defilade.exe、Defilade.pck 等）。完整声明见仓库 THIRD_PARTY_NOTICES.md / LICENSE / LICENSES/LGPL-3.0.txt。`
+- 数据全部硬编码在 `ManagerGui.cs`（C# 静态数组），**不联网**也能显示；没有从仓库拉 `THIRD_PARTY_NOTICES.md`（避免离线打不开）。
+
+### 25.3 与 `THIRD_PARTY_NOTICES.md` 对齐（本次同时补的）
+
+- 顶部加上本仓库链接，并注明 v2.7 起管理器「设置 → 致谢 / 第三方许可…」内置同一份清单。
+- 补作者：Mayo Defense Pack → `Mayo / MayoShnaise`；Mega City Generator、Smooth Camera Rotation → `Emp3rorKronk`。
+- 新增「运行环境 — .NET Framework 4.x」一节；Radmin VPN 补官网链接 `https://www.radmin-vpn.com/`。
+
+### 25.4 验证记录（2027-01-02，v2.7）
+
+- 构建：`python manager\build_manager.py` rc=0（inner 259,584 B → payload 107,124 B → stub 134,656 B / sha256 `c69ae27f139ee750d42788f935a08868e3880564a3d9c4e52d6ec2356c7cb89a`）→ `dist\SteamLAN-Manager-v2.7.exe`。
+- CLI：`--version` rc=0 → `SteamLAN Manager v2.7`；`--analyse --dir D:\SteamLANTest\defilade_gl_v25 --json` rc=0（`"ok": true`，`"method": "S1"`，`"confidence": 86`）。
+- GUI（临时 harness 编译 `ManagerGui.cs` + `app.manifest`，125% DPI，打开真实对话框）：
+  - `CreditsDialog` 直接打开：截图 825×825 → `docs/v2.7-credits.png`（显示 SteamLAN / GPL-3.0、gbe_fork / LGPL-3.0、EOS-Reimagined / GPL-3.0、Defilade_zh / MIT、DefiladeSE 与底部三个链接按钮）；
+  - 链接命中框：绘制后 `_links` 共 12 项；`HitLink(第 1 条链接中心)` → `0`（`https://github.com/fdvecbtwdh/SteamLAN`，rect 328×20 @125%）；悬停 / 点击分支走 `OpenUrl` = `Process.Start(UseShellExecute=true)`；
+  - 滚到底部（反射调 `SetScroll(int.MaxValue)`，与 End 等价）：显示 Smooth Camera Rotation / Radmin VPN / .NET Framework 4.x 与不分发说明（临时图未入库）；
+  - `SettingsDialog`：底部找到按钮「致谢 / 第三方许可…」（bounds 182×48 @125%），触发 Click 后 `Application.OpenForms` 出现标题「致谢 / 第三方许可」的窗口（harness rc=0）→ 设置 → 致谢页入口通。
+- 发版后实测：GitHub Release v2.7 附件 `SteamLAN-Manager-v2.7.exe` 134,656 B / sha256 `c69ae27f…`（`gh release view v2.7` digest 一致）；`--check-update`（`STEAMLAN_PROXY=http://127.0.0.1:7890`）rc=0 → `source=https://raw.githubusercontent.com/… current=2.7 latest=2.7 newer=0`、`[update] OK`；`STEAMLAN_GH_DIRECT_BLOCK=1 --check-update` rc=0 → `source=https://gitlab.com/steamlan/SteamLAN/-/raw/main/ current=2.7 latest=2.7 newer=0`、`mirror=GitLab 直连`。
+- GitHub / GitLab 同步：`git -c http.proxy=http://127.0.0.1:7890 push origin HEAD:main` rc=0（`bcb1aeb..61f2494`）、`push origin v2.7` rc=0；`gh release create v2.7 dist\SteamLAN-Manager-v2.7.exe --title "v2.7 — 致谢 / 第三方许可页面" --notes-file … --latest` rc=0 → `https://github.com/fdvecbtwdh/SteamLAN/releases/tag/v2.7`；`python tools\mirror_to_gitlab.py --what all --tags v2.7 --gh-proxy http://127.0.0.1:7890` rc=0（GitLab main `bcb1aeb..61f2494`、新 tag `v2.7`；packages 新增 `v2.7/SteamLAN-Manager-v2.7.exe`，`failed=0`；再跑 `--what packages --tags v2.7` rc=0 → `total=1 uploaded=0 skipped=1 failed=0` 幂等）；GitLab raw（匿名、无代理）`manager/latest.json` 200 / 832 B、`THIRD_PARTY_NOTICES.md` 200 / 7,457 B、`docs/v2.7-credits.png` 200 / 58,812 B 均与 main 一致；`GET …/packages/generic/steamlan/v2.7/SteamLAN-Manager-v2.7.exe` 200 / 134,656 B / sha256 `c69ae27f139ee750d42788f935a08868e3880564a3d9c4e52d6ec2356c7cb89a`。
+- `git grep -n "glpat-"` 0 命中（未把 GitLab token 写进仓库/日志）。
+- 未验证：点链接真的拉起默认浏览器（只验了命中框 + `OpenUrl` 与组件详情「打开来源页」同一行代码，未在会话里实点弹浏览器）；Esc / Enter 关闭与鼠标滚轮只做了代码审查 + 反射 `SetScroll` 等价验证（未发真实键盘/滚轮消息）；窗口拖动、125% 以外 DPI 下排版未测。
