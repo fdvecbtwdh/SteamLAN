@@ -2773,7 +2773,7 @@ namespace SteamLAN
 
     static class Core
     {
-        public const string Version = "2.6";
+        public const string Version = "2.7";
         public const string InfoName = "SteamLAN_安装信息.txt";
         public const string RadminServiceName = "RvControlSvc";
 
@@ -8365,7 +8365,7 @@ namespace SteamLAN
 
         float _s = 1f;
         TextBox _txtKey, _txtMirror;
-        FlatButton _btnSave, _btnClear, _btnCancel;
+        FlatButton _btnSave, _btnClear, _btnCancel, _btnCredits;
         List<GitHubMirror.NodeOption> _nodes = new List<GitHubMirror.NodeOption>();
         List<FlatButton> _nodeBtns = new List<FlatButton>();
         int _nodeRows = 1, _nodeScroll = 0;
@@ -8416,13 +8416,16 @@ namespace SteamLAN
             _btnSave = Make("保存", true);
             _btnClear = Make("清除已保存的 Key", false);
             _btnCancel = Make("取消", false);
+            _btnCredits = Make("致谢 / 第三方许可…", false);
             Controls.Add(_btnSave);
             Controls.Add(_btnClear);
             Controls.Add(_btnCancel);
+            Controls.Add(_btnCredits);
 
             _btnSave.Click += delegate(object s, EventArgs e) { OnSave(); };
             _btnClear.Click += delegate(object s, EventArgs e) { OnClear(); };
             _btnCancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
+            _btnCredits.Click += delegate(object s, EventArgs e) { OpenCredits(); };
 
             // v2.6: download node / source selector.  Data-driven list:
             // auto / off / direct / GitLab / each prefix mirror / each raw CDN
@@ -8573,6 +8576,13 @@ namespace SteamLAN
             }
         }
 
+        // v2.7: 致谢 / 第三方许可 对话框（入口在设置里）
+        void OpenCredits()
+        {
+            using (CreditsDialog dlg = new CreditsDialog())
+                dlg.ShowDialog(this);
+        }
+
         void OnClear()
         {
             try { NexusClient.ClearApiKey(); } catch { }
@@ -8624,6 +8634,7 @@ namespace SteamLAN
             _btnSave.Bounds = new Rectangle(S(24), S(580), S(96), S(38));
             _btnClear.Bounds = new Rectangle(S(130), S(580), S(156), S(38));
             _btnCancel.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(580), S(90), S(38));
+            _btnCredits.Bounds = new Rectangle(S(292), S(580), S(146), S(38));
             LayoutNodes();
             ResumeLayout(false);
             Invalidate();
@@ -8718,6 +8729,453 @@ namespace SteamLAN
                     DrawOne(g, "https://gh-proxy.com/", _fSmall, new Rectangle(S(34), S(540), S(480), S(24)), P.Faint,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             }
+        }
+    }
+
+    // ------------------------------------------------------------ credits dialog
+    // v2.7: 「致谢 / 第三方许可」页面（入口：设置对话框底部「致谢 / 第三方许可…」）。
+    // 数据内置在 exe 里（离线可看），与仓库 THIRD_PARTY_NOTICES.md 对应：每条列
+    // 名称 / 作者 / 许可证 / 链接 / 用途；底部按钮打开仓库里的
+    // THIRD_PARTY_NOTICES.md、LICENSE、LICENSES/LGPL-3.0.txt（Process.Start，
+    // 与组件详情「打开来源页」同一逻辑）。可滚轮 / 方向键 / PgUp PgDn 滚动，
+    // 点条目里的链接也会用浏览器打开；Esc / Enter 关闭。
+    class CreditsDialog : Form
+    {
+        const int LOGIC_W = 660;
+        const int LOGIC_H = 660;
+        const int BODY_X = 24;
+        const int BODY_Y = 98;
+        const int BODY_W = 612;
+        const int BODY_H = 464;
+        const int PAD_TOP = 8;
+        const string RepoBlob = "https://github.com/fdvecbtwdh/SteamLAN/blob/main/";
+
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        class Entry
+        {
+            public string Name, Author, License, Url, Usage;
+            public Entry(string name, string author, string license, string url, string usage)
+            {
+                Name = name; Author = author; License = license; Url = url; Usage = usage;
+            }
+        }
+
+        class LinkHit
+        {
+            public Rectangle Rect;
+            public string Url;
+        }
+
+        // 与 THIRD_PARTY_NOTICES.md 保持一致（改这里时也改那边；反之亦然）
+        static readonly Entry[] Entries = new Entry[]
+        {
+            new Entry("SteamLAN（本程序）", "SteamLAN 贡献者（fdvecbtwdh）", "GPL-3.0",
+                "https://github.com/fdvecbtwdh/SteamLAN",
+                "管理器、安装器、预设（presets）、文档与联机代理源码本体"),
+            new Entry("gbe_fork（Goldberg Steam Emulator 活跃分叉）", "Detanup01 及 gbe_fork 贡献者", "LGPL-3.0",
+                "https://github.com/Detanup01/gbe_fork",
+                "steam_api64_orig.dll（Defilade 联机补丁）/ bigwalk-steam 组件；未改动其二进制"),
+            new Entry("EOS-Reimagined（本仓库分叉）", "anishgoyal1108 及贡献者", "GPL-3.0",
+                "https://github.com/anishgoyal1108/EOS-Reimagined",
+                "bigwalk-eos 组件（EOSSDK-Win64-Shipping.dll）；分叉源码在 third_party/eos-reimagined/"),
+            new Entry("Defilade_zh", "Minidoracat", "MIT",
+                "https://github.com/Minidoracat/Defilade_zh",
+                "Defilade 完整汉化 + 字体（优先直连上游 release，失败回退仓库 zip）"),
+            new Entry("DefiladeSE", "P3LAYModding / DefiladeSE Team", "MIT",
+                "https://github.com/P3LAYModding/DefiladeSE",
+                "Mod 加载器 / Script Extender，全部 Defilade mod 的前置（Nexus mods/3）"),
+            new Entry("Defilade Cheat & Sandbox Menu", "P3LAY / DefiladeSE Team",
+                "未声明（按原样打包，作者要求可下架）",
+                "https://www.nexusmods.com/defilade/mods/1",
+                "作弊 / 沙盒菜单，F10（Nexus mods/1）"),
+            new Entry("Low Tide — Zombie Evacuation Mode", "WEIK3",
+                "未声明（按原样打包，作者要求可下架）",
+                "https://www.nexusmods.com/defilade/mods/338",
+                "僵尸撤离模式（Nexus mods/338）"),
+            new Entry("Mayo Defense Pack — HESCO, TOW, HMG & AA Defences", "Mayo / MayoShnaise",
+                "未声明（按原样打包，作者要求可下架）",
+                "https://www.nexusmods.com/defilade/mods/216",
+                "防御工事包（Nexus mods/216）"),
+            new Entry("Urban Warfare — Mega City Generator", "Emp3rorKronk",
+                "未声明（按原样打包，作者要求可下架）",
+                "https://www.nexusmods.com/defilade/mods/167",
+                "城市地图生成器（Nexus mods/167）"),
+            new Entry("Smooth Camera Rotation", "Emp3rorKronk",
+                "未声明（按原样打包，作者要求可下架）",
+                "https://www.nexusmods.com/defilade/mods/119",
+                "平滑相机旋转（Nexus mods/119）"),
+            new Entry("Radmin VPN", "Famatech Corp.",
+                "专有（仅提供官方安装包链接，不随仓库分发）",
+                "https://www.radmin-vpn.com/",
+                "虚拟局域网联机工具；管理器运行时从官网下载，官方原包仅作下载回退镜像"),
+            new Entry(".NET Framework 4.x", "Microsoft",
+                "Windows 自带（Microsoft .NET Framework 许可）",
+                "https://dotnet.microsoft.com/download/dotnet-framework",
+                "管理器运行环境（Windows 10 / 11 自带，无需单独安装）"),
+        };
+
+        const string NotDistributedNote =
+            "不随仓库分发：Valve 的 steam_api64.dll（来自玩家自己已安装的 Steam 游戏，由安装器备份）与 Defilade 游戏本体文件（Defilade.exe、Defilade.pck 等）。" +
+            "完整声明见仓库 THIRD_PARTY_NOTICES.md / LICENSE / LICENSES/LGPL-3.0.txt。";
+
+        float _s = 1f;
+        int _scroll, _contentH;
+        int _hoverLink = -1;
+        List<LinkHit> _links = new List<LinkHit>();
+        Font _fTitle, _fHead, _fSmall, _fTiny, _fButton, _fLink, _fLinkU;
+        FlatButton _btnNotice, _btnLicense, _btnLgpl, _btnClose;
+
+        public CreditsDialog()
+        {
+            Text = "致谢 / 第三方许可";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            KeyPreview = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.Card;
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Core.ExePath()); } catch { }
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _s = g.DpiX / 96f; }
+            if (_s < 1f) _s = 1f;
+
+            _fTitle = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            _fHead = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            _fSmall = new Font("Microsoft YaHei UI", 8.5f);
+            _fTiny = new Font("Microsoft YaHei UI", 8f);
+            _fButton = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
+            _fLink = new Font("Microsoft YaHei UI", 8.5f);
+            _fLinkU = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Underline);
+
+            _btnNotice = MakeBtn("第三方声明 THIRD_PARTY_NOTICES.md", RepoBlob + "THIRD_PARTY_NOTICES.md");
+            _btnLicense = MakeBtn("LICENSE（GPL-3.0）", RepoBlob + "LICENSE");
+            _btnLgpl = MakeBtn("LGPL-3.0 全文", RepoBlob + "LICENSES/LGPL-3.0.txt");
+            _btnClose = MakeBtn("关闭", null);
+            _btnClose.Accent = true;
+            _btnClose.Click += delegate(object s, EventArgs e) { Close(); };
+        }
+
+        FlatButton MakeBtn(string caption, string url)
+        {
+            FlatButton b = new FlatButton();
+            b.Caption = caption;
+            b.Font = _fButton;
+            b.Radius = 8f;
+            if (url != null)
+            {
+                string u = url;
+                b.Click += delegate(object s, EventArgs e) { OpenUrl(u); };
+            }
+            Controls.Add(b);
+            return b;
+        }
+
+        static void OpenUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        static Color LicenseColor(string license)
+        {
+            string l = license ?? "";
+            if (l.StartsWith("GPL", StringComparison.OrdinalIgnoreCase) ||
+                l.StartsWith("LGPL", StringComparison.OrdinalIgnoreCase) ||
+                l.StartsWith("MIT", StringComparison.OrdinalIgnoreCase))
+                return P.Good;
+            if (l.StartsWith("未声明", StringComparison.Ordinal) || l.StartsWith("专有", StringComparison.Ordinal))
+                return P.Warn;
+            return P.Sub;
+        }
+
+        int S(int v) { return (int)Math.Round(v * _s); }
+        float SF(float v) { return v * _s; }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { using (Graphics g = CreateGraphics()) { float d = g.DpiX / 96f; if (d >= 1f) _s = d; } } catch { }
+            ApplyLayout();
+            _contentH = MeasureAll();
+        }
+
+        void ApplyLayout()
+        {
+            SuspendLayout();
+            ClientSize = new Size(S(LOGIC_W), S(LOGIC_H));
+            try
+            {
+                using (GraphicsPath gp = P.RoundRect(new RectangleF(0, 0, Width, Height), SF(14f)))
+                    Region = new Region(gp);
+            }
+            catch { }
+            _btnNotice.Bounds = new Rectangle(S(24), S(574), S(224), S(32));
+            _btnLicense.Bounds = new Rectangle(S(256), S(574), S(150), S(32));
+            _btnLgpl.Bounds = new Rectangle(S(414), S(574), S(120), S(32));
+            _btnClose.Bounds = new Rectangle(S(LOGIC_W - 24 - 90), S(616), S(90), S(36));
+            ResumeLayout(false);
+            Invalidate();
+        }
+
+        Rectangle BodyRect()
+        {
+            return new Rectangle(S(BODY_X), S(BODY_Y), S(BODY_W), S(BODY_H));
+        }
+
+        int ViewH() { return S(BODY_H) - S(PAD_TOP) * 2; }
+        int MaxScroll() { return Math.Max(0, _contentH - ViewH()); }
+
+        void SetScroll(int v)
+        {
+            int max = MaxScroll();
+            if (v < 0) v = 0;
+            if (v > max) v = max;
+            if (v == _scroll) return;
+            _scroll = v;
+            _hoverLink = -1;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        void ScrollBy(int delta) { SetScroll(_scroll + delta); }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            ScrollBy(-(e.Delta / 120) * S(64));
+            base.OnMouseWheel(e);
+        }
+
+        int HitLink(Point p)
+        {
+            if (!BodyRect().Contains(p)) return -1;
+            for (int i = 0; i < _links.Count; i++)
+                if (_links[i].Rect.Contains(p)) return i;
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int hit = HitLink(e.Location);
+            if (hit != _hoverLink)
+            {
+                _hoverLink = hit;
+                Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (BodyRect().Contains(e.Location))
+            {
+                int hit = HitLink(e.Location);
+                if (hit >= 0) { OpenUrl(_links[hit].Url); return; }
+                return;   // 点内容区不拖动窗口
+            }
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1, 0x2, 0);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter)
+            {
+                Close();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            int page = ViewH() - S(32);
+            if (e.KeyCode == Keys.Down) { ScrollBy(S(48)); e.Handled = true; }
+            else if (e.KeyCode == Keys.Up) { ScrollBy(-S(48)); e.Handled = true; }
+            else if (e.KeyCode == Keys.PageDown) { ScrollBy(page); e.Handled = true; }
+            else if (e.KeyCode == Keys.PageUp) { ScrollBy(-page); e.Handled = true; }
+            else if (e.KeyCode == Keys.Home) { SetScroll(0); e.Handled = true; }
+            else if (e.KeyCode == Keys.End) { SetScroll(int.MaxValue); e.Handled = true; }
+            if (!e.Handled) base.OnKeyDown(e);
+        }
+
+        static int TextH(string text, Font font, int w)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            Size sz = TextRenderer.MeasureText(text, font, new Size(Math.Max(1, w), 4000),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            return sz.Height;
+        }
+
+        static int TextW(string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            Size sz = TextRenderer.MeasureText(text, font, new Size(4000, 100),
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            return sz.Width;
+        }
+
+        void DrawOne(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags extra)
+        {
+            TextRenderer.DrawText(g, text, font, r, c, extra | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+
+        // 画（g == null 时仅测量高度）一条致谢条目，返回下一条的 y（内容坐标）
+        int DrawEntry(Graphics g, int idx, int y, int x, int w)
+        {
+            Entry e = Entries[idx];
+            bool draw = g != null;
+            TextFormatFlags wrap = TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left;
+
+            int nameH = TextH(e.Name, _fHead, w);
+            if (draw) DrawOne(g, e.Name, _fHead, new Rectangle(x, y, w, nameH + S(2)), P.Text, wrap);
+            y += nameH + S(2);
+
+            string author = "作者：" + e.Author;
+            int authorH = TextH(author, _fSmall, w);
+            if (draw) DrawOne(g, author, _fSmall, new Rectangle(x, y, w, authorH + S(2)), P.Sub, wrap);
+            y += authorH + S(1);
+
+            string lic = "许可证：" + e.License;
+            int licH = TextH(lic, _fSmall, w);
+            if (draw) DrawOne(g, lic, _fSmall, new Rectangle(x, y, w, licH + S(2)), LicenseColor(e.License), wrap);
+            y += licH + S(1);
+
+            string usage = "用途：" + e.Usage;
+            int useH = TextH(usage, _fSmall, w);
+            if (draw) DrawOne(g, usage, _fSmall, new Rectangle(x, y, w, useH + S(2)), P.Sub, wrap);
+            y += useH + S(3);
+
+            // 链接行（可点击，打开浏览器）
+            int rowH = Math.Max(TextH("链接：Ag", _fSmall, w), S(16));
+            if (draw)
+            {
+                string label = "链接：";
+                DrawOne(g, label, _fSmall, new Rectangle(x, y, w, rowH), P.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                int lx = x + TextW(label, _fSmall);
+                int lw = Math.Max(8, w - (lx - x));
+                bool hov = _hoverLink == _links.Count;
+                DrawOne(g, e.Url, hov ? _fLinkU : _fLink, new Rectangle(lx, y, lw, rowH),
+                    hov ? P.AccentHover : P.Accent,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                LinkHit lh = new LinkHit();
+                lh.Rect = new Rectangle(lx, y, Math.Min(TextW(e.Url, _fLink) + S(4), lw), rowH);
+                lh.Url = e.Url;
+                _links.Add(lh);
+            }
+            y += rowH + S(6);
+
+            if (draw)
+            {
+                using (Pen pen = new Pen(P.Border, Math.Max(1f, _s)))
+                    g.DrawLine(pen, x, y, x + w, y);
+            }
+            y += S(8);
+            return y;
+        }
+
+        int DrawNote(Graphics g, int y, int x, int w)
+        {
+            string t = NotDistributedNote;
+            int h = TextH(t, _fTiny, w);
+            if (g != null)
+                DrawOne(g, t, _fTiny, new Rectangle(x, y, w, h + S(2)), P.Faint,
+                    TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left);
+            return y + h + S(10);
+        }
+
+        int MeasureAll()
+        {
+            int x = S(BODY_X + 14);
+            int w = S(BODY_W - 28 - 12);
+            int y = 0;
+            for (int i = 0; i < Entries.Length; i++)
+                y = DrawEntry(null, i, y, x, w);
+            y = DrawNote(null, y, x, w);
+            return y + S(PAD_TOP);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(P.Card)) g.FillRectangle(b, 0, 0, Width, Height);
+            using (GraphicsPath path = P.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), SF(14f)))
+            using (Pen pen = new Pen(P.Border, Math.Max(1f, _s))) g.DrawPath(pen, path);
+
+            DrawOne(g, "致谢 / 第三方许可", _fTitle, new Rectangle(S(24), S(14), S(612), S(28)), P.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            DrawOne(g, "SteamLAN Manager v" + Core.Version + " — 本程序（SteamLAN）以 GNU GPL-3.0 发布；以下列出引用的仓库、第三方组件与运行环境，各自保留原许可证。列表内置在 EXE 里，离线也能看。",
+                _fSmall, new Rectangle(S(24), S(46), S(612), S(46)), P.Sub,
+                TextFormatFlags.WordBreak | TextFormatFlags.Top | TextFormatFlags.Left);
+
+            Rectangle br = BodyRect();
+            using (GraphicsPath fp = P.RoundRect(new RectangleF(br.X, br.Y, br.Width, br.Height), SF(10f)))
+            {
+                using (SolidBrush b = new SolidBrush(P.Field)) g.FillPath(b, fp);
+                using (Pen pen = new Pen(P.FieldBorder, Math.Max(1f, _s))) g.DrawPath(pen, fp);
+            }
+
+            _contentH = MeasureAll();
+            int max = MaxScroll();
+            if (_scroll > max) _scroll = max;
+            if (_scroll < 0) _scroll = 0;
+
+            int viewH = ViewH();
+            int x = S(BODY_X + 14);
+            int w = S(BODY_W - 28 - 12);
+            _links.Clear();
+
+            // TextRenderer 不吃 Graphics.SetClip，先画到离屏位图再贴（同 v2.4 右栏做法）
+            using (Bitmap bmp = new Bitmap(br.Width, viewH))
+            using (Graphics bg = Graphics.FromImage(bmp))
+            {
+                bg.Clear(P.Field);
+                bg.SmoothingMode = SmoothingMode.AntiAlias;
+                bg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                int y = S(PAD_TOP) - _scroll;
+                for (int i = 0; i < Entries.Length; i++)
+                    y = DrawEntry(bg, i, y, x - br.X, w);
+                DrawNote(bg, y, x - br.X, w);
+                g.DrawImageUnscaled(bmp, br.X, br.Y + S(PAD_TOP));
+            }
+            // 链接命中框从离屏位图坐标换算到窗体坐标
+            for (int i = 0; i < _links.Count; i++)
+            {
+                Rectangle r = _links[i].Rect;
+                r.Offset(br.X, br.Y + S(PAD_TOP));
+                _links[i].Rect = r;
+            }
+
+            // 细滚动条
+            int trackX = br.Right - S(9);
+            int trackW = S(4);
+            int trackY = br.Y + S(PAD_TOP);
+            int trackH = viewH;
+            using (SolidBrush tb = new SolidBrush(P.FieldBorder))
+                g.FillRectangle(tb, trackX, trackY, trackW, trackH);
+            if (max > 0)
+            {
+                int thumbH = Math.Max(S(24), (int)((long)trackH * viewH / Math.Max(1, _contentH)));
+                if (thumbH > trackH) thumbH = trackH;
+                int thumbY = trackY + (int)((long)(trackH - thumbH) * _scroll / max);
+                using (SolidBrush sb = new SolidBrush(P.Border))
+                    g.FillRectangle(sb, trackX, thumbY, trackW, thumbH);
+            }
+
+            string hint = "共 " + Entries.Length + " 项 · 滚轮 / ↑ ↓ / PgUp PgDn 滚动 · 点击链接用浏览器打开";
+            DrawOne(g, hint, _fTiny, new Rectangle(S(24), S(616), S(470), S(36)), P.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 }

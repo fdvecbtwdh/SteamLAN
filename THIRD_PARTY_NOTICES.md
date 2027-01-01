@@ -1,6 +1,6 @@
 # Third-party notices / 第三方组件许可
 
-本仓库（SteamLAN）自己的代码按 **GNU General Public License v3.0**（[LICENSE](LICENSE)）发布。发布物（懒人包安装包）里还包含以下第三方组件，各自保留原许可：
+本仓库（[SteamLAN](https://github.com/fdvecbtwdh/SteamLAN)）自己的代码按 **GNU General Public License v3.0**（[LICENSE](LICENSE)）发布。发布物（懒人包安装包）里还包含以下第三方组件，各自保留原许可。管理器 v2.7 起在「设置 → 致谢 / 第三方许可…」里内置同一份清单（离线可看）：
 
 ## gbe_fork — LGPL-3.0
 
@@ -38,10 +38,14 @@
 ## 其他 Defilade 第三方 mod（Nexus Mods，v2.2 数据更新）
 
 - **Low Tide — Zombie Evacuation Mode (Beta)** v0.60.0（https://www.nexusmods.com/defilade/mods/338 ，作者 WEIK3；原包 `mods_338_low_tide.zip` 33,008,716 B，sha256 `63f91d0cfcb4a2c98653b230920ace94814dea570315cd84ff99d10507578944`）→ 组件 `defilade-lowtide-v0.60.0.zip`，原样重打包为 `mods/zombie_mode/**`（244 文件）。
-- **Mayo Defense Pack — HESCO, TOW, HMG & AA Defences** v0.16.5（https://www.nexusmods.com/defilade/mods/216 ，作者 Mayo；原包 `mods_216_mayo_defense_pack.zip` 77,259,594 B，sha256 `c2a98f447552e441a7ef505c92ee666548f807981f601ea3fc8a06db576f6133`）→ 组件 `defilade-mayodefense-v0.16.5.zip`，原包根 `hesco_guard_tower/**` 映射为 `mods/hesco_guard_tower/**`（54 文件）。
-- **Urban Warfare — Mega City Generator** v1.8.0（https://www.nexusmods.com/defilade/mods/167 ；原包 `mods_167_urban_warfare.zip` 32,949 B，sha256 `72861e92c243caefc732430c1aebd54475ab5cdb3b9924b41a41957fc637c1ab`）→ 组件 `defilade-megacity-v1.8.0.zip`，原样重打包为 `mods/mega_city_generator/**`（3 文件）。
-- **Smooth Camera Rotation** v1.3.3（https://www.nexusmods.com/defilade/mods/119 ；原包 `mods_119_smooth_camera_rotation.zip` 32,461 B，sha256 `1b48f0b9c0a06bcb30702638b8f278b295b0bf056b2e68f6c657bcb5833a515b`）→ 组件 `defilade-smoothcam-v1.3.3.zip`，原样重打包为 `mods/smooth_camera_rotation/**`（3 文件）。
+- **Mayo Defense Pack — HESCO, TOW, HMG & AA Defences** v0.16.5（https://www.nexusmods.com/defilade/mods/216 ，作者 Mayo / MayoShnaise；原包 `mods_216_mayo_defense_pack.zip` 77,259,594 B，sha256 `c2a98f447552e441a7ef505c92ee666548f807981f601ea3fc8a06db576f6133`）→ 组件 `defilade-mayodefense-v0.16.5.zip`，原包根 `hesco_guard_tower/**` 映射为 `mods/hesco_guard_tower/**`（54 文件）。
+- **Urban Warfare — Mega City Generator** v1.8.0（https://www.nexusmods.com/defilade/mods/167 ，作者 Emp3rorKronk；原包 `mods_167_urban_warfare.zip` 32,949 B，sha256 `72861e92c243caefc732430c1aebd54475ab5cdb3b9924b41a41957fc637c1ab`）→ 组件 `defilade-megacity-v1.8.0.zip`，原样重打包为 `mods/mega_city_generator/**`（3 文件）。
+- **Smooth Camera Rotation** v1.3.3（https://www.nexusmods.com/defilade/mods/119 ，作者 Emp3rorKronk；原包 `mods_119_smooth_camera_rotation.zip` 32,461 B，sha256 `1b48f0b9c0a06bcb30702638b8f278b295b0bf056b2e68f6c657bcb5833a515b`）→ 组件 `defilade-smoothcam-v1.3.3.zip`，原样重打包为 `mods/smooth_camera_rotation/**`（3 文件）。
 - 以上均依赖 DefiladeSE；未声明明确开源许可（Nexus 页面/包内为准），如作者要求可下架对应 Release 资产与预设条目。
+
+## 运行环境 — .NET Framework 4.x
+
+- 管理器（SteamLAN Manager）用 C# WinForms 编写，运行在 Windows 自带的 .NET Framework 4.x（Microsoft，Windows 10 / 11 系统自带，不随本仓库分发）：https://dotnet.microsoft.com/download/dotnet-framework
 
 ## Nexus Mods（v1.4 可选下载源）
 
@@ -51,7 +55,7 @@
 
 - Valve 的 `steam_api64.dll`：来自玩家自己已安装的 Steam 游戏，由安装器备份成 `steam_api64_valve_backup.dll`，不随本仓库/安装包分发。
 - Defilade 游戏本体文件（`Defilade.exe`、`Defilade.pck` 等）：不随本仓库分发。
-- Radmin VPN 安装包（Famatech Corp.）：不随本仓库分发；管理器运行时从官网下载，GitHub Release `radmin-vpn` 里的未修改官方原包仅作下载回退镜像。
+- Radmin VPN 安装包（Famatech Corp.，https://www.radmin-vpn.com/ ）：不随本仓库分发；管理器运行时从官网下载，GitHub Release `radmin-vpn` 里的未修改官方原包仅作下载回退镜像。
 
 ## 使用范围
 
