@@ -119,3 +119,37 @@
 
 - v1.9 起不用手写 preset 也能在管理器里试：未知游戏 →「分析这个游戏」→ 推荐方法 →「自动尝试（推荐）」（S1/S2/S3 装 `steam-base-v1.zip`；S4 装新增的通用 `eos-base-v1.zip`；S6 仅离线 steam-base；S5/S7 不建议）→「启动游戏」/「卸载 / 还原」/「保存为预设草稿」；另有「手动尝试…」（5 种方法、可改 `target_dir`/AppID/自选组件 zip）。详见 `docs/manager.md` §16、`docs/universal-method.md` §10；截图 `docs/unknown-game-flow-*.png`。
 - 本机验证用的是 `Worst Class Ever` 轻量副本（S6）和假 S4 目录（EOS 哑文件）：装/卸后原版文件 sha256 一致；真实 S4 游戏（Ready Or Not / Subnautica 2）上的 EOS 效果留待后续。
+
+## 5. 2027-01-02 新游戏：Scam With Your Friends（AppID 4954910）→ 判型 S5（官方后端校验 Steam 票据），不可行、不写 preset
+
+> 触发：主人新下载该游戏（2026-10-15 抢先体验；Action/Casual/Indie/Simulation + Early Access；商店类别 Single-player、Multi-player、Co-op、Online Co-op、Steam Achievements、Steam Workshop、Steam Cloud、Family Sharing；开发/发行 JakeHub / Metater，官网 https://jataterworldwide.com/scam-with-your-friends/）。版本 `0.1.106-swyf`（Unity 6000.3.26f1，Mono 非 IL2CPP），路径 `F:\SteamLibrary\steamapps\common\Scam With Your Friends`（SizeOnDisk 7.0 GB，depot 4954911，TargetBuildID 27350014）。按 `docs/universal-method.md` 走一遍通用流程，结论：**无法用通用基座改成离线/局域网，属 S5，不新增 preset**。
+
+### 5.1 静态侦察（管理器 v2.6，`--analyse`）
+
+- 命令：`SteamLAN-Manager-v2.6.exe --analyse --dir "F:\SteamLibrary\steamapps\common\Scam With Your Friends" --json` → rc=0。
+- 输出要点：`engine: "Unity"`；`libs: ["Mirror","Steam","Telepathy"]`；`anticheat: []`；`steam_api: true`、`eos: false`；`method: "S6"`、`confidence: 64`、`recommend: "offline"`（推荐：仅离线）；`flags: "SteamStub DRM（bind 节）: Scam With Your Friends.exe"`；`steam_api_dir: "Scam With Your Friends_Data/Plugins/x86_64"`；`main_exe: "Scam With Your Friends.exe"`；商店类别含 Multi-player / Co-op / **Online Co-op**；未发现 LAN 标签。
+- 关键文件：`Scam With Your Friends_Data\Managed\` 下 `Assembly-CSharp.dll`（3,366,400 B）、`Mirror.dll`、`Mirror.Transports.dll`、`Mirror.Authenticators.dll`、`Mirror.Components.dll`、`kcp2k.dll`、`Telepathy.dll`、`SimpleWebTransport.dll`、`com.rlabrecque.steamworks.net.dll`（Steamworks.NET）；`Plugins\x86_64\steam_api64.dll` 317,080 B / sha256 `E3FE06E2D802C2F753AEB46869E2AF898F34715CE85F08001456FD8A80ECD21E`；根目录已有 `steam_appid.txt`=4954910。
+- 字符串/类型补充（只读）：`Assembly-CSharp.dll` 含 **`MetaFizzySteamworks`**（Mirror 的 Steam transport，走 SteamNetworkingSockets P2P）、`SteamManager`、`SteamMatchmaking`、`GetLobbyData`/`SetLobbyData`、`SteamCreateLobbyForServer`、`SteamLobbyId`、ICE 中继 RPC（`CmdRelayIce`/`TargetReceiveIce`，配合 `Unity.WebRTC`）、`EdgegapKcpTransport`/`EdgegapLobbyKcpTransport`（`Mirror.Transports.dll`）；`KolkataApi` 后端域名 **`kolkata-auth.jataterworldwide.com`**、身份 `kolkata-auth`、错误码 `STEAM_REJECTED` / `STEAM_NOT_OWNED` / `PiracyAlarm`、字符串「检测到 Steam 盗版」「Steam Piracy Detected」。
+
+### 5.2 实测 1：通用基座（steam-base-v1，仅离线）→ 被官方后端判定盗版，进不去
+
+- 测试副本（正版目录未动，原版 `steam_api64.dll` 哈希始终 `E3FE06E2…`）：`F:\SteamLANTest\scam_test\`，hardlink 136 个文件 6.34 GB + 拷贝 1,198 个小文件 189.2 MB。
+- 安装：`dist\SteamLAN-Manager-v2.6.exe --try --dir "F:\SteamLANTest\scam_test" --method recommended` → **rc=0**；`[try] method=S6 confidence=64% engine=Unity`、`recommend=offline`、`plan: 仅离线（steam-base 离线身份） target_dir=Scam With Your Friends_Data/Plugins/x86_64`、`安装完成 / OK`。落盘：proxy `steam_api64.dll` 470,528 B、`steam_api64_orig.dll`（gbe_fork）11,235,240 B、`steam_api64_valve_backup.dll` 317,080 B、`steam_settings/steam_appid.txt`=4954910、`configs.user.ini`（account_name=gusiy / steamid 76561198327211618 / language=schinese）。
+- 启动测试副本 `Scam With Your Friends.exe`（Unity 正常起来，GPU/输入/语音管线初始化正常，窗口标题 `Scam With Your Friends`）。`Player.log`（`%USERPROFILE%\AppData\LocalLow\Jatater Worldwide\Scam With Your Friends\Player.log`）关键行：
+  - `[MetaterSteam] Steam API initialized on attempt 1: steamId=76561198327211618, appId=4954910.` → gbe_fork 假身份初始化成功；
+  - `[KolkataApi] Steam web auth requested ... identity=kolkata-auth ...`
+  - `[KolkataApi] Steam web auth callback: ... result=k_EResultOK (1) ticketBytes=234 validData=True` → gbe 对 `GetAuthTicketForWebApi` 返回的假票据「本地」是 OK 的；
+  - `[KolkataApi] Auth HTTP ... host=kolkata-auth.jataterworldwide.com path=/auth result=ProtocolError http=401 ... bytes=73` → `Auth HTTP rejected: ... http=401 code=STEAM_REJECTED`（服务端拿票据去 Valve 验证失败）；
+  - 之后 `/auth/ownership` http=200，`Sign-in failure: ... phase=backend_auth exception=KolkataAiServiceException`、`Backend sign-in failed; retrying in 15 seconds` —— 每 15 s 循环重试，一直卡住。
+  - 画面：全屏红字 **「检测到 Steam 盗版」+ `STEAM_NOT_OWNED` + `k_EAuthSessionResponseNoLicenseOrExpired (2)`**（截图 `docs/rollout-scamwithfriends.png`），无按钮可跳过，到不了主菜单；单机/离线同样被挡（登录是启动门禁）。
+
+### 5.3 实测 2（对照）：还原原版 `steam_api64.dll` + 正在运行的真 Steam → 登录成功、到主菜单
+
+- 把 `steam_api64_valve_backup.dll` 拷回 `steam_api64.dll`、删 `steam_api64_orig.dll` / `steam_settings` / `SteamLAN_*`，启动同一副本：`Player.log` → `[MetaterSteam] Steam API initialized on attempt 1: steamId=76561199242182902, appId=4954910`（真 Steam 客户端身份，`familySharing=True`）→ `Steam web auth callback ... ticketBytes=234` → `Auth HTTP ... path=/auth result=Success http=200 bytes=386` → `Token validated: kind=session remainingSeconds=43199` → `Sign-in completed: ... role=Normal`。主菜单出现：提示条款弹窗（AI 通话与录制/你的数据，接受/拒绝并退出），背后「开始游戏 / 来电管理器 / 设置 / 退出」，左下角 `STEAM: 已连接  服务器: 已登录`（截图 `docs/rollout-scamwithfriends-real.png`）。
+- 对照说明：差别只在 Steam 身份真假 —— 真票据能过官方 `/auth` 校验，gbe_fork 假票据被 `STEAM_REJECTED` 拒掉并触发防盗版画面。
+
+### 5.4 结论
+
+- **判型：S5（官方服务器权威在线）**，静态侦察器的 `S6 64% / 仅离线` 是误判（与 Draw & Guess 同型：Unity + Mirror + Steamworks.NET 托管 DLL 不做接口判定，丢掉 Steam 信号）。联机方式：Steam 大厅（Steamworks.NET `SteamMatchmaking`）+ Mirror 传输 **MetaFizzySteamworks**（SteamNetworkingSockets P2P，可能走 Steam 中继；另有 Edgegap KCP、WebRTC ICE 中继 RPC），且**启动即需官方后端 `kolkata-auth.jataterworldwide.com` 用真 Steam web auth ticket 换会话**（所有权也在服务端判）。
+- **可行性**：通用基座（proxy + gbe_fork 假身份）无法伪造 Valve 可验证的 web auth ticket → 登录 401 `STEAM_REJECTED` → 防盗版画面，改离线/局域网都不可行；不属「无解补丁」之外还能做的东西。**不新增 preset**（`presets/` 无改动、`presets/index.json` 不变；`steam-base-v1.zip` 等组件也无新增）。管理器对它的自动推荐（仅离线）会失败在防盗版画面，属静态判型边角（若以后改侦察器：托管 DLL 出现 `Steamworks.NET` + `MetaFizzySteamworks` / `SteamMatchmaking` / `SteamLobby` 时应保留 S1 候选并标注「可能服务端校验」）。
+- **未做/未验证**：没尝试伪造或劫持 `kolkata-auth`（需要伪造 Valve 侧票据验证/会话 token，不可行且超出通用基座范围）；没试浏览器登录兜底（`BrowserSignIn`，要真 Steam 账号在官方网页登录）；没做同机双开（登录门禁过不去，到不了大厅）；没有测真 Steam 下的房主/加入/联机流程（正常在线游戏，非本流程范围）。
