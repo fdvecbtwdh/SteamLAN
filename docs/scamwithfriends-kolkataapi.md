@@ -2,7 +2,7 @@
 
 > 2027-01-02。只读逆向（没有启动游戏、没有桌面/GUI 操作）。样本：`F:\SteamLibrary\steamapps\common\Scam With Your Friends`，
 > 版本 `0.1.106-swyf`（Unity 6000.3.26f1，Mono）。
-> 相关文档：`docs/universal-rollout.md` §5（本次结论已回填）。
+> 相关文档：`docs/universal-rollout.md` §5（本次结论已回填）；**LLM AI 服务细节 + 接 OpenAI 兼容方案见 `docs/scamwithfriends-ai-service.md`**。
 
 ## 0. 结论（先看这里）
 
@@ -93,6 +93,7 @@
 
 > 其它 AI 相关客户端行为：`AIConversation` 把 `systemPrompt` 发到 `/v1/chat/completions`；`NetworkedCall` 对
 > AI 请求做权限校验（`body["gameplay_player"]` 必须等于 `Networktalker.netId`、`PromptOwnershipRevision` 一致等）。
+> **协议细节/请求体字段/直连 OpenAI 兼容路径（`HostAiSettings.OpenRouterByokEnabled`、本地 prompt、降级）见 `docs/scamwithfriends-ai-service.md`。**
 
 ### 2.4 未使用 / 非后端
 
@@ -305,7 +306,7 @@ public static bool RequireGameSignIn() {
 - ~~未启动游戏，所有运行时结论基于静态 IL + 之前两次 `Player.log`/实测~~ → **运行时验证见 §9**（2027-01-02：单机 + 同机双开联机通过）。
 - `gbe_fork` 是否模拟 `SteamMatchmaking.CreateLobby/JoinLobby` 与 `SteamNetworkingSockets` P2P（以及无 Valve 中继时能否直连）**未验证**——决定「能不能 LAN」。
 - AI 请求在后端不可达时的等待时间：`/auth` 超时 30 s、AI 请求也有超时；离线（DNS 失败）应该快失败，但断网/被墙时可能一次请求等较久才 fallback，需运行时观察。
-- `HostAiSettings` 的 `OpenRouterByokEnabled=false` 是常量（若以后版本打开，BYOK 可绕开官方 AI，但当前版本没有）。
+- `HostAiSettings` 的 `OpenRouterByokEnabled=false` 是常量（IL `ldc.i4.0; ret`，被 Steam 政策关掉），但 **BYOK 直连 OpenRouter 的代码是完整的**：改常量即可启用（Host Settings 出现 OpenRouter 选项，走本地 prompt、不需要 `/auth/ai-token`、语音回退本地 STT）；详见 `docs/scamwithfriends-ai-service.md`（含 3 个「接 OpenAI 兼容 URL/Key」方案与推荐）。
 - `Kolkata.API.Wip` 旧路由、`Edgegap`、`SimpleWebTransport` 当前都没启用/没引用；后续版本可能变化。
 - B1 补丁只针对 `0.1.106-swyf`（Steam 更新后 DLL hash 变化需重打）。
 
