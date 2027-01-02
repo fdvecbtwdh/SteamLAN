@@ -15,6 +15,8 @@ Outputs (default dist/):
   defilade-mayodefense-v0.16.5.zip  -> component "mayodefense"(Mayo Defense Pack: mods/hesco_guard_tower/...)
   defilade-megacity-v1.8.0.zip      -> component "megacity"   (Urban warfare: mods/mega_city_generator/...)
   defilade-smoothcam-v1.3.3.zip     -> component "smoothcam"  (Smooth Camera Rotation: mods/smooth_camera_rotation/...)
+  scamwithfriends-b1-v1.zip         -> component "b1"        (Scam With Your Friends: patched Assembly-CSharp.dll, B1 gate bypass)
+  scamwithfriends-byok-v1.zip       -> component "byok"      (Scam With Your Friends: patched ScriptsAssDef.dll enabling OpenRouter BYOK + local dialogue schema)
   components-info.json              -> {file, size, sha256} for each built zip
 
 Each zip contains a `manifest.json` (schema documented in docs/manager.md):
@@ -59,6 +61,8 @@ DEFAULT_MAYO_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_216_mayo_defense_pack.zip')
 DEFAULT_MEGACITY_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_167_urban_warfare.zip')
 DEFAULT_SMOOTHCAM_ZIP = os.path.join(NEXUS_DL_DIR, 'mods_119_smooth_camera_rotation.zip')
 DEFAULT_SCAM_B1_DLL = r'D:\SteamLANTest\scam_b1\Assembly-CSharp.patched.dll'
+DEFAULT_SCAM_BYOK_DLL = r'D:\SteamLANTest\scam_byok\ScriptsAssDef.patched.dll'
+DEFAULT_SCAM_BYOK_SCHEMA = r'D:\SteamLANTest\scam_byok\system-prompt.schema.json'
 # versions synced from the upstream mod.json / README (also written into the
 # manifests and --update-presets version fields)
 VERSION_DEFILADESE = '1.3.2'
@@ -264,6 +268,53 @@ def build_scam_b1(dll_path, out_dir):
     out = os.path.join(out_dir, 'scamwithfriends-b1-v1.zip')
     size, sha = write_zip(out, entries)
     print('[b1] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
+    return out, size, sha
+
+
+def build_scam_byok(dll_path, schema_path, out_dir):
+    """Scam With Your Friends (AppID 4954910) component "byok": enable the
+    game's built-in OpenRouter BYOK path by patching one method in
+    ScriptsAssDef.dll (HostAiSettings.get_OpenRouterByokEnabled:
+    ldc.i4.0; ret -> ldc.i4.1; ret), plus the local dialogue JSON schema file
+    that this build is missing (core-prompts/system-prompt.schema.json, copied
+    from official-system-prompt.schema.json) so direct-path dialogue gets
+    response_format. Root-level manifest (no target_dir): every path is the
+    full game-dir relative path. Backs up the original ScriptsAssDef.dll ->
+    ScriptsAssDef_orig.dll (restored on uninstall)."""
+    need(dll_path, 'patched ScriptsAssDef.dll (BYOK, see docs/scamwithfriends-ai-service.md)')
+    need(schema_path, 'dialogue response schema (system-prompt.schema.json)')
+    managed_to = 'Scam With Your Friends_Data/Managed/ScriptsAssDef.dll'
+    managed_bak = 'Scam With Your Friends_Data/Managed/ScriptsAssDef_orig.dll'
+    schema_to = 'Scam With Your Friends_Data/StreamingAssets/kolkata-json/core-prompts/system-prompt.schema.json'
+    schema_bak = schema_to + '.orig'
+    payload = [
+        (managed_to, open(dll_path, 'rb').read()),
+        (schema_to, open(schema_path, 'rb').read()),
+    ]
+    manifest = {
+        'schema': 1,
+        'id': 'byok',
+        'name': 'OpenRouter BYOK 开关（Scam With Your Friends）',
+        'version': '1',
+        'game': 'scamwithfriends',
+        'files': [{'from': n, 'to': n} for n, _ in payload],
+        'backup': [
+            {'file': managed_to, 'to': managed_bak},
+            {'file': schema_to, 'to': schema_bak},
+        ],
+        'uninstall': {
+            'restore': [
+                {'from': managed_bak, 'to': managed_to},
+                {'from': schema_bak, 'to': schema_to},
+            ],
+            'remove': [],
+        },
+        'installed_if': [managed_bak],
+    }
+    entries = [('manifest.json', manifest_bytes(manifest))] + payload
+    out = os.path.join(out_dir, 'scamwithfriends-byok-v1.zip')
+    size, sha = write_zip(out, entries)
+    print('[byok] %s  %d bytes  sha256=%s  (%d files)' % (out, size, sha, len(payload)))
     return out, size, sha
 
 
@@ -492,7 +543,9 @@ def main():
     ap.add_argument('--smoothcam-zip', default=os.environ.get('SMOOTHCAM_ZIP', DEFAULT_SMOOTHCAM_ZIP))
     ap.add_argument('--eos-zip', default=os.environ.get('EOS_ZIP', r'D:\SteamLANTest\dl\bigwalk-eos-v1.zip'))
     ap.add_argument('--scam-b1-dll', default=os.environ.get('SCAM_B1_DLL', DEFAULT_SCAM_B1_DLL))
-    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam,b1); default all')
+    ap.add_argument('--scam-byok-dll', default=os.environ.get('SCAM_BYOK_DLL', DEFAULT_SCAM_BYOK_DLL))
+    ap.add_argument('--scam-byok-schema', default=os.environ.get('SCAM_BYOK_SCHEMA', DEFAULT_SCAM_BYOK_SCHEMA))
+    ap.add_argument('--only', default='', help='comma list of ids to build (base,eosbase,lan,zh,defiladese,cheatmenu,lowtide,mayodefense,megacity,smoothcam,b1,byok); default all')
     ap.add_argument('--appid', default=DEFAULT_APPID)
     ap.add_argument('--interfaces', default=DEFAULT_IFACES)
     ap.add_argument('--uninst-cmd', default=DEFAULT_UNINST_CMD)
@@ -543,6 +596,9 @@ def main():
     if want('b1'):
         fn, size, sha = build_scam_b1(args.scam_b1_dll, args.out_dir)
         built['b1'] = (os.path.basename(fn), size, sha)
+    if want('byok'):
+        fn, size, sha = build_scam_byok(args.scam_byok_dll, args.scam_byok_schema, args.out_dir)
+        built['byok'] = (os.path.basename(fn), size, sha)
 
     info = {}
     for cid, (fn, size, sha) in built.items():

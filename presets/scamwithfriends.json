@@ -65,6 +65,21 @@
         "Scam With Your Friends_Data/Plugins/x86_64/steam_api64_orig.dll",
         "Scam With Your Friends_Data/Plugins/x86_64/steam_settings/steam_appid.txt"
       ]
+    },
+    {
+      "id": "byok",
+      "name": "OpenRouter BYOK 开关（Scam With Your Friends）",
+      "description": "启用游戏内置的 OpenRouter BYOK 直连：替换 ScriptsAssDef.dll（HostAiSettings.OpenRouterByokEnabled→true）+ 补本地对话 JSON schema（system-prompt.schema.json）；自动备份原版为 ScriptsAssDef_orig.dll，卸载还原。",
+      "version": "1",
+      "author": "SteamLAN",
+      "page": "https://github.com/fdvecbtwdh/SteamLAN",
+      "details": "只改 1 个方法体：HostAiSettings.get_OpenRouterByokEnabled（IL ldc.i4.0;ret → ldc.i4.1;ret），其余 16,351 个方法 IL 一致（针对 0.1.106-swyf；原版 sha256 531c7812…eb7b → 补丁 d39e10be…05e6）。\n• 顺带补 StreamingAssets\\kolkata-json\\core-prompts\\system-prompt.schema.json（= 现有的 official-system-prompt.schema.json；当前版本缺这个文件名 → 直连对话没有 response_format）\n• 落点：Scam With Your Friends_Data\\Managed\\ScriptsAssDef.dll + Scam With Your Friends_Data\\StreamingAssets\\kolkata-json\\core-prompts\\system-prompt.schema.json\n• 首次安装自动把原版 ScriptsAssDef.dll 备份为 ScriptsAssDef_orig.dll（卸载时还原）\n• 启用后：暂停菜单 Host Settings → AI 后端 → OpenRouter → 填 OpenRouter API Key + 选模型（直连 openrouter.ai；不再需要 kolkata-auth/ai-token，语音自动回退本地 STT）",
+      "url": "https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/scamwithfriends-byok-v1.zip",
+      "size": 1205830,
+      "sha256": "a10b575d070ca09903fbb9176125c70fd9652e0ff964ff6bd92adcdbd433b3d0",
+      "installed_if": [
+        "Scam With Your Friends_Data/Managed/ScriptsAssDef_orig.dll"
+      ]
     }
   ]
 }

@@ -39,7 +39,8 @@
 7. **两个需要注意的「当前版本坑」**：
    - `GameplayPromptStore.Sources` 里 dialogue 的 schema 文件名是 `core-prompts/system-prompt.schema.json`，但安装目录里实际文件叫
      `official-system-prompt.schema.json`（内容就是 `gameplay_caller_turn` 严格 schema）。结果 `GameplayPrompts.ResponseFormat(Dialogue)`
-     返回 `null` → 直连对话请求里**没有 `response_format`**（验证器仍会校验 JSON 并重试）。补一份 `system-prompt.schema.json` 即可恢复 structured outputs。
+     返回 `null` → 直连对话请求里**没有 `response_format`**（验证器仍会校验 JSON 并重试）。补一份 `system-prompt.schema.json` 即可恢复 structured outputs
+     （`byok` 组件已顺手补上，见 §7.2）。
    - 直连路径 `SendDirectOpenRouterAsync` 会把**完整请求/响应**按 6000 字符分块写进 `Player.log`（`[KolkataOpenRouter] route=OpenRouter-byok …`），
      日志会非常大（key 本身不打，但对话内容会打）。
 
@@ -285,7 +286,7 @@
 
 ## 4. 方案对比：把 LLM 换成「OpenAI 兼容（用户可自接 URL/Key）」
 
-### 方案 A：只开 BYOK → 固定走 OpenRouter（最低风险 PoC）
+### 方案 A：只开 BYOK → 固定走 OpenRouter（最低风险 PoC；**已实现为 `byok` 组件，见 §7**）
 
 - **改法**：仅打 1 个方法补丁（`HostAiSettings.get_OpenRouterByokEnabled` → `ldc.i4.1; ret`，加进现有 `D:\SteamLANTest\scam_b1\patcher` 的 Mono.Cecil 流程，或作为新组件/新 patch）。
 - **用法**：游戏暂停菜单 Host Settings → 后端选 `OpenRouter` → 填 OpenRouter API key → 从列表选模型（`OpenRouterModelCatalog` 正常可用）。
@@ -396,3 +397,90 @@
   - `ReviewBossAiClient.TryBuildBossReviewAsync` / `CreateReviewTurnOptions` / `BuildLocalMessages`（默认 11434/1234）
   - `NetworkedCall.CompleteEdgeForCallerAsync` / `ServerRequestEdgeAsync` / `RunEdgeClientRequestAsync`（90 s / 4 pending / 128 KiB / 256 KiB）
 - 本地数据：`StreamingAssets\kolkata-json\core-prompts\official-system-prompt.schema.json`（实为 dialogue schema，`json_schema.name="gameplay_caller_turn"`）、`model-settings.json`（各 provider 的 model 配置，如 `deepseek/deepseek-v4.1-flash`、`inclusionai/ling-3.0-flash`）、`MetaSave\local.json`（`HostAI.*` 键的落盘位置）
+
+---
+
+## 7. 方案 A 已实现：`byok` 组件（2027-01-02，静态验证 + 已装正版目录；未做运行时测试）
+
+> 按方案 A 做成 SteamLAN 组件（组件 id `byok`），**未启动游戏**。产物与工具在 `D:\SteamLANTest\scam_byok\`（不进仓库）。
+
+### 7.1 补丁内容（`ScriptsAssDef.dll`，1 个方法）
+
+| 项 | 值 |
+|---|---|
+| 目标 | `ScriptsAssDef.dll`（3,454,976 B）→ `HostAiSettings::get_OpenRouterByokEnabled` |
+| IL | `ldc.i4.0; ret` → `ldc.i4.1; ret`（C# 反编译结果 `public static bool OpenRouterByokEnabled => true;`） |
+| 原版 sha256 | `531c781229691c4e35dcbc64037f1093b4f46ced41f3208ceb86e8fdd1d0eb7b`（= 安装前正版目录里的 `ScriptsAssDef.dll`） |
+| 补丁版 sha256 | `d39e10beeccaf8d16b3c8046ae4d3833445b3d10ccd888c9983bff5aba4f05e6`（大小不变 3,454,976 B） |
+| 方法差异 | `patcher diff`：`TOTAL methods orig=16352 patched=16352 changed=1 same=16351`（唯一变化 `HostAiSettings::get_OpenRouterByokEnabled/0`） |
+| 程序集身份 | `ScriptsAssDef, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null`（无强名称，原/补丁一致） |
+| 工具 | `D:\SteamLANTest\scam_byok\patcher\`（Mono.Cecil 0.11.6；`dump`/`patch`/`verify`/`diff`，照 `scam_b1\patcher` 改写；`patcher verify` 断言目标方法体只有 `ldc.i4.1; ret`，`diff` 断言 `changed==1`） |
+
+### 7.2 同组件补的本地 schema（§0.7 的坑）
+
+- 新增 `Scam With Your Friends_Data\StreamingAssets\kolkata-json\core-prompts\system-prompt.schema.json`
+  （1,812 B，sha256 `e1469d1a82f61635b7c29d4081b4377734ecf8dbf93669e756aa67ab399844eb`）＝ 现有
+  `official-system-prompt.schema.json` 的副本（`json_schema.name="gameplay_caller_turn"`，`strict=true`，required
+  `dialogue/trust_percent/emotion/completed_objectives/comedy`）。这样 `GameplayPrompts.ResponseFormat(Dialogue)` 不再返回 null，
+  直连对话请求会带 `response_format`（模型不支持 structured outputs 时由 `PrepareDirectOpenRouterBody` 自动降级成 system 提示 + `json_object`）。
+- 因为组件的 `target_dir` 只能有一个前缀，而 DLL 与 schema 在不同目录，`byok` 组件**不写 `target_dir`（根级 manifest）**：
+  `manifest.files[].to` / `backup` / `restore` 全是相对游戏根的完整路径（`manager` 的 `PrefixRel` 空前缀 = 原样使用，`SafePath` 无越界；
+  和 defilade 的 `zh` 组件在根目录放 `hid.dll` + `defilade_zh/` 是同一机制）。
+
+### 7.3 组件包 / preset / 构建
+
+- zip：`dist\scamwithfriends-byok-v1.zip`，**1,205,830 B**，sha256 `a10b575d070ca09903fbb9176125c70fd9652e0ff964ff6bd92adcdbd433b3d0`（3 个 entry：`manifest.json` + 2 个 payload；
+  已 `gh release upload components-v1 --clobber`，镜像 `components-v1` 下载回来的 sha 一致）。
+- `manifest.json`（id `byok`，game `scamwithfriends`，version `1`）：
+  - `files`: `Scam With Your Friends_Data/Managed/ScriptsAssDef.dll`（补丁版）→ 同路径；`…/StreamingAssets/kolkata-json/core-prompts/system-prompt.schema.json` → 同路径
+  - `backup`: `…/Managed/ScriptsAssDef.dll` → `…/Managed/ScriptsAssDef_orig.dll`；schema → `system-prompt.schema.json.orig`（当前没有原文件 → 不产生 `.orig`）
+  - `uninstall.restore`: `ScriptsAssDef_orig.dll` → `ScriptsAssDef.dll`；`system-prompt.schema.json.orig` → `system-prompt.schema.json`
+    （无 `.orig` 时管理器按 `installed_files` 里的 sha 比对：是我们装的才删，否则保留）
+  - `uninstall.remove`: `[]`；`installed_if`: `["Scam With Your Friends_Data/Managed/ScriptsAssDef_orig.dll"]`
+- preset `presets/scamwithfriends.json`：`components` = `b1`, `lan`, **`byok`**（新增，`requires` 空，不写 `target_dir`，`installed_if` 同上；b1/lan 未动）。
+- `manager/build_components.py`：新增 `build_scam_byok()` + 常量 `DEFAULT_SCAM_BYOK_DLL`（`D:\SteamLANTest\scam_byok\ScriptsAssDef.patched.dll`）、
+  `DEFAULT_SCAM_BYOK_SCHEMA`（`D:\SteamLANTest\scam_byok\system-prompt.schema.json`）+ CLI `--scam-byok-dll` / `--scam-byok-schema`，
+  `--only byok` 可单独构建；`--only byok --preset presets\scamwithfriends.json --update-presets` 回填了 size/sha256/url。
+
+### 7.4 正版目录安装状态（管理器 CLI，实测可逆；未启动游戏）
+
+命令（本地 presets/dist，离线装；`SteamLAN-Manager-v2.7.exe` 由 `python manager\build_manager.py` 现编）：
+
+```powershell
+$env:STEAMLAN_PRESETS_BASE='D:\Code\SteamLAN\presets'; $env:STEAMLAN_ASSETS_BASE='D:\Code\SteamLAN\dist'
+dist\SteamLAN-Manager-v2.7.exe --install --dir "F:\SteamLibrary\steamapps\common\Scam With Your Friends" --game scamwithfriends --components byok
+# rc=0；[install] 已安装：OpenRouter BYOK 开关（Scam With Your Friends）（来源：GitHub 仓库） / [install] OK
+dist\SteamLAN-Manager-v2.7.exe --uninstall --dir "F:\SteamLibrary\steamapps\common\Scam With Your Friends" --components byok
+# rc=0；卸载后 ScriptsAssDef.dll 回原版 531c…eb7b，ScriptsAssDef_orig.dll / system-prompt.schema.json / SteamLAN_byok.json 均删除
+```
+
+卸载后又重新装回 `byok`。最终正版目录状态：
+
+| 路径 | sha256 | 说明 |
+|---|---|---|
+| `Scam With Your Friends_Data/Managed/ScriptsAssDef.dll` | `d39e10be…05e6` | byok 补丁版 |
+| `Scam With Your Friends_Data/Managed/ScriptsAssDef_orig.dll` | `531c7812…eb7b` | 自动备份的原版（卸载还原用） |
+| `Scam With Your Friends_Data/StreamingAssets/kolkata-json/core-prompts/system-prompt.schema.json` | `e1469d1a…44eb` | 新增的本地对话 schema |
+| `Scam With Your Friends_Data/Managed/Assembly-CSharp.dll` | `3fd4ef03…2b83` | b1 仍装，**未动** |
+| `Scam With Your Friends_Data/Managed/Assembly-CSharp_orig.dll` | `42c10993…7901` | b1 备份，未动 |
+| `SteamLAN_byok.json` | — | 新组件安装清单（`source=github`、`files`/`backup`/`uninstall`/`installed_files`） |
+| `SteamLAN_b1.json` / `SteamLAN_lan.json` / `SteamLAN_安装信息.txt` | — | 保留；`安装信息` 的 `components=b1,lan,byok` |
+
+### 7.5 用法（等运行时测试时验证）
+
+1. 正版目录已装 `b1` + `lan` + `byok`（或用管理器「安装全部」）。启动游戏到主菜单/开局（**未启动，未验证**）。
+2. 暂停菜单 → **Host Settings** → **AI 后端** 下拉：`OpenRouter` 不再置灰（之前是 disabled + "Sadly, Steam does not allow bring-your-own-key AI integration…"）→ 选 **OpenRouter**。
+3. 在 Host Settings 的 OpenRouter 面板：粘贴 **OpenRouter API Key**（`HostAI.OpenRouterKey`，存 MetaSave `local.json`）→ Refresh 模型列表（`https://openrouter.ai/api/v1/models`）→ 选模型（存 `HostAI.OpenRouterModel`）→ 需要时在 tuning 面板配 `temperature/top_p/timeout_seconds`（默认 45 s，不带 temperature/top_p）。
+4. 之后 Caller 对话 / 客户信息 / Boss 评价 / Boss 嘲讽全部走 `Host → https://openrouter.ai/api/v1/chat/completions`（`PrepareDirectOpenRouterBody` + `SendDirectOpenRouterAsync`，Bearer key）；不再需要 `/auth/ai-token`、`/v1/limits`、`/v1/prompts`；云端 STT 自动关闭并回退本地 Whisper/Moonshine；失败仍走确定性 fallback。
+5. 日志：`Player.log` 搜 `[KolkataOpenRouter] route=OpenRouter-byok`（会打印完整请求/响应，按 6000 字符分块）；`[KolkataApi] Token validated` 等 AI 轮询日志在 `DirectSelected` 下应消失。
+
+### 7.6 未验证 / 待运行时测试
+
+- 按主人要求**没有启动游戏**：下面全部是静态/文件级验证，运行时在后续测试里确认。
+  - 暂停菜单下拉是否真的取消置灰、`OpenRouter` 可选、面板出现、key 保存、模型列表加载/选择。
+  - `UseDirectOpenRouter` 依赖 `NetworkServer.active && NetworkServer.listen`（单机 Host / 联机 Host 下是否 true）与 `HostAiSettings.CanEdit`（只有 Host 能改）。
+  - 实际 OpenRouter 请求：请求体字段（`provider.require_parameters` / `session_id` 是否被 OpenRouter 接受——它是 OpenRouter 自家字段，按理没问题）、响应解析、429 重试、401 坏 key 标记、`response_format` 是否被所选模型支持。
+  - `byok` 的 schema 文件会不会影响官方后端路径（理论：官方 `/v1/prompts` 的 `response_format` 仍覆盖本地；仅 `resolve_prompt_version` 的请求体多了 `response_format`，需要在线测一次确认）。
+  - `Player.log` 体积/隐私影响（`LogOpenRouterPayload` 打印完整 payload）；如需处理可另打补丁把该方法置空（未做）。
+- 管理器 `--install` 用的是本地 `STEAMLAN_ASSETS_BASE=dist`；GitHub Release 资产的下载/校验已单独用 `curl` 验证（1,205,830 B / sha 一致），但「从 GitHub 远程跑一遍 `--install`」未单独跑；远端 presets 要等本次 push 后才包含 `byok`。
+- v2.7 管理器 exe 未重新发 Release（本次只改 `build_components.py` / preset / 组件 zip / 文档；`ManagerGui.cs` 未改，旧 Release v2.7 仍可用）。

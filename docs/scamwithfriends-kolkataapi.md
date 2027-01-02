@@ -62,7 +62,7 @@
 | 开发后端 | `https://kolkata-<service>-development.jataterworld-wide...`（`.workers.dev`） | `UsesDevelopmentBackend`；开发还带 `useLocalhost` → `http://127.0.0.1:8790`（auth）/ `8791`（ai） |
 | Qwen TTS 模型下载 | `https://qwen-models.jataterworldwide.com/874fcb41ececda20bcbc0782d6b4ea7f7d069ea8/<file>` | `Kolkata.QwenTts.QwenModelFile.Url` |
 | Feedback 附件 R2（预签名） | `07b80992b79c1923a3ec7460c382efc9.r2.cloudflarestorage.com/kolkata-feedback-production/...` | `FeedbackUploadUrl` 校验 |
-| BYOK 直连（默认关闭） | `https://openrouter.ai/api/v1/chat/completions`、`https://inference.celeris.ai/celeris-1/v1/chat/completions` | `HostAiSettings.OpenRouterByokEnabled => false`、`HostCelerisSettings` |
+| BYOK 直连（默认关闭；已由 `byok` 组件打开开关，见 `docs/scamwithfriends-ai-service.md` §7） | `https://openrouter.ai/api/v1/chat/completions`、`https://inference.celeris.ai/celeris-1/v1/chat/completions` | `HostAiSettings.OpenRouterByokEnabled => false`（补丁版 `=> true`）、`HostCelerisSettings` |
 
 实测日志（真 Steam 账号登录成功那次）走的是直连：`host=kolkata-auth.jataterworldwide.com path=/auth … result=Success http=200 bytes=386`，`CF-Ray: …-SIN`。
 
@@ -307,6 +307,7 @@ public static bool RequireGameSignIn() {
 - `gbe_fork` 是否模拟 `SteamMatchmaking.CreateLobby/JoinLobby` 与 `SteamNetworkingSockets` P2P（以及无 Valve 中继时能否直连）**未验证**——决定「能不能 LAN」。
 - AI 请求在后端不可达时的等待时间：`/auth` 超时 30 s、AI 请求也有超时；离线（DNS 失败）应该快失败，但断网/被墙时可能一次请求等较久才 fallback，需运行时观察。
 - `HostAiSettings` 的 `OpenRouterByokEnabled=false` 是常量（IL `ldc.i4.0; ret`，被 Steam 政策关掉），但 **BYOK 直连 OpenRouter 的代码是完整的**：改常量即可启用（Host Settings 出现 OpenRouter 选项，走本地 prompt、不需要 `/auth/ai-token`、语音回退本地 STT）；详见 `docs/scamwithfriends-ai-service.md`（含 3 个「接 OpenAI 兼容 URL/Key」方案与推荐）。
+- **方案 A 已落地为 SteamLAN 组件 `byok`**（`scamwithfriends-byok-v1.zip`：`ScriptsAssDef.dll` 里的 `HostAiSettings.get_OpenRouterByokEnabled` → `ldc.i4.1; ret`，只改 1 个方法；顺带补 `StreamingAssets\kolkata-json\core-prompts\system-prompt.schema.json`）。静态验证 + 管理器安装/卸载已做，**未启动游戏做运行时测试**；细节、hash、用法见 `docs/scamwithfriends-ai-service.md` §7。
 - `Kolkata.API.Wip` 旧路由、`Edgegap`、`SimpleWebTransport` 当前都没启用/没引用；后续版本可能变化。
 - B1 补丁只针对 `0.1.106-swyf`（Steam 更新后 DLL hash 变化需重打）。
 
@@ -316,6 +317,8 @@ public static bool RequireGameSignIn() {
 
 > 结论：**可联机正常玩（降级：AI 对话为固定 fallback 台词）**。管理器 preset `presets/scamwithfriends.json`
 > （组件 `b1` + `lan`）+ `scamwithfriends-b1-v1.zip` 已落仓库并上传 `components-v1`。正版目录未动。
+> 后续（2027-01-02）：新增 `byok` 组件（`b1` + `lan` + `byok`）并已装进正版目录（仅静态/文件级验证，未启动游戏）——
+> 见 `docs/scamwithfriends-ai-service.md` §7。
 
 ### 9.1 测试环境与产物
 

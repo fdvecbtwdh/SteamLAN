@@ -325,6 +325,7 @@ SteamLAN-Manager-v1.4.exe --check-update                                    # �
 | `components-v1` | `bigwalk-eos-v1.zip` | 716,891 | `e0585854154bb781ebf59c461e48f3656f900812763320efd55cf0f3c7d018c2` | bigwalk / `eos` |
 | `components-v1` | `bigwalk-steam-v1.zip` | 3,586,163 | `15e77c45d9679391a9365cc7912abef63ac26c043cd8a7cde57e1ded040b38bc` | bigwalk / `steam` |
 | `components-v1` | `scamwithfriends-b1-v1.zip` | 1,263,741 | `b4eed7ccff2df232c8dffd872a2fb3e0051514f84f0d8fcff5ab26ffee365939` | scamwithfriends / `b1` |
+| `components-v1` | `scamwithfriends-byok-v1.zip` | 1,205,830 | `a10b575d070ca09903fbb9176125c70fd9652e0ff964ff6bd92adcdbd433b3d0` | scamwithfriends / `byok`（OpenRouter BYOK 开关） |
 
 下载地址：`https://github.com/fdvecbtwdh/SteamLAN/releases/download/components-v1/<文件>`。
 `components-v1` 是「组件下载源」专用 release（`--latest=false`；v1.0 的懒人包 release 仍是 Latest，保留不动）。
@@ -1067,7 +1068,7 @@ mm  SetLobbyMemberData(109775241471893798, "hplace", "fra=10+2")
 - v1.4 独立审查（reviewer）后补的加固：Nexus API 重定向改手动跟随、跨域丢 `apikey`（mock 302 验证）；`SafePath` 拒绝 `..`/绝对路径（remap 越界、zip-slip 两个 mock 验证）；自更新强制校验 `size > 0` 且 `sha256` 为 64 位十六进制（缺字段、sha 不符均验证）；`ApplyInstall` 先整体校验路径/文件再写入（Nexus 回退不会留半装文件）；`Process.Start` 失败时还原旧 EXE、多实例互斥量（这两个分支仅代码审查）；MAIN 选择严格忽略 OLD_VERSION/ARCHIVED（`noMain` mock 验证）；`files.json` 的 `MaxJsonLength` 调到 16 MB。
 - MOD 区块折叠状态只存在内存里（每次启动默认展开），不写入配置；左侧游戏列表没有改动（`STEAMLAN_GAME_DIR` 仍只作为测试用的「自定义目录」条目，正常启动不会出现）。
 - Big Walk 已支持：`presets/bigwalk.json`（组件 `eos`、`steam`）与 `bigwalk-eos-v1.zip` / `bigwalk-steam-v1.zip`，说明见 [`docs/bigwalk-eos.md`](bigwalk-eos.md)；管理器 CLI 装/卸和双开联机已在测试副本验证。
-- Scam With Your Friends 已支持：`presets/scamwithfriends.json`（组件 `b1`（B1 门禁绕过补丁，`scamwithfriends-b1-v1.zip`）+ `lan`（通用 `steam-base-v1.zip`，`target_dir=Scam With Your Friends_Data/Plugins/x86_64`）），说明与运行时记录见 [`docs/scamwithfriends-kolkataapi.md`](scamwithfriends-kolkataapi.md) §9；管理器 CLI 装/卸 + 同机双开联机（大厅/P2P/开局/移动同步）已在测试副本验证。
+- Scam With Your Friends 已支持：`presets/scamwithfriends.json`（组件 `b1`（B1 门禁绕过补丁，`scamwithfriends-b1-v1.zip`）+ `lan`（通用 `steam-base-v1.zip`，`target_dir=Scam With Your Friends_Data/Plugins/x86_64`）+ `byok`（OpenRouter BYOK 开关，`scamwithfriends-byok-v1.zip`：根级组件，改 `ScriptsAssDef.dll` 的 `HostAiSettings.get_OpenRouterByokEnabled` → `true`，并补 `StreamingAssets\kolkata-json\core-prompts\system-prompt.schema.json`；备份原版为 `ScriptsAssDef_orig.dll`，卸载还原）），说明与运行时记录见 [`docs/scamwithfriends-kolkataapi.md`](scamwithfriends-kolkataapi.md) §9 与 [`docs/scamwithfriends-ai-service.md`](scamwithfriends-ai-service.md) §7；管理器 CLI 装/卸 + 同机双开联机（大厅/P2P/开局/移动同步）已在测试副本验证；`byok` 只做了静态验证 + 正版目录装/卸（未启动游戏做运行时验证）。
 - GUI 里不能改昵称（用 `STEAMLAN_NICK` 或 Windows 用户名）；装好后要改就改 `steam_settings\configs.user.ini`。
 - 旧版 `installer/install.ps1` / `stub.cmd` 仍是 v1.0 原样（legacy，不再参与构建）；`installer/uninstall.ps1` 仍被 lan 组件打包成 `SteamLAN_uninstall.ps1` 拷进游戏目录。
 
